@@ -260,6 +260,15 @@ def cardinality(ci: CiToml, per: str | None) -> int:
     return _cardinality(ci, per)
 
 
+def family_footprint(ci: CiToml, fam: CacheFamily) -> int:
+    """The family's steady-state bytes, the number both CACHE-004 and
+    `ci-lint cache janitor`'s LRU trim have to agree on.
+
+    Since the `shapes` field was removed from CacheFamily, this is simply
+    `max x cardinality`."""
+    return (parse_size(fam.max) or 0) * cardinality(ci, fam.per)
+
+
 def check_cache_004(ci: CiToml) -> tuple[list[Finding], str]:  # noqa: C901
     findings: list[Finding] = []
     budget = parse_size(ci.cache.budget)
