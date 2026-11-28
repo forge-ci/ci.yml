@@ -465,6 +465,7 @@ class ExceptionEntry:
     reason: str
     issue: str
     expires: str
+    artifact: str | None = None
 
 
 # ── Root ──────────────────────────────────────────────────────────────────
@@ -1209,7 +1210,14 @@ def _parse_exceptions(root: Cursor) -> tuple[ExceptionEntry, ...]:
         reason = sub.str_("reason") or ""
         issue = sub.str_("issue") or ""
         expires = sub.str_("expires") or ""
+        artifact = sub.str_("artifact") if rule == "REL-009" else None
         sub.finish()
+        if rule == "REL-009" and (not reason.strip() or re.search(r"^\s*$|[*?]", artifact or "")):
+            root.findings.append(Finding(
+                rule="CT-002", path=root.source,
+                message=f"'exceptions[{idx}]' needs a specific artifact and a written reason",
+                fix="copy the exact REL-009 artifact identity and explain the deviation",
+            ))
         if issue and not URL_RE.match(issue):
             root.findings.append(
                 Finding(
@@ -1228,7 +1236,7 @@ def _parse_exceptions(root: Cursor) -> tuple[ExceptionEntry, ...]:
                     fix=f"set 'exceptions[{idx}].expires' to a YYYY-MM-DD date in {root.source}",
                 )
             )
-        out.append(ExceptionEntry(rule=rule, path=path, reason=reason, issue=issue, expires=expires))
+        out.append(ExceptionEntry(rule=rule, path=path, reason=reason, issue=issue, expires=expires, artifact=artifact))
     return tuple(out)
 
 

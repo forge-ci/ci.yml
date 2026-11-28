@@ -27,12 +27,22 @@ UNWAIVABLE_RULES: frozenset[str] = frozenset({"CACHE-025"})
 class _ExceptionKey:
     rule: str
     path: str
+    artifact: str | None
 
 
 @dataclass(frozen=True)
 class ExceptionOutcome:
     findings: list[Finding]
     matched: list[ExceptionEntry]
+
+
+def _matches(entry: ExceptionEntry, finding: Finding) -> bool:
+    if entry.rule != finding.rule or entry.path != finding.path or entry.rule in UNWAIVABLE_RULES:
+        return False
+    if entry.rule == "REL-009":
+        return bool(entry.artifact and entry.artifact == finding.artifact and entry.reason.strip()
+                    and "*" not in entry.artifact and "?" not in entry.artifact)
+    return True
 
 
 def _is_expired(entry: ExceptionEntry, today: datetime.date) -> bool | None:
@@ -59,7 +69,7 @@ def apply_exceptions(
             (
                 e
                 for e in ci.exceptions
-                if e.rule == finding.rule and e.path == finding.path and e.rule not in UNWAIVABLE_RULES
+                if _matches(e, finding)
             ),
             None,
         )
@@ -93,7 +103,7 @@ def apply_exceptions(
         expired = _is_expired(entry, today)
         if not expired:
             continue
-        key = _ExceptionKey(entry.rule, entry.path)
+        key = _ExceptionKey(entry.rule, entry.path, entry.artifact)
         if key in seen_expired:
             continue
         seen_expired.add(key)

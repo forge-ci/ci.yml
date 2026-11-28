@@ -380,6 +380,22 @@ Agent and review guidance from zackees/ci.yml `docs/policy-rust.md` ("Design pri
 | `BIN-001` | A distributed native Linux app lacks its required musl artifact or feasible glibc 2.17 variant, or lacks compatibility evidence/approved exception. | Enforced by ci-lint (static precheck, `ci_lint.rules.bin_artifacts.check_bin_001`, only when `[python].cli.native = true`: at least one `group = "linux"` platform's `target` must end with `-unknown-linux-musl`, or a recorded `[[exceptions]]` entry) |
 | `BIN-002` | A required Windows architecture/ABI artifact is missing, or a different GNU/MSVC or x64/ARM64 case is counted in its place. | Enforced by ci-lint (static precheck, `ci_lint.rules.bin_artifacts.check_bin_002`, only when `[python].cli.native = true`: every `group = "windows"` platform must use the MSVC ABI (never `-gnu`), its target's architecture must match the arch implied by its platform id, and both x64 and arm64 must be covered) |
 
+### Release debug-symbol sidecars (REL-009)
+
+Apply [the fleet sidecar policy](policy-general.md#release-debug-symbol-sidecars) to the root Cargo `[profile.release]`, or to the profile selected by the release build's `--profile`.
+
+- Set `debug = "line-tables-only"` at minimum. Function names, source files and line numbers are enough for backtraces and pprof. Full `debug = true` is allowed.
+- Preserve the debug information through linking with `strip = "none"` or `strip = false`. `strip = true`, `"symbols"` and `"debuginfo"` violate REL-009.
+- **Linux:** Keep `split-debuginfo = "off"`. Run `objcopy --only-keep-debug`, then `strip --strip-debug`, then `objcopy --add-gnu-debuglink` on the linked binary. rustc's packed `.dwp` misses DWARF contributed at link time by the precompiled standard library and `cc`-built C dependencies. The packed experiment grew soldr's stripped 21.3 MiB binary to 73.8 MiB and added a 48.5 MiB `.dwp`. [soldr#3038](https://github.com/forge-ci/soldr/issues/3038)
+- **macOS:** Set `split-debuginfo = "packed"` for Darwin targets so `dsymutil` emits the `.dSYM/` bundle. Collect the bundle before stripping the Mach-O binary.
+- **Windows MSVC:** Collect the `.pdb` produced by the link step. To ship it in the main archive, record it in the archive manifest.
+
+See [soldr's debug-sidecar documentation](https://github.com/forge-ci/soldr/blob/main/docs/DEBUG_SIDECARS.md) and [release staging script](https://github.com/forge-ci/soldr/blob/main/.github/scripts/stage_release_binaries.py).
+
+| Rule | Requirement | Status |
+| --- | --- | --- |
+| `REL-009` | Release profiles retain line tables, disable build-time stripping, select `off` on Linux and select `packed` on macOS. Release jobs collect and publish the matching sidecars. | Enforced by ci-lint (mandatory static precheck). |
+
 ### Resuming a release from frozen bytes (REL-004, [#109](https://github.com/zackees/ci.yml/issues/109))
 
 A resume must publish exactly what a prior run tested. The wiring below is documentation, not a workflow file to add verbatim: adapt the job names to the repository's release graph. `resume-plan` exits 0 for every decision; anything it cannot prove is `resume=false` and the workflow rebuilds as before (and `release verify --resume` still refuses rebuilt bytes). Keep `release-dist-verified` long enough to resume (`retention-days` of at least the realistic retry window, e.g. 7); with `retention-days: 1` a resume the next day gets `reason=artifact-missing`.

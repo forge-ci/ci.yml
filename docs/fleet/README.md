@@ -58,3 +58,17 @@ The score is 10 x the number of distinct violated rule IDs, plus every violation
    `python3 -m ci_lint history docs/fleet/fleet-scan-2026-10-25.json docs/fleet/fleet-scan-YYYY-MM-DD.json`
    Add `--json` for machine-readable output. The diff lists new, persisting, resolved and unscanned findings for each repo and rule.
 4. Preview the issue plan with `python3 -m ci_lint sync-issues --dry-run --from-scan <file>`. There is no write path yet.
+
+## 2026-11-28 release debug-symbol sidecar inventory
+
+The owner recorded these REL-009 rollout findings in [forge-ci/ci.yml#573](https://github.com/forge-ci/ci.yml/issues/573).
+
+| Repository | Finding |
+| --- | --- |
+| forge-ci/bosn | Default release profile has no debug info. |
+| forge-ci/lokr | Release profile sets `strip = true`. |
+| talos-hq/clud | Release profile sets `strip = "debuginfo"` and uses packed split debuginfo on Linux. No symbols asset. |
+| FastLED/cli | Uses packed split debuginfo on Linux. No symbols asset. |
+| forge-ci/zccache | Uses packed split debuginfo on Linux. |
+| zackees/running-process | No symbols asset. |
+| forge-ci/kernal-api | Default release profile has no debug info. Applies if it ships native binaries. |

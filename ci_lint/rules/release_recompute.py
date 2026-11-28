@@ -24,6 +24,7 @@ plus the local reusable workflows it calls, and flags:
 from __future__ import annotations
 
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -77,9 +78,14 @@ def _local_callee(uses: YamlValue) -> str | None:
     return None
 
 
-def _release_scope(workflows: list[ParsedYamlFile]) -> list[ParsedYamlFile]:
+def release_scope(
+    workflows: list[ParsedYamlFile],
+    *,
+    include_dispatch: Callable[[str, dict[str, YamlValue]], bool] | None = None,
+) -> list[ParsedYamlFile]:
     by_path = {wf.path: wf for wf in workflows}
-    pending = [wf for wf in workflows if is_release_workflow(wf.document)]
+    pending = [wf for wf in workflows if is_release_workflow(wf.document)
+               or (include_dispatch is not None and include_dispatch(wf.path, as_dict(wf.document)))]
     seen: dict[str, ParsedYamlFile] = {}
     while pending:
         wf = pending.pop()
@@ -146,7 +152,7 @@ def _step_findings(repo_root: Path, item: _Step) -> list[Finding]:
 def check_rel_007(repo_root: Path) -> list[Finding]:
     workflows = [wf for wf in load_workflows(repo_root) if wf.status == LoadStatus.OK]
     findings: list[Finding] = []
-    for wf in _release_scope(workflows):
+    for wf in release_scope(workflows):
         for item in _reachable_steps(wf):
             findings.extend(_step_findings(repo_root, item))
     return findings

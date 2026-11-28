@@ -1,0 +1,19 @@
+on:
+  push:
+    tags: ['v*']
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: soldr cargo build --release --target x86_64-unknown-linux-gnu
+      - run: |
+          objcopy --only-keep-debug tool tool.debug
+          strip --strip-debug tool
+          objcopy --add-gnu-debuglink=tool.debug tool
+          tar -caf tool-v1-x86_64-unknown-linux-gnu.tar.zst tool
+          tar -caf tool-v1-x86_64-unknown-linux-gnu-symbols.tar.zst tool.debug
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            tool-v1-x86_64-unknown-linux-gnu.tar.zst
+            tool-v1-x86_64-unknown-linux-gnu-symbols.tar.zst
