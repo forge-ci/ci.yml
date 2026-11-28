@@ -68,6 +68,17 @@ The action picks the pool only when all of these hold. Otherwise it picks
    The signal and GitHub sources read capacity without reserving it, so
    concurrent jobs can select the same idle runner.
 
+Two inputs are policy and fail the step instead of falling back
+(forge-ci/ci.yml#575, ci-lint rule `GEN-034`):
+
+- `min-idle` above `max-min-idle` (default `4`; an input, so fleet policy can
+  raise it later). A value that high would send every job to hosted runners.
+- A malformed bypass. `bypass-reason` and `bypass-until` (RFC 3339 with an
+  offset, such as `2026-12-01T00:00:00Z`) together select `fallback` without
+  probing until the expiry. Either one alone, a blank reason or an unparsable
+  expiry is an error. After the expiry the bypass is ignored and reported, and
+  the normal decision applies. The step summary shows the reason and expiry.
+
 Any failure picks the fallback and adds a `::warning::`: an API error, a
 timeout, malformed data, an invalid input, or a selector that could not start
 (uv setup failed). A pool outage never blocks CI. The action prints fixed

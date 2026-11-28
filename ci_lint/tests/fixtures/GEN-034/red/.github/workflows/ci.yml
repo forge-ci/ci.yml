@@ -1,0 +1,30 @@
+name: ci
+on: push
+jobs:
+  big:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          min-idle: 99
+  raised:
+    runs-on: ubuntu-latest
+    steps:
+      - name: select
+        uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          min-idle: 6
+          max-min-idle: 8
+  noexpiry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          bypass-reason: stall
+  badexpiry:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          bypass-reason: stall
+          bypass-until: next week

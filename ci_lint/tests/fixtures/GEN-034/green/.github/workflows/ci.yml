@@ -1,0 +1,18 @@
+name: ci
+on: push
+jobs:
+  pool:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          labels: '["self-hosted","forge-pool"]'
+          min-idle: "4"
+          bypass-reason: queue stall, forge-ci/ci.yml#534
+          bypass-until: "2026-12-01T00:00:00Z"
+  other:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0
+        with:
+          min-idle: ${{ vars.MIN_IDLE }}
