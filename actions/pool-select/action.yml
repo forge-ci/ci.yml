@@ -54,6 +54,26 @@ inputs:
       start one.
     required: false
     default: "1"
+  max-min-idle:
+    description: >-
+      Largest min-idle accepted (fleet policy, forge-ci/ci.yml#575). A larger
+      min-idle fails the step instead of silently routing every job to hosted
+      runners.
+    required: false
+    default: "4"
+  bypass-reason:
+    description: >-
+      Why the pool is bypassed (hosted runners until bypass-until). Required
+      together with bypass-until; shown in the step summary.
+    required: false
+    default: ""
+  bypass-until:
+    description: >-
+      RFC 3339 expiry of the bypass, with an offset (2026-12-01T00:00:00Z).
+      Required together with bypass-reason. After it the bypass is ignored
+      and reported. A malformed value fails the step.
+    required: false
+    default: ""
   mode:
     description: >-
       Empty or 'idle': require min-idle idle runners. 'prefer': pick the pool
@@ -105,6 +125,9 @@ runs:
         POOL_TOKEN: ${{ inputs.token }}
         POOL_MIN_IDLE: ${{ inputs.min-idle }}
         POOL_MODE: ${{ inputs.mode }}
+        POOL_MAX_MIN_IDLE: ${{ inputs.max-min-idle }}
+        POOL_BYPASS_REASON: ${{ inputs.bypass-reason }}
+        POOL_BYPASS_UNTIL: ${{ inputs.bypass-until }}
         POOL_TRUSTED_ONLY: ${{ inputs.trusted-only }}
         POOL_SOURCE: ${{ inputs.source }}
         POOL_STATUS_URL: ${{ inputs.status-url }}
@@ -114,7 +137,7 @@ runs:
       run: uv run --no-project --script "${GITHUB_ACTION_PATH}/select_pool.py"
     - name: Fall back to hosted runners
       id: fallback
-      if: steps.select.outcome != 'success'
+      if: steps.select.outcome != 'success' && steps.select.outputs.config-error != 'true'
       shell: bash
       env:
         POOL_FALLBACK: ${{ inputs.fallback }}
@@ -125,3 +148,9 @@ runs:
           || echo '"ubuntu-latest"')"
         echo "runs-on=${value}" >> "${GITHUB_OUTPUT}"
         printf '### Runner pool selection\n\nSelected **hosted** (`%s`): the selector could not run.\n' "${value}" >> "${GITHUB_STEP_SUMMARY}"
+    - name: Fail on invalid pool-select configuration
+      if: steps.select.outputs.config-error == 'true'
+      shell: bash
+      run: |
+        echo "::error::pool-select: invalid min-idle or bypass input (see the step summary); not falling back to hosted runners."
+        exit 1

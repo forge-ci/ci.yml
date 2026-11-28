@@ -24,7 +24,14 @@ and the host's dispatcher starts a runner for it (a lane at floor 0 has no
 idle runner but is still selectable). A dispatcher entry older than 180 s or
 malformed counts as no room.
 
-Every unknown state selects the hosted fallback: a missing token, an
+Two inputs are policy, not probes, and fail the step loudly instead of
+falling back (forge-ci/ci.yml#575): a `min-idle` above `max-min-idle`
+(default 4), and a malformed bypass. `bypass-reason` and `bypass-until`
+(RFC 3339 with an offset) together select hosted runners until the expiry;
+either one alone, or an unparsable expiry, is an error, and an expired bypass
+is ignored and reported.
+
+Every other unknown state selects the hosted fallback: a missing token, an
 untrusted event, a fork pull request, an API or status error or timeout,
 malformed or stale data, or too little idle capacity. A pool outage never
 blocks CI.
@@ -41,6 +48,7 @@ import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TypeAlias
 from urllib.error import HTTPError
@@ -53,6 +61,8 @@ MAX_PAGES = 5
 PER_PAGE = 100
 API_TIMEOUT = 3
 DEFAULT_FALLBACK = "ubuntu-latest"
+# Largest min-idle accepted unless the max-min-idle input raises it (fleet policy, #575).
+DEFAULT_MAX_MIN_IDLE = 4
 # Events whose code is the repository's own. A pull_request qualifies only
 # when its head repository is the base repository (not a fork).
 TRUSTED_EVENTS = frozenset({"push", "merge_group", "workflow_dispatch", "schedule"})
@@ -80,6 +90,10 @@ class ProbeError(Exception):
     """A fixed, credential-free reason for falling back to hosted runners."""
 
 
+class ConfigError(Exception):
+    """An invalid policy input: the step fails loudly and never falls back to hosted."""
+
+
 @dataclass(frozen=True)
 class Settings:
     labels: str
@@ -102,6 +116,9 @@ class Settings:
     run_attempt: str = ""
     oidc_url: str = ""
     oidc_token: str = ""
+    max_min_idle: str = ""
+    bypass_reason: str = ""
+    bypass_until: str = ""
 
 
 @dataclass(frozen=True)
@@ -109,6 +126,7 @@ class Decision:
     runs_on: str  # compact JSON value for fromJSON()
     pool: bool
     reason: str
+    note: str = ""  # bypass context shown on the run page (reason and expiry)
 
 
 @dataclass(frozen=True)
@@ -192,6 +210,48 @@ def required_idle(min_idle: str, mode: str) -> int:
     if minimum < 1:
         raise ProbeError("min-idle must be at least 1")
     return minimum
+
+
+def check_min_idle_bound(settings: Settings) -> None:
+    """Reject a min-idle above the bound. A value that is not an integer stays a hosted fallback."""
+    raw_bound = settings.max_min_idle.strip() or str(DEFAULT_MAX_MIN_IDLE)
+    try:
+        bound = int(raw_bound)
+    except ValueError:
+        bound = 0
+    if bound < 1:
+        raise ConfigError("max-min-idle must be an integer of at least 1")
+    try:
+        minimum = int(settings.min_idle.strip() or "1")
+    except ValueError:
+        return
+    if minimum > bound:
+        raise ConfigError(
+            f"min-idle {minimum} is above the allowed maximum {bound}: a value that high routes every job "
+            "to hosted runners; lower it, or use bypass-reason and bypass-until for a deliberate bypass"
+        )
+
+
+def parse_bypass(settings: Settings) -> tuple[str, datetime] | None:
+    """(reason, expiry) of a complete bypass, None when unset; anything else is a ConfigError."""
+    reason, until = " ".join(settings.bypass_reason.split()), settings.bypass_until.strip()
+    if not reason and not until:
+        return None
+    if not reason:
+        raise ConfigError("bypass-until is set without bypass-reason")
+    if not until:
+        raise ConfigError("bypass-reason is set without bypass-until (an RFC 3339 expiry)")
+    try:
+        expiry = datetime.fromisoformat(until)
+    except ValueError as error:
+        raise ConfigError("bypass-until is not an RFC 3339 timestamp") from error
+    if expiry.tzinfo is None or "T" not in until.upper():
+        raise ConfigError("bypass-until must be an RFC 3339 timestamp with a UTC offset, e.g. 2026-12-01T00:00:00Z")
+    return reason, expiry
+
+
+def utc_now() -> datetime:
+    return datetime.now(timezone.utc)
 
 
 def is_trusted_only(raw: str) -> bool:
@@ -415,9 +475,29 @@ def probe(fetch: Fetch, settings: Settings, labels: list[str], fallback: str) ->
     return Decision(fallback, False, f"not enough pool capacity ({counts})")
 
 
-def select(settings: Settings, fetch: Fetch) -> Decision:
-    """Return the runs-on decision; never raises."""
+def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_now) -> Decision:
+    """Return the runs-on decision. Only an invalid policy input raises (ConfigError)."""
     fallback = fallback_json(settings.fallback)
+    check_min_idle_bound(settings)
+    bypass = parse_bypass(settings)
+    note = ""
+    if bypass is not None:
+        reason, expiry = bypass
+        shown = f"{reason} (until {settings.bypass_until.strip()})"
+        if now() < expiry:
+            note = f"Bypass: {shown}"
+            return Decision(fallback, False, f"bypass active: {shown}", note)
+        note = f"Bypass expired and ignored: {shown}"
+        warning(f"bypass expired, ignoring it: {shown}")
+    decision = probe_decision(settings, fetch, fallback)
+    return replace_note(decision, note)
+
+
+def replace_note(decision: Decision, note: str) -> Decision:
+    return Decision(decision.runs_on, decision.pool, decision.reason, note)
+
+
+def probe_decision(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
     try:
         labels = parse_labels(settings.labels)
         if not labels:
@@ -532,6 +612,9 @@ def settings_from_env(env: dict[str, str]) -> Settings:
         repository=repository,
         owner=env.get("GITHUB_REPOSITORY_OWNER", "") or repository.partition("/")[0],
         api_url=env.get("GITHUB_API_URL", "") or "https://api.github.com",
+        max_min_idle=env.get("POOL_MAX_MIN_IDLE", ""),
+        bypass_reason=env.get("POOL_BYPASS_REASON", ""),
+        bypass_until=env.get("POOL_BYPASS_UNTIL", ""),
         source=env.get("POOL_SOURCE", ""),
         status_url=env.get("POOL_STATUS_URL", ""),
         count_room=env.get("POOL_COUNT_ROOM", "true"),
@@ -563,14 +646,28 @@ def publish(decision: Decision, env: dict[str, str]) -> int:
         warning("could not write step outputs")
         return 1
     summary = f"### Runner pool selection\n\nSelected **{selected}** (`{decision.runs_on}`): {decision.reason}.\n"
+    if decision.note:
+        summary += f"\n{decision.note}\n"
     if not append(env.get("GITHUB_STEP_SUMMARY", ""), summary):
         warning("could not write the step summary")
     return 0
 
 
+def publish_config_error(error: ConfigError, env: dict[str, str]) -> int:
+    """Fail the step on an invalid policy input; the action then neither falls back nor selects the pool."""
+    print(f"::error::pool-select: {error}")
+    append(env.get("GITHUB_OUTPUT", ""), "config-error=true\n")
+    append(env.get("GITHUB_STEP_SUMMARY", ""), f"### Runner pool selection\n\n**Invalid configuration**: {error}.\n")
+    return 1
+
+
 def main() -> int:
     env = dict(os.environ)
-    return publish(select(settings_from_env(env), github_fetch), env)
+    try:
+        decision = select(settings_from_env(env), github_fetch)
+    except ConfigError as error:
+        return publish_config_error(error, env)
+    return publish(decision, env)
 
 
 if __name__ == "__main__":
