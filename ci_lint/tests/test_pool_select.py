@@ -11,6 +11,7 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.error import HTTPError, URLError
 
@@ -604,3 +605,137 @@ class ActionPinsSeededUvTest(unittest.TestCase):
         )
         step = action.split("uses: astral-sh/setup-uv@", 1)[1].split("\n    - ", 1)[0]
         self.assertIn(f'version: "{FORGE_QUICK_SEEDED_UV}"', step)
+
+
+NOW = datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc)
+REASON = "queue stall, forge-ci/ci.yml#534"
+FUTURE = "2026-11-29T12:00:00Z"
+PAST = "2026-11-27T12:00:00Z"
+
+
+def run_at(cfg: sp.Settings, api: FakeApi) -> tuple[sp.Decision, str]:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        decision = sp.select(cfg, api, now=lambda: NOW)
+    return decision, out.getvalue()
+
+
+class MinIdleBound(unittest.TestCase):
+    """#575: an oversized min-idle fails the step loudly instead of silently routing to hosted."""
+
+    def test_default_bound_is_four(self) -> None:
+        self.assertEqual(sp.DEFAULT_MAX_MIN_IDLE, 4)
+
+    def test_min_idle_99_is_rejected_not_hosted(self) -> None:
+        api = FakeApi()
+        with self.assertRaises(sp.ConfigError) as caught:
+            run_at(settings(min_idle="99"), api)
+        self.assertIn("99", str(caught.exception))
+        self.assertEqual(api.urls, [])
+
+    def test_min_idle_at_the_bound_is_allowed(self) -> None:
+        pool = page(*(runner(i) for i in range(4)))
+        self.assertTrue(run_at(settings(min_idle="4"), FakeApi(pool))[0].pool)
+
+    def test_bound_is_an_input(self) -> None:
+        pool = page(*(runner(i) for i in range(6)))
+        self.assertTrue(run_at(settings(min_idle="6", max_min_idle="8"), FakeApi(pool))[0].pool)
+        with self.assertRaises(sp.ConfigError):
+            run_at(settings(min_idle="9", max_min_idle="8"), FakeApi())
+
+    def test_malformed_bound_is_rejected(self) -> None:
+        for bad in ("x", "0", "-1"):
+            with self.subTest(bad=bad), self.assertRaises(sp.ConfigError):
+                run_at(settings(max_min_idle=bad), FakeApi())
+
+    def test_bound_applies_with_no_pool_labels(self) -> None:
+        with self.assertRaises(sp.ConfigError):
+            run_at(settings(labels="", min_idle="99"), FakeApi())
+
+
+class Bypass(unittest.TestCase):
+    """#575: an explicit bypass needs a reason and an RFC 3339 expiry, and stops after it."""
+
+    def test_bypass_without_expiry_is_an_error(self) -> None:
+        with self.assertRaises(sp.ConfigError) as caught:
+            run_at(settings(bypass_reason=REASON), FakeApi())
+        self.assertIn("bypass-until", str(caught.exception))
+
+    def test_bypass_without_reason_is_an_error(self) -> None:
+        with self.assertRaises(sp.ConfigError) as caught:
+            run_at(settings(bypass_until=FUTURE), FakeApi())
+        self.assertIn("bypass-reason", str(caught.exception))
+
+    def test_blank_reason_is_an_error(self) -> None:
+        with self.assertRaises(sp.ConfigError):
+            run_at(settings(bypass_reason="  ", bypass_until=FUTURE), FakeApi())
+
+    def test_malformed_or_naive_expiry_fails_closed(self) -> None:
+        for bad in ("tomorrow", "2026-11-29", "2026-11-29T12:00:00"):
+            with self.subTest(bad=bad), self.assertRaises(sp.ConfigError):
+                run_at(settings(bypass_reason=REASON, bypass_until=bad), FakeApi())
+
+    def test_active_bypass_runs_hosted_without_probing(self) -> None:
+        api = FakeApi(page(runner(1)))
+        decision, _ = run_at(settings(bypass_reason=REASON, bypass_until=FUTURE), api)
+        self.assertFalse(decision.pool)
+        self.assertEqual(decision.runs_on, '"ubuntu-latest"')
+        self.assertIn(REASON, decision.reason)
+        self.assertIn(FUTURE, decision.reason)
+        self.assertEqual(api.urls, [])
+
+    def test_offset_expiry_is_honoured(self) -> None:
+        decision, _ = run_at(settings(bypass_reason=REASON, bypass_until="2026-11-28T13:00:00+02:00"),
+                             FakeApi(page(runner(1))))
+        self.assertTrue(decision.pool)  # 11:00Z is before NOW: expired
+
+    def test_expired_bypass_is_ignored_and_reported(self) -> None:
+        decision, out = run_at(settings(bypass_reason=REASON, bypass_until=PAST), FakeApi(page(runner(1))))
+        self.assertTrue(decision.pool)
+        self.assertIn("expired", decision.note)
+        self.assertIn(PAST, decision.note)
+        self.assertIn("expired", out)
+
+    def test_bypass_is_validated_before_the_untrusted_event_shortcut(self) -> None:
+        with self.assertRaises(sp.ConfigError):
+            run_at(settings(event="pull_request_target", bypass_reason=REASON), FakeApi())
+
+
+class ConfigErrorPublishing(unittest.TestCase):
+    def test_publish_error_flags_output_and_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output, summary = Path(tmp) / "out", Path(tmp) / "summary"
+            env = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+            with contextlib.redirect_stdout(io.StringIO()) as out:
+                self.assertEqual(sp.publish_config_error(sp.ConfigError("min-idle 99 is above 4"), env), 1)
+            self.assertIn("config-error=true", output.read_text(encoding="utf-8"))
+            self.assertNotIn("runs-on=", output.read_text(encoding="utf-8"))
+            self.assertIn("min-idle 99 is above 4", summary.read_text(encoding="utf-8"))
+            self.assertIn("::error::", out.getvalue())
+
+    def test_publish_shows_bypass_note_in_summary(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            output, summary = Path(tmp) / "out", Path(tmp) / "summary"
+            env = {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)}
+            decision = sp.Decision('"ubuntu-latest"', False, "bypass active", f"Bypass: {REASON} until {FUTURE}")
+            with contextlib.redirect_stdout(io.StringIO()):
+                sp.publish(decision, env)
+            text = summary.read_text(encoding="utf-8")
+            self.assertIn(REASON, text)
+            self.assertIn(FUTURE, text)
+
+    def test_settings_from_env_reads_bound_and_bypass(self) -> None:
+        cfg = sp.settings_from_env({"GITHUB_REPOSITORY": "forge-ci/soldr", "POOL_MAX_MIN_IDLE": "6",
+                                    "POOL_BYPASS_REASON": REASON, "POOL_BYPASS_UNTIL": FUTURE})
+        self.assertEqual((cfg.max_min_idle, cfg.bypass_reason, cfg.bypass_until), ("6", REASON, FUTURE))
+
+
+class ActionWiresPolicyInputs(unittest.TestCase):
+    def test_config_error_fails_the_action_instead_of_falling_back(self) -> None:
+        action = (Path(__file__).resolve().parents[2] / "actions" / "pool-select" / "action.yml").read_text(
+            encoding="utf-8")
+        for name in ("max-min-idle", "bypass-reason", "bypass-until"):
+            self.assertIn(f"\n  {name}:\n", action)
+        self.assertIn("POOL_BYPASS_UNTIL: ${{ inputs.bypass-until }}", action)
+        self.assertIn("steps.select.outputs.config-error == 'true'", action)
+        self.assertIn("steps.select.outputs.config-error != 'true'", action)
