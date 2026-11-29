@@ -196,7 +196,7 @@ GROUP_LABELS: dict[int, str] = {
     12: "ci-pre.yml shape + PR cache keys (GEN-014..018, CACHE-013)",
     15: "paths blast radius + platform check-only coverage + cook safety (GEN-007, RUST-008/010)",
     16: "default-branch skips only through verified reuse (GEN-021)",
-    17: "local gate first: remote quick gate mirrors the local gate, PR entry verifies it (GATE-001/002); lint runs on the host through soldr lint, never under bosn (GATE-016); ./push delegates to the prooft runner (GATE-014); a runnable lint lane comes before any build (GATE-017); the push attests lint only, test-class gates run in CI (GATE-019)",
+    17: "local gate first: remote quick gate mirrors the local gate, PR entry verifies it (GATE-001/002); lint runs on the host through soldr lint, never under bosn (GATE-016); ./push delegates to the prooft runner (GATE-014); a runnable lint lane comes before any build (GATE-017); the push attests lint for every target, test-class gates run in CI (GATE-019)",
     18: "remote-only checks never gate a PR: CodeRabbit suppressed, act-impossible steps confined, no app waits (GATE-012); local workflow runs go through bosn -> pinned act2, no legacy action-cache flags (ACT-002); no unregistered ACT-keyed workaround in a workflow (ACT-003)",
     19: "function-complexity ratchet: clippy and ruff ceilings, per-function expect/noqa only (RUST-018, PY-004)",
     20: "GitHub API budget: no unbounded GitHub re-read loops in run:, ci/ or skill/tool scripts (GHAPI-001)",

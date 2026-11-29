@@ -156,10 +156,38 @@ class Gate019Test(_Repo):
         self.write("push", DELEGATING_PUSH.replace('"--push",', '"--push", "--test",'))
         self.assertEqual([f.rule for f in check_gate_019(self.root)], ["GATE-019"])
 
+    def test_cross_target_lint_is_local_lint(self) -> None:
+        self.write("ci-attestations.yml", RUST_POLICY.replace(
+            "  rust: {run: soldr}\n", "  rust: {run: soldr}\n  cross: {run: [soldr, lint, rust], stage: lint}\n").replace(
+            "jobs:", "  rust/x86_64-pc-windows-msvc/clippy: {lane: cross}\n"
+            "  rust/x86_64-pc-windows-msvc/dylint: {lane: cross}\n"
+            "  rust/aarch64-apple-darwin/dylint: {lane: rust}\n"
+            "  rust/aarch64-apple-darwin/clippy: {lane: rust}\njobs:"))
+        self.assertEqual(check_gate_019(self.root), [])
+
+    def test_a_locally_attested_cross_target_test_is_flagged(self) -> None:
+        self.write("ci-attestations.yml", RUST_POLICY.replace(
+            "jobs:", "  rust/x86_64-pc-windows-msvc/test: {lane: rust}\n"
+            "  rust/aarch64-apple-darwin/cross-run: {lane: rust}\njobs:"))
+        findings = check_gate_019(self.root)
+        self.assertEqual([(f.rule, f.status) for f in findings], [("GATE-019", Status.VIOLATION)] * 2)
+
+    def test_a_ci_toml_target_without_local_lint_needs_review(self) -> None:
+        self.write("ci-attestations.yml", RUST_POLICY.replace(
+            "jobs:", "  rust/x86_64-unknown-linux-gnu/dylint: {lane: rust}\n"
+            "  rust/x86_64-pc-windows-msvc/clippy: {lane: rust}\njobs:"))
+        self.write("ci.toml", '[platforms]\nlinux-x64 = { target = "x86_64-unknown-linux-gnu" }\n'
+                   'windows-x64 = { target = "x86_64-pc-windows-msvc" }\n')
+        findings = check_gate_019(self.root)
+        self.assertEqual([(f.rule, f.status) for f in findings], [("GATE-019", Status.NEEDS_REVIEW)])
+        self.assertIn("x86_64-pc-windows-msvc", findings[0].message)
+        self.assertIn("dylint", findings[0].message)
+
     def test_test_words(self) -> None:
         for check in ("test", "unit", "nextest", "client-test", "cross-run", "wine", "bosn_replay", "e2e"):
             self.assertTrue(is_test_check(check), check)
-        for check in ("fmt", "clippy", "dylint", "deps", "static", "guards", "client-lint", "attest"):
+        for check in ("fmt", "clippy", "dylint", "deps", "static", "guards", "client-lint", "attest", "cross-clippy",
+                      "cross-dylint", "dylint-product"):
             self.assertFalse(is_test_check(check), check)
 
 

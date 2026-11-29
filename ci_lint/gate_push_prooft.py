@@ -1,12 +1,13 @@
 """GATE-014: `./push` delegates to the prooft runner. GATE-017: nothing is built
 before lint passed (owner directive 2026-11-22, docs/policy-general.md).
-GATE-019: the local attestation covers lint only; tests run in CI (owner
-directive 2026-11-28).
+GATE-019: the local attestation covers lint for every target; tests run in CI
+(owner directives 2026-11-28 and 2026-11-29).
 
 The prooft runner owns the publishing sequence so every repository gets the
-same order and the same refusals: lint (`soldr lint` for Rust), then
+same order and the same refusals: lint (`soldr lint` for Rust: rustfmt, plus
+Clippy and Dylint for the host and every shipped cross target), then
 `git push --force-with-lease` and the PR. Tests are not part of the push: the
-self-hosted CI pool runs them on every PR (GATE-019). `./push` is a thin delegation to it; a repository that re-implements the
+self-hosted CI pool (the Dell runners) runs them on every PR (GATE-019). `./push` is a thin delegation to it; a repository that re-implements the
 sequence drifts (tests before lint, a second push path, a bypass flag).
 
 Static clauses, checked by `precheck` (group 17) and `local-gate lint`:
@@ -37,13 +38,20 @@ GATE-019
    or whose `fidelity` is `vm`/`emulation`. CI must run those, so no remote
    test job can skip on a local attestation;
 7. no prooft lane declares `stage: test`;
-8. `./push` does not pass `--test`.
+8. `./push` does not pass `--test`;
+9. (review) a Rust repository whose `ci.toml [platforms]` declares targets
+   attests Clippy and Dylint locally for each of them
+   (`rust/<target>/clippy`, `rust/<target>/dylint`, or `rust/all/<check>`).
+Lint for a cross target (`rust/x86_64-pc-windows-msvc/clippy`,
+`rust/aarch64-apple-darwin/dylint`) is local lint, never test-class: the rule
+keys on the gate's check segment, never on its platform or lane name.
 CI-mode therefore skips only jobs whose every gate is a lint gate.
 """
 
 from __future__ import annotations
 
 import re
+import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -205,7 +213,7 @@ def check_gate_017(repo_root: Path) -> list[Finding]:
 
 
 FIX_TESTS_REMOTE = (
-    "attest lint only: drop the test-class gate (and its lane) from ci-attestations.yml and from `jobs:`, and "
+    "attest lint (every target) only: drop the test-class gate (and its lane) from ci-attestations.yml and from `jobs:`, and "
     "take its job out of `[gate.trust].skip`, so the self-hosted CI pool runs it on every PR; "
     "`./push` runs no tests (owner directive 2026-11-28)"
 )
@@ -251,6 +259,44 @@ def _local_test_gates(doc: dict) -> list[Finding]:
     return findings
 
 
+FIX_ALL_TARGETS = (
+    "lint every shipped target locally: map `rust/<target>/clippy` and `rust/<target>/dylint` for each "
+    "`ci.toml [platforms]` target to the lint lane (prooft runs `soldr lint`, which lints the host and every "
+    "declared cross target), so CI skips the attested lint jobs and runs only tests"
+)
+
+
+def _ci_toml_targets(repo_root: Path) -> list[str]:
+    try:
+        data = tomllib.loads((repo_root / "ci.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return []
+    platforms = data.get("platforms")
+    targets = [str(spec["target"]) for spec in (platforms.values() if isinstance(platforms, dict) else ())
+               if isinstance(spec, dict) and spec.get("target")]
+    return list(dict.fromkeys(targets))
+
+
+def _missing_target_lint(repo_root: Path, doc: dict) -> list[Finding]:
+    """Clause 9 (review): every ci.toml target has local Clippy and Dylint gates."""
+    gates = doc.get("gates")
+    if not isinstance(gates, dict):
+        return []
+    local = {str(g) for g, b in gates.items() if isinstance(b, dict) and "lane" in b}
+    if not any(g.startswith("rust/") for g in local):
+        return []
+    findings: list[Finding] = []
+    for target in _ci_toml_targets(repo_root):
+        missing = [c for c in ("clippy", "dylint")
+                   if f"rust/{target}/{c}" not in local and f"rust/all/{c}" not in local]
+        if missing:
+            findings.append(_finding(
+                RULE_TESTS_REMOTE, f"ci.toml target `{target}` has no locally attested "
+                f"{' or '.join(missing)} gate; the push lints every shipped target", FIX_ALL_TARGETS,
+                status=Status.NEEDS_REVIEW, path=DEFINITION))
+    return findings
+
+
 def check_gate_019(repo_root: Path) -> list[Finding]:
     findings = _push_passes_test(repo_root) if (repo_root / PUSH).is_file() else []
     path = repo_root / DEFINITION
@@ -261,7 +307,7 @@ def check_gate_019(repo_root: Path) -> list[Finding]:
     except (OSError, UnicodeDecodeError, MiniYamlError):
         return findings  # GATE-010/017 report the unreadable file
     if isinstance(doc, dict):
-        findings += [*_test_stage_lanes(doc), *_local_test_gates(doc)]
+        findings += [*_test_stage_lanes(doc), *_local_test_gates(doc), *_missing_target_lint(repo_root, doc)]
     return findings
 
 
