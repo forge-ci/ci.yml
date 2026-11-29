@@ -1,10 +1,12 @@
 """GATE-014: `./push` delegates to the prooft runner. GATE-017: nothing is built
 before lint passed (owner directive 2026-11-22, docs/policy-general.md).
+GATE-019: the local attestation covers lint only; tests run in CI (owner
+directive 2026-11-28).
 
 The prooft runner owns the publishing sequence so every repository gets the
-same order and the same refusals: lint first (`soldr lint` for Rust), then the
-test lanes when asked (`--test`), then `git push --force-with-lease` and the
-PR. `./push` is a thin delegation to it; a repository that re-implements the
+same order and the same refusals: lint (`soldr lint` for Rust), then
+`git push --force-with-lease` and the PR. Tests are not part of the push: the
+self-hosted CI pool runs them on every PR (GATE-019). `./push` is a thin delegation to it; a repository that re-implements the
 sequence drifts (tests before lint, a second push path, a bypass flag).
 
 Static clauses, checked by `precheck` (group 17) and `local-gate lint`:
@@ -24,7 +26,19 @@ GATE-017
    `ci-attestations.yml`: a lane with `run:` whose stage is lint (declared
    `stage: lint`, or every gate of the lane is a lint check). That lane is
    what `prooft` runs first and what `prooft check-build` keys its build
-   permission on.
+   permission on. It is also the lane that stamps the `Local-Gate:` trailer
+   (e.g. `ci-lint local-gate run` over a lint-only `local-gate.toml`); no
+   test lane is needed or allowed (GATE-019).
+
+GATE-019
+6. `ci-attestations.yml` maps no test-class gate to a local lane: a gate whose
+   check is a test (`test`, `unit`, `nextest`, `doctest`, `wine`, `vm`,
+   `replay`, `e2e`, `integration`, `cross-run`, ..., any `-`/`_` word of it)
+   or whose `fidelity` is `vm`/`emulation`. CI must run those, so no remote
+   test job can skip on a local attestation;
+7. no prooft lane declares `stage: test`;
+8. `./push` does not pass `--test`.
+CI-mode therefore skips only jobs whose every gate is a lint gate.
 """
 
 from __future__ import annotations
@@ -38,18 +52,25 @@ from ci_lint.mini_yaml import MiniYamlError, parse
 
 RULE_PUSH = "GATE-014"
 RULE_LINT_FIRST = "GATE-017"
+RULE_TESTS_REMOTE = "GATE-019"
 PUSH = "push"
 DEFINITION = "ci-attestations.yml"
 LOCAL_GATE = "local-gate.toml"
 # A delegating `./push` is a few lines; past this it is probably re-implementing the runner.
 THIN_LINES = 25
 LINT_CHECKS = frozenset({"fmt", "lint", "clippy", "dylint", "types", "check", "static"})
+# A check whose name has one of these `-`/`_` words is a test: CI runs it (GATE-019).
+TEST_WORDS = frozenset({
+    "test", "tests", "unit", "nextest", "doctest", "doctests", "wine", "vm", "winvm", "replay",
+    "replays", "e2e", "integration", "run", "tier2", "tier3", "smoke",
+})
+LOCAL_FIDELITIES = frozenset({"vm", "emulation"})
 DELEGATE = 'os.execvp("prooft", ["prooft", "--push", *sys.argv[1:]])'
 FIX_DELEGATE = (
     f"make `./push` a thin Python delegation to the prooft runner (GEN-005 bans an extensionless shell "
     f"script): `#!/usr/bin/env python`, then `{DELEGATE}` "
-    "(resolve `prooft` from the repository's single prooft pin, GATE-014 item 5); prooft runs lint first, "
-    "`--test` adds the test lanes, and it pushes with a lease and opens or reuses the PR"
+    "(resolve `prooft` from the repository's single prooft pin, GATE-014 item 5); prooft runs the lint "
+    "lanes, then pushes with a lease and opens or reuses the PR (tests run in CI, GATE-019)"
 )
 FIX_LINT_LANE = (
     "declare the lint lane's command in ci-attestations.yml so the runner can run it first: "
@@ -63,6 +84,7 @@ _PUBLISH = re.compile(
     r"|\bprooft\s+(?:-C\s+\S+\s+)?(?:run|soldr|apply)\b"
 )
 _PROOFT = re.compile(r"\bprooft\b")
+_PASSES_TEST = re.compile(r"""(?:^|[\s'"])--test(?:[\s'",\]]|$)""")
 # `["git", "push"]` and `"git push"` read the same: drop quotes, brackets and commas.
 _ARGV_PUNCT = re.compile(r"[\'\"\[\](),]")
 
@@ -182,5 +204,66 @@ def check_gate_017(repo_root: Path) -> list[Finding]:
     return []
 
 
+FIX_TESTS_REMOTE = (
+    "attest lint only: drop the test-class gate (and its lane) from ci-attestations.yml and from `jobs:`, and "
+    "take its job out of `[gate.trust].skip`, so the self-hosted CI pool runs it on every PR; "
+    "`./push` runs no tests (owner directive 2026-11-28)"
+)
+
+
+def is_test_check(check: str) -> bool:
+    """Whether a gate's check segment names a test (any `-`/`_` word in TEST_WORDS)."""
+    return any(word in TEST_WORDS for word in re.split(r"[-_]", check.lower()))
+
+
+def _push_passes_test(repo_root: Path) -> list[Finding]:
+    try:
+        code = _code_lines((repo_root / PUSH).read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [_finding(RULE_TESTS_REMOTE, "`./push` passes `--test`; tests run in CI, not on the pushing host",
+                     "drop `--test` from `./push`", c.number)
+            for c in code if _PASSES_TEST.search(c.text)]
+
+
+def _test_stage_lanes(doc: dict) -> list[Finding]:
+    lanes = doc.get("lanes")
+    return [_finding(RULE_TESTS_REMOTE, f"prooft lane '{lane}' is `stage: test`; the push attests lint only",
+                     FIX_TESTS_REMOTE, path=DEFINITION)
+            for lane, spec in (lanes.items() if isinstance(lanes, dict) else ())
+            if isinstance(spec, dict) and spec.get("stage") == "test"]
+
+
+def _local_test_gates(doc: dict) -> list[Finding]:
+    gates = doc.get("gates")
+    findings: list[Finding] = []
+    for gate, body in (gates.items() if isinstance(gates, dict) else ()):
+        if not isinstance(body, dict) or "lane" not in body:
+            continue
+        check = str(gate).rsplit("/", 1)[-1]
+        fidelity = body.get("fidelity")
+        if not (is_test_check(check) or fidelity in LOCAL_FIDELITIES):
+            continue
+        why = f"fidelity {fidelity}" if fidelity in LOCAL_FIDELITIES else f"check `{check}`"
+        findings.append(_finding(
+            RULE_TESTS_REMOTE, f"test-class gate '{gate}' ({why}) is attested by local lane "
+            f"'{body.get('lane')}'; CI must run it", FIX_TESTS_REMOTE, path=DEFINITION))
+    return findings
+
+
+def check_gate_019(repo_root: Path) -> list[Finding]:
+    findings = _push_passes_test(repo_root) if (repo_root / PUSH).is_file() else []
+    path = repo_root / DEFINITION
+    if not path.is_file():
+        return findings
+    try:
+        doc = parse(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, MiniYamlError):
+        return findings  # GATE-010/017 report the unreadable file
+    if isinstance(doc, dict):
+        findings += [*_test_stage_lanes(doc), *_local_test_gates(doc)]
+    return findings
+
+
 def check_push_prooft(repo_root: Path) -> list[Finding]:
-    return [*check_gate_014(repo_root), *check_gate_017(repo_root)]
+    return [*check_gate_014(repo_root), *check_gate_017(repo_root), *check_gate_019(repo_root)]

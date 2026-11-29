@@ -87,10 +87,12 @@ failure and names the qualified commit already published. See the
 An attesting repository's root `./push` delegates to the prooft runner,
 a few lines of Python that exec `prooft --push` ([policy](policy-general.md#the-push-entry-point-gate-014)).
 The runner refuses a dirty, detached or base-branch checkout. It runs the
-lint-stage lanes first and the test lanes with `--test`, stamping the
-committed HEAD. Then it pushes with `--force-with-lease` and opens or reuses
+lint-stage lanes and stamps the committed HEAD. The push attests lint only:
+test-class gates are never mapped to a local lane, and the self-hosted CI
+pool runs every test on every PR
+([GATE-019](policy-general.md#the-push-attests-lint-only-tests-run-in-ci-gate-019)). Then it pushes with `--force-with-lease` and opens or reuses
 the PR. Lanes declare `run:` (`run: soldr` for `soldr lint`) and optionally
-`stage: lint|test`. Each lint pass is recorded against the working tree, so
+`stage: lint` (a `stage: test` lane is a GATE-019 violation). Each lint pass is recorded against the working tree, so
 `prooft check-build` can refuse a build that was never linted
 ([GATE-017](policy-general.md#no-build-before-lint-gate-017)).
 
