@@ -869,9 +869,28 @@ example `CI_LINT_GATE_REMOTE=dell-jw22zc3 ci-lint local-gate run`. With it set,
 3. It verifies the attested head and resets the local branch to that head.
 
 The result is the same `Local-Gate:` trailer a local run writes. The tool is
-`$CI_LINT_GATE_REMOTE_TOOL`, or else `gh-runner/scripts/remote-gate.py` beside
-the repository's main checkout. Worktrees resolve it through the shared git
-directory. An empty value, `0`, `off`, `local`, `false` or `no` runs the gate
+found in this order (ci.yml#581):
+
+1. `$CI_LINT_GATE_REMOTE_TOOL`, when set (a missing file is an error);
+2. `gh-runner/scripts/remote-gate.py` beside the repository, or beside its main
+   checkout (worktrees resolve it through the shared git directory);
+3. any sibling `gh-runner*` clone in those directories, such as `gh-runner5`,
+   newest `remote-gate.py` first;
+4. the well-known install `$XDG_DATA_HOME/forge-ci/gh-runner` (default
+   `~/.local/share/forge-ci/gh-runner`), for example
+   `git clone https://github.com/forge-ci/gh-runner ~/.local/share/forge-ci/gh-runner`.
+
+When none exists, the error lists every path it checked and the export to set.
+
+Remote support needs ci-lint at or after forge-ci/ci.yml 2773dbf. Older builds
+ignore the variable and run the gate locally, so run a current pin, for example
+`uvx --refresh --from git+https://github.com/forge-ci/ci.yml@<sha> ci-lint local-gate run`
+(`--refresh` matters: uv caches `@main` indefinitely). The pre-push hook that
+`install-hook` writes bakes in the ci-lint that installed it. When
+`CI_LINT_GATE_REMOTE` is on, the hook checks that its ci-lint's
+`local-gate run --help` mentions the variable. If it doesn't, the hook warns
+that the build predates remote gates and should be reinstalled with
+`install-hook --force` from a current ci-lint (ci.yml#580). An empty value, `0`, `off`, `local`, `false` or `no` runs the gate
 locally. `--no-stamp`, `--force`, `--no-cache` and `--serial-heavy` are refused
 with exit 2, because the remote path always runs the full, cached and stamped
 gate. A missing tool also exits 2, and a failed remote gate exits 1. The

@@ -1133,7 +1133,7 @@ def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None,
     return PushCheck(exit_code=1 if problems else 0, problems=problems, wip=wip, shadow=shadow, mode_defaulted=defaulted)
 
 
-def hook_script(launcher: str) -> str:
+def hook_script(launcher: str, *, remote_probe: bool = True) -> str:
     # The launcher names the interpreter that installed the hook, which under
     # `uvx` is a temporary path inside uv's cache. uv garbage-collects that
     # cache, so the hook silently stops gating every later push once the
@@ -1156,6 +1156,23 @@ def hook_script(launcher: str) -> str:
         '  echo "  or run the gate by hand before pushing: ci-lint local-gate run" >&2',
         "  exit 1",
         "fi",
+    ]
+    if remote_probe:
+        # ci.yml#580: a ci-lint older than forge-ci/ci.yml 2773dbf ignores
+        # CI_LINT_GATE_REMOTE and runs the whole gate on the workstation
+        # without saying so. Agents run gates with this hook's launcher, so
+        # when remote gating is requested and the launcher lacks it, say so.
+        lines += [
+            'case "$(printf %s "${CI_LINT_GATE_REMOTE:-}" | tr -d "[:space:]" | tr "[:upper:]" "[:lower:]")" in',
+            "  ''|0|off|local|false|no) ;;",
+            f'  *) if ! {launcher} local-gate run --help 2>/dev/null | grep -q CI_LINT_GATE_REMOTE; then',
+            '       echo "ci-lint local-gate: CI_LINT_GATE_REMOTE is set but this hook\'s ci-lint predates remote gates" >&2',
+            '       echo "  (forge-ci/ci.yml 2773dbf); its local-gate run would gate on this machine." >&2',
+            '       echo "  Reinstall the hook from a current ci-lint: ci-lint local-gate install-hook --force" >&2',
+            "     fi ;;",
+            "esac",
+        ]
+    lines += [
         f'exec {launcher} local-gate check-push "$@"',
         "",
     ]
@@ -1189,7 +1206,8 @@ def _is_pristine(text: str) -> bool:
 
     for line in text.splitlines():
         if line.startswith("exec ") and line.endswith(_HOOK_TAIL):
-            return text == hook_script(line[len("exec "):-len(_HOOK_TAIL)])
+            launcher = line[len("exec "):-len(_HOOK_TAIL)]
+            return text in (hook_script(launcher), hook_script(launcher, remote_probe=False))
     return False
 
 

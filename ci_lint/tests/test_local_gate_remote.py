@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from ci_lint.cli import main
 from ci_lint.local_gate import RunOutcome
+from ci_lint.proc import run_captured
 
 
 class RemoteOptInTest(unittest.TestCase):
@@ -77,6 +78,39 @@ class RemoteOptInTest(unittest.TestCase):
         self.assertEqual(code, 2)
         run.assert_not_called()
         gate.assert_not_called()
+
+    def test_sibling_numbered_clone_and_xdg_install_are_found(self) -> None:
+        (self.tmp / "gh-runner").rename(self.tmp / "gh-runner5")
+        code, run, _ = self.run_cli({"CI_LINT_GATE_REMOTE": "dell-jw22zc3"})
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0][4], str(self.tmp / "gh-runner5" / "scripts" / "remote-gate.py"))
+        installed = self.tmp / "data" / "forge-ci" / "gh-runner"
+        installed.parent.mkdir(parents=True)
+        (self.tmp / "gh-runner5").rename(installed)
+        code, run, _ = self.run_cli({"CI_LINT_GATE_REMOTE": "dell-jw22zc3", "XDG_DATA_HOME": str(self.tmp / "data")})
+        self.assertEqual(code, 0)
+        self.assertEqual(run.call_args.args[0][4], str(installed / "scripts" / "remote-gate.py"))
+
+    def test_run_help_carries_the_remote_marker_the_hook_probes(self) -> None:
+        import contextlib
+        import io
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            main(["local-gate", "run", "--help"])
+        self.assertIn("CI_LINT_GATE_REMOTE", out.getvalue())
+
+    def test_hook_warns_when_its_ci_lint_predates_remote(self) -> None:
+        from ci_lint.local_gate import hook_script
+        old = self.tmp / "old-ci-lint"
+        old.write_text("#!/bin/sh\necho 'usage: run'\n")
+        old.chmod(0o755)
+        hook = self.tmp / "pre-push"
+        hook.write_text(hook_script(str(old)))
+        hook.chmod(0o755)
+        for value, warned in (("dell-jw22zc3", True), (" Off ", False), ("", False)):
+            with self.subTest(value=value):
+                res = run_captured([str(hook)], env={**os.environ, "CI_LINT_GATE_REMOTE": value}, input_text="")
+                self.assertEqual("predates remote gates" in res.stderr, warned, res.stderr)
 
 
 if __name__ == "__main__":

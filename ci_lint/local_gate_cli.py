@@ -91,27 +91,48 @@ def _event_payload() -> dict[str, JsonValue]:
 REMOTE_ENV = "CI_LINT_GATE_REMOTE"
 REMOTE_TOOL_ENV = "CI_LINT_GATE_REMOTE_TOOL"
 _REMOTE_OFF = {"", "0", "off", "local", "false", "no"}
+# The hook probes `local-gate run --help` for this marker before a remote
+# run, so keep REMOTE_ENV in it (ci.yml#580).
+REMOTE_HELP = (f"{REMOTE_ENV}=<host> delegates the run to that fleet host through forge-ci/gh-runner's "
+               f"scripts/remote-gate.py ({REMOTE_TOOL_ENV} overrides the tool path)")
 _REMOTE_TOOL = Path("gh-runner") / "scripts" / "remote-gate.py"
 
 
+def _remote_tool_candidates(repo: Path) -> list[Path]:
+    """Where gh-runner's remote-gate.py may live, best first (ci.yml#581):
+    a `gh-runner` checkout beside the repository or beside its main checkout
+    (worktrees resolve through the shared git dir), then any sibling
+    `gh-runner*` clone there (newest remote-gate.py first), then the
+    well-known install path `$XDG_DATA_HOME/forge-ci/gh-runner`."""
+    roots = [repo.parent]
+    try:
+        common = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
+        if common.parent.parent not in roots:
+            roots.append(common.parent.parent)
+    except GitError:
+        pass
+    exact = [root / _REMOTE_TOOL for root in roots]
+    siblings: list[Path] = []
+    for root in roots:
+        try:
+            dirs = sorted(d for d in root.iterdir() if d.name.startswith("gh-runner") and d.name != "gh-runner")
+        except OSError:
+            continue
+        siblings.extend(d / "scripts" / "remote-gate.py" for d in dirs)
+    found = [c for c in siblings if c.is_file()]
+    found.sort(key=lambda c: c.stat().st_mtime, reverse=True)
+    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    return [*exact, *found, data / "forge-ci" / _REMOTE_TOOL]
+
+
 def _remote_tool(repo: Path) -> Path | None:
-    """forge-ci/gh-runner's remote-gate.py: $CI_LINT_GATE_REMOTE_TOOL, else a
-    gh-runner checkout beside this repository's main checkout (worktrees
-    resolve through the shared git dir)."""
+    """forge-ci/gh-runner's remote-gate.py: $CI_LINT_GATE_REMOTE_TOOL, else the
+    first existing `_remote_tool_candidates` entry."""
     explicit = os.environ.get(REMOTE_TOOL_ENV, "").strip()
     if explicit:
         path = Path(explicit).expanduser()
         return path if path.is_file() else None
-    roots = [repo.parent]
-    try:
-        common = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
-        roots.append(common.parent.parent)
-    except GitError:
-        pass
-    for root in roots:
-        if (root / _REMOTE_TOOL).is_file():
-            return root / _REMOTE_TOOL
-    return None
+    return next((c for c in _remote_tool_candidates(repo) if c.is_file()), None)
 
 
 def _run_remote(repo: Path, host: str, args: argparse.Namespace) -> int:
@@ -126,9 +147,14 @@ def _run_remote(repo: Path, host: str, args: argparse.Namespace) -> int:
         return 2
     tool = _remote_tool(repo)
     if tool is None:
+        explicit = os.environ.get(REMOTE_TOOL_ENV, "").strip()
+        why = f"{REMOTE_TOOL_ENV}={explicit} is not a file" if explicit else "none found at:\n" + "\n".join(
+            f"    {c}" for c in _remote_tool_candidates(repo))
         print(f"ci-lint local-gate run: {REMOTE_ENV}={host} needs forge-ci/gh-runner's "
-              f"scripts/remote-gate.py; set {REMOTE_TOOL_ENV} to its path or check out "
-              "gh-runner beside this repository", file=sys.stderr)
+              f"scripts/remote-gate.py; {why}\n"
+              f"  fix: export {REMOTE_TOOL_ENV}=/path/to/gh-runner/scripts/remote-gate.py\n"
+              "  or:  git clone https://github.com/forge-ci/gh-runner ~/.local/share/forge-ci/gh-runner\n"
+              f"  (not running the gate locally; unset {REMOTE_ENV} for a local run)", file=sys.stderr)
         return 2
     env = {k: v for k, v in os.environ.items() if k not in (REMOTE_ENV, REMOTE_TOOL_ENV)}
     print(f"ci-lint local-gate run: delegating to {host} via {tool}", file=sys.stderr, flush=True)
@@ -401,7 +427,8 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     p = sub.add_parser("local-gate", help="local gate first: run, attest, verify, hook (GATE-001..004, ci.yml#166)")
     lg = p.add_subparsers(dest="local_gate_command", required=True)
 
-    run = lg.add_parser("run", help="run the declared gate and stamp HEAD with a tree-bound Local-Gate trailer")
+    run = lg.add_parser("run", help="run the declared gate and stamp HEAD with a tree-bound Local-Gate trailer",
+                       description=REMOTE_HELP)
     run.add_argument("--repo", default=".")
     run.add_argument("--no-stamp", action="store_true", help="run only; do not amend HEAD")
     run.add_argument("--force", action="store_true", help="run even when HEAD is already attested")
