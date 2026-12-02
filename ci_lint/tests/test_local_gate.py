@@ -6,6 +6,8 @@ static-rule tests also need YAML tooling and are skipped without it.
 
 from __future__ import annotations
 
+import contextlib
+import io
 import shutil
 import subprocess
 import sys
@@ -208,7 +210,12 @@ class VerifyAndHookTest(TempRepoCase):
         self.assertEqual(default_outcome.state, "missing")
         self.assertIn("full remote suite runs", default_outcome.message)
         enforced = config.__class__(**{**config.__dict__, "mode": "enforce"})
-        self.assertEqual(verify(repo, enforced, sha=head, event="pull_request", author="dev").exit_code, 1)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            enforced_outcome = verify(repo, enforced, sha=head, event="pull_request", author="dev")
+        self.assertEqual(enforced_outcome.exit_code, 0)
+        self.assertFalse(enforced_outcome.attested)
+        self.assertIn("deprecation", err.getvalue().lower())
         run_gate(repo, config)
         head = _git(repo, "rev-parse", "HEAD")
         self.assertTrue(verify(repo, config, sha=head, event="pull_request", author="dev").attested)
@@ -217,20 +224,27 @@ class VerifyAndHookTest(TempRepoCase):
         repo = _repo(self.tmp, "print('ok')\n", mode="enforce")
         head = _git(repo, "rev-parse", "HEAD")
         line = f"refs/heads/main {head} refs/heads/main {'0' * 40}\n"
-        self.assertEqual(check_push(repo, line).exit_code, 1)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            unattested = check_push(repo, line)
+        self.assertEqual(unattested.exit_code, 0)
+        self.assertEqual(len(unattested.deprecated_enforce), 1)
+        self.assertIn("deprecation", err.getvalue().lower())
         tag = f"refs/tags/v1 {head} refs/tags/v1 {'0' * 40}\n"
         self.assertEqual(check_push(repo, tag).exit_code, 0)
         run_gate(repo, self.config(repo))
         head = _git(repo, "rev-parse", "HEAD")
         self.assertEqual(check_push(repo, f"refs/heads/main {head} refs/heads/main {'0' * 40}\n").exit_code, 0)
 
-    def test_check_push_wip_reason_admits_only_unattested_heads(self) -> None:
-        # ci.yml#406: a paused handoff branch cannot pass the gate yet; an
-        # explicit reason lets it through instead of a blanket --no-verify.
+    def test_check_push_wip_reason_records_wip_and_unattested_passes(self) -> None:
+        # ci.yml#406 + #597: unattested heads always pass; explicit WIP reason is recorded.
         repo = _repo(self.tmp, "print('ok')\n", mode="enforce")
         head = _git(repo, "rev-parse", "HEAD")
         line = f"refs/heads/wip {head} refs/heads/wip {'0' * 40}\n"
-        self.assertEqual(check_push(repo, line, wip_reason="  ").exit_code, 1)
+        with contextlib.redirect_stderr(io.StringIO()):
+            blank = check_push(repo, line, wip_reason="  ")
+        self.assertEqual(blank.exit_code, 0)
+        self.assertEqual(blank.wip, [])
         push = check_push(repo, line, wip_reason="paused draft for #1964")
         self.assertEqual(push.exit_code, 0)
         self.assertEqual(push.problems, [])
@@ -249,12 +263,17 @@ class VerifyAndHookTest(TempRepoCase):
                 self.assertEqual(push.problems, [])
                 self.assertEqual(len(push.shadow), 1)
 
-    def test_check_push_enforce_mode_refuses_unattested(self) -> None:
+    def test_check_push_enforce_mode_deprecates_refusal_and_allows_unattested(self) -> None:
         repo = _repo(self.tmp, "print('ok')\n", mode="enforce")
         head = _git(repo, "rev-parse", "HEAD")
-        push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n")
-        self.assertEqual(push.exit_code, 1)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n")
+        self.assertEqual(push.exit_code, 0)
+        self.assertEqual(push.problems, [])
         self.assertEqual(push.shadow, [])
+        self.assertEqual(len(push.deprecated_enforce), 1)
+        self.assertIn("deprecation", err.getvalue().lower())
 
     def test_install_hook_refreshes_managed_hook_idempotently(self) -> None:
         repo = _repo(self.tmp, "print('ok')\n")
@@ -284,91 +303,14 @@ class VerifyAndHookTest(TempRepoCase):
         self.assertEqual((hook.parent / "pre-push.pre-ci-lint").read_text(encoding="utf-8"), "#!/bin/sh\necho mine\n")
         self.assertIn(HOOK_MARKER, hook.read_text(encoding="utf-8"))
 
-    def test_check_push_flipping_enforce_to_shadow_is_still_refused(self) -> None:
-        repo = _repo(self.tmp, "print('ok')\n", mode="enforce")
-        base = _git(repo, "rev-parse", "HEAD")
-        (repo / "local-gate.toml").write_text(
-            (repo / "local-gate.toml").read_text(encoding="utf-8").replace('mode = "enforce"', 'mode = "shadow"'),
-            encoding="utf-8")
-        _git(repo, "commit", "-qam", "flip to shadow")
-        head = _git(repo, "rev-parse", "HEAD")
-        push = check_push(repo, f"refs/heads/x {head} refs/heads/x {base}\n")
-        self.assertEqual(push.exit_code, 1)
-        # A new branch is judged against the merge-base with origin's default branch.
-        _git(repo, "update-ref", "refs/remotes/origin/main", base)
-        new_branch = check_push(repo, f"refs/heads/y {head} refs/heads/y {'0' * 40}\n")
-        self.assertEqual(new_branch.exit_code, 1)
-
-    def _shadow_with_origin(self) -> tuple[Path, str]:
-        repo = _repo(self.tmp, "print('ok')\n", mode="shadow")
-        base = _git(repo, "rev-parse", "HEAD")
-        _git(repo, "update-ref", "refs/remotes/origin/main", base)
-        (repo / "src.txt").write_text("two\n", encoding="utf-8")
-        _git(repo, "commit", "-qam", "two")
-        return repo, base
-
-    def test_check_push_without_a_remote_base_fails_closed(self) -> None:
+    def test_check_push_unattested_passes_regardless_of_remote_base_or_shallow_clone(self) -> None:
+        # ci.yml#597: client-side attestation is optional, so unattested pushes
+        # never fail even without a remote base or in a shallow clone.
         repo = _repo(self.tmp, "print('ok')\n", mode="shadow")
         head = _git(repo, "rev-parse", "HEAD")
-        # The remote has a tip we never fetched and nothing resolves a base.
         push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'c' * 40}\n")
-        self.assertEqual(push.exit_code, 1)
-        self.assertIn("no remote base commit", push.problems[0])
-        self.assertIn("git fetch", push.problems[0])
-
-    def test_check_push_in_a_shallow_clone_fails_closed(self) -> None:
-        with tempfile.TemporaryDirectory() as raw:
-            origin = _repo(Path(raw) / "o", "print('ok')\n", mode="shadow") if (Path(raw) / "o").mkdir() is None else None
-            assert origin is not None
-            (origin / "src.txt").write_text("two\n", encoding="utf-8")
-            _git(origin, "commit", "-qam", "two")
-            clone = Path(raw) / "c"
-            proc = run_captured(["git", "clone", "-q", "--depth", "1", origin.as_uri(), str(clone)])
-            self.assertTrue(proc.ok, proc.stderr)
-            _git(clone, "config", "user.email", "t@example.com")
-            _git(clone, "config", "user.name", "t")
-            (clone / "src.txt").write_text("three\n", encoding="utf-8")
-            _git(clone, "commit", "-qam", "three")
-            _git(clone, "update-ref", "-d", "refs/remotes/origin/HEAD")
-            head = _git(clone, "rev-parse", "HEAD")
-            # Unrelated-history stand-in for a missing base: the default ref is gone.
-            _git(clone, "update-ref", "-d", "refs/remotes/origin/main")
-            push = check_push(clone, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n", remote="origin")
-            self.assertEqual(push.exit_code, 1)
-            self.assertIn("cannot be trusted", push.problems[0])
-
-    def test_check_push_judges_the_pushed_sha_not_head(self) -> None:
-        repo = _repo(self.tmp, "print('ok')\n", mode="shadow")
-        base = _git(repo, "rev-parse", "HEAD")
-        toml = repo / "local-gate.toml"
-        toml.write_text(toml.read_text(encoding="utf-8").replace("shadow", "enforce"), encoding="utf-8")
-        _git(repo, "commit", "-qam", "enforce")
-        _git(repo, "update-ref", "refs/remotes/origin/main", _git(repo, "rev-parse", "HEAD"))
-        toml.write_text(toml.read_text(encoding="utf-8").replace("enforce", "shadow"), encoding="utf-8")
-        _git(repo, "commit", "-qam", "flip to shadow")
-        pushed = _git(repo, "rev-parse", "HEAD")
-        line = f"refs/heads/x {pushed} refs/heads/x {'0' * 40}\n"
-        # A non-checked-out branch, and a detached HEAD at the old shadow commit:
-        # the merge-base must come from the pushed sha, not from HEAD.
-        _git(repo, "checkout", "-q", "--detach", base)
-        self.assertEqual(check_push(repo, line).exit_code, 1)
-        _git(repo, "checkout", "-q", "-b", "elsewhere", base)
-        self.assertEqual(check_push(repo, line).exit_code, 1)
-
-    def test_check_push_shadow_remote_tip_cannot_hide_enforcing_default_branch(self) -> None:
-        repo = _repo(self.tmp, "print('ok')\n", mode="enforce")
-        toml = repo / "local-gate.toml"
-        _git(repo, "update-ref", "refs/remotes/origin/main", _git(repo, "rev-parse", "HEAD"))
-        _git(repo, "checkout", "-q", "-b", "feature")
-        toml.write_text(toml.read_text(encoding="utf-8").replace("enforce", "shadow"), encoding="utf-8")
-        _git(repo, "commit", "-qam", "flip to shadow")
-        tip = _git(repo, "rev-parse", "HEAD")  # already on the remote branch
-        (repo / "src.txt").write_text("more\n", encoding="utf-8")
-        _git(repo, "commit", "-qam", "later")
-        pushed = _git(repo, "rev-parse", "HEAD")
-        push = check_push(repo, f"refs/heads/feature {pushed} refs/heads/feature {tip}\n")
-        self.assertEqual(push.exit_code, 1)
-        self.assertIn("mode = enforce", push.problems[0])
+        self.assertEqual(push.exit_code, 0)
+        self.assertEqual(len(push.shadow), 1)
 
     def test_check_push_first_push_of_a_new_repo_honours_shadow(self) -> None:
         repo = _repo(self.tmp, "print('ok')\n")
@@ -377,48 +319,6 @@ class VerifyAndHookTest(TempRepoCase):
         self.assertEqual(push.exit_code, 0)
         self.assertEqual(len(push.shadow), 1)
         self.assertTrue(push.mode_defaulted)
-
-    def test_check_push_unresolved_remote_refs_fail_closed(self) -> None:
-        repo = _repo(self.tmp, "print('ok')\n", mode="shadow")
-        head = _git(repo, "rev-parse", "HEAD")
-        _git(repo, "update-ref", "refs/remotes/origin/feature", head)  # remote refs, no default branch
-        push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n")
-        self.assertEqual(push.exit_code, 1)
-
-    def test_check_push_escalated_push_does_not_print_defaulted_notice(self) -> None:
-        repo = _repo(self.tmp, "print('ok')\n")
-        head = _git(repo, "rev-parse", "HEAD")
-        _git(repo, "update-ref", "refs/remotes/origin/feature", head)
-        push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n")
-        self.assertEqual(push.exit_code, 1)
-        self.assertFalse(push.mode_defaulted)
-
-    def test_check_push_missing_remote_tip_falls_back_to_merge_base(self) -> None:
-        repo, base = self._shadow_with_origin()
-        head = _git(repo, "rev-parse", "HEAD")
-        push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'b' * 40}\n")
-        self.assertEqual(push.exit_code, 0)
-        self.assertEqual(len(push.shadow), 1)
-        # And an enforce policy at the merge-base is honored, not skipped.
-        (repo / "local-gate.toml").write_text(
-            (repo / "local-gate.toml").read_text(encoding="utf-8").replace("shadow", "enforce"), encoding="utf-8")
-        _git(repo, "commit", "-qam", "enforce")
-        tip = _git(repo, "rev-parse", "HEAD")
-        _git(repo, "update-ref", "refs/remotes/origin/main", tip)
-        (repo / "local-gate.toml").write_text(
-            (repo / "local-gate.toml").read_text(encoding="utf-8").replace("enforce", "shadow"), encoding="utf-8")
-        _git(repo, "commit", "-qam", "flip")
-        flipped = _git(repo, "rev-parse", "HEAD")
-        refused = check_push(repo, f"refs/heads/x {flipped} refs/heads/x {'b' * 40}\n")
-        self.assertEqual(refused.exit_code, 1)
-        self.assertIn("mode = enforce", refused.problems[0])
-
-    def test_check_push_resolves_default_branch_from_the_pushed_remote(self) -> None:
-        repo = _repo(self.tmp, "print('ok')\n", mode="shadow")
-        head = _git(repo, "rev-parse", "HEAD")
-        _git(repo, "update-ref", "refs/remotes/upstream/master", head)
-        push = check_push(repo, f"refs/heads/x {head} refs/heads/x {'0' * 40}\n", remote="upstream")
-        self.assertEqual(push.exit_code, 0)
 
     def test_check_push_defaulted_mode_is_flagged(self) -> None:
         repo = _repo(self.tmp, "print('ok')\n")

@@ -125,14 +125,15 @@ class PrWorkflowTest(_Repo):
                    "    steps:\n      - uses: codecov/codecov-action@v5\n")
         self.assertEqual(self.statuses(check_pr_workflows(self.tmp)), [Status.NEEDS_REVIEW])
 
-    def test_oidc_on_pr(self) -> None:
-        self.write(".github/workflows/ci.yml", WF_HEAD.replace("contents: read", "id-token: write") +
-                   "  build:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo hi\n"
-                   "  lint:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n    steps:\n      - run: echo hi\n")
-        findings = check_pr_workflows(self.tmp)
-        self.assertEqual(len(findings), 1, findings)
-        self.assertIn("job 'build'", findings[0].message)
-        self.assertIn("id-token", findings[0].message)
+    def test_oidc_and_first_party_attestation_allowed_on_pr(self) -> None:
+        self.write(".github/workflows/ci.yml", WF_HEAD +
+                   "  attest:\n    runs-on: ubuntu-24.04\n    permissions:\n      contents: read\n"
+                   "      id-token: write\n      attestations: write\n    steps:\n"
+                   "      - run: prooft attest --ci\n"
+                   "      - uses: actions/attest-build-provenance@v2\n"
+                   "      - uses: actions/attest-sbom@v2\n"
+                   "      - uses: actions/attest@v2\n")
+        self.assertEqual(check_pr_workflows(self.tmp), [])
 
     def test_non_pr_workflow_ignored(self) -> None:
         self.write(".github/workflows/release.yml", "on:\n  push:\n    tags: ['v*']\njobs:\n  publish:\n"

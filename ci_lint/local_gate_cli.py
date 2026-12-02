@@ -26,6 +26,7 @@ from pathlib import Path
 
 from ci_lint.python_attestation import require_python_attestation
 from ci_lint.hosted_attestations import job_decisions as _job_decisions, trust_input
+from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import output_name as attestation_output_name
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Status
@@ -188,11 +189,40 @@ def _cmd_push(args: argparse.Namespace) -> int:
     return outcome.exit_code
 
 
-def _python_push_error(repo: Path, base: str, head: str) -> str | None:
+def _python_push_notice(repo: Path, base: str, head: str) -> str | None:
     try:
         return require_python_attestation(repo, base, head)
     except ValueError as exc:
         return str(exc)
+
+
+@dataclass(frozen=True)
+class _BasePolicyResult:
+    config: GateConfig | None = None
+    error: VerifyOutcome | None = None
+
+
+def _pr_base_config(repo: Path, config: GateConfig, base_sha: str | None) -> _BasePolicyResult:
+    if base_sha is None or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
+        return _BasePolicyResult(
+            error=VerifyOutcome(2, False, "base-unavailable", "[GATE-003] a valid PR base commit is required")
+        )
+    try:
+        _git(repo, "cat-file", "-e", f"{base_sha}^{{commit}}")
+    except GitError:
+        return _BasePolicyResult(
+            error=VerifyOutcome(2, False, "base-unavailable",
+                                "[GATE-003] PR base commit is unavailable; fetch full history")
+        )
+    base_policy = load_gate_config_at(repo, base_sha)
+    if base_policy.findings:
+        return _BasePolicyResult(
+            error=VerifyOutcome(2, False, "invalid-base-policy",
+                                "\n".join(finding.render() for finding in base_policy.findings))
+        )
+    # Initial enrollment can have no base declaration. Once adopted, a
+    # head cannot weaken mode or exemptions; the base owns both policies.
+    return _BasePolicyResult(config=base_policy.config or config)
 
 
 def _verify_policy(repo: Path, config: GateConfig, inp: TrustInput, *,
@@ -200,26 +230,30 @@ def _verify_policy(repo: Path, config: GateConfig, inp: TrustInput, *,
     if local_replay:
         return VerifyOutcome(0, False, "local-replay",
                              "[GATE-003] local workflow replay: run checks before creating attestation")
-    if inp.event in ("pull_request", "pull_request_target"):
-        if inp.base_sha is None or re.fullmatch(r"[0-9a-f]{40}", inp.base_sha) is None:
-            return VerifyOutcome(2, False, "base-unavailable", "[GATE-003] a valid PR base commit is required")
-        try:
-            _git(repo, "cat-file", "-e", f"{inp.base_sha}^{{commit}}")
-        except GitError:
-            return VerifyOutcome(2, False, "base-unavailable",
-                                 "[GATE-003] PR base commit is unavailable; fetch full history")
-        base_policy = load_gate_config_at(repo, inp.base_sha)
-        if base_policy.findings:
-            return VerifyOutcome(2, False, "invalid-base-policy",
-                                 "\n".join(finding.render() for finding in base_policy.findings))
-        # Initial enrollment can have no base declaration. Once adopted, a
-        # head cannot weaken mode or exemptions; the base owns both policies.
-        config = base_policy.config or config
-        if inp.head_repo and inp.head_repo == inp.base_repo:
-            error = _python_push_error(repo, inp.base_sha, inp.head_sha)
-            if error:
-                return VerifyOutcome(1, False, "python-lint-unverified", error)
-    return verify(repo, config, sha=inp.head_sha, event=inp.event, author=author)
+    is_pr = inp.event in ("pull_request", "pull_request_target")
+    if is_pr:
+        resolved = _pr_base_config(repo, config, inp.base_sha)
+        if resolved.error is not None:
+            return resolved.error
+        assert resolved.config is not None
+        config = resolved.config
+    outcome = verify(repo, config, sha=inp.head_sha, event=inp.event, author=author)
+    if outcome.exit_code != 0:
+        return outcome
+    if is_pr and inp.base_sha and inp.head_repo and inp.head_repo == inp.base_repo and outcome.attested:
+        notice = _python_push_notice(repo, inp.base_sha, inp.head_sha)
+        if notice is not None:
+            return VerifyOutcome(0, False, "python-lint-unattested", notice)
+    return outcome
+
+
+def _jobs_trusted(repo: Path, outcome: VerifyOutcome, inp: TrustInput, trusted: bool) -> bool:
+    if not trusted:
+        return False
+    if outcome.state == "python-lint-unattested" and inp.base_sha:
+        if load_attestation_definition(repo, rev=inp.base_sha) is None:
+            return False
+    return True
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -257,7 +291,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
             f"trust_reason={decision.reason}",
         ]
         report = [decision.render()]
-        for job in _job_decisions(repo, trust_input, decision.trusted):
+        jobs_trusted = _jobs_trusted(repo, outcome, trust_input, decision.trusted)
+        for job in _job_decisions(repo, trust_input, jobs_trusted):
             lines.append(f"{attestation_output_name(job.job)}={'true' if job.skip else 'false'}")
             report.append(f"[GATE-010] {job.job}: {'skip' if job.skip else 'run'} ({job.reason})")
         for line in report[1:]:
@@ -362,18 +397,17 @@ def _cmd_check_push(args: argparse.Namespace) -> int:
               f"{os.environ[WIP_PUSH_ENV].strip()!r}): {head}", file=sys.stderr)
     if push.mode_defaulted:
         print("ci-lint local-gate: notice: this repository's gate policy sets no `mode`, so it defaults to "
-              "shadow and this hook only warns about unattested heads; set mode = \"enforce\" in "
-              "local-gate.toml to refuse them", file=sys.stderr)
+              "shadow and this hook only warns about unattested heads (client-side attestation is optional)",
+              file=sys.stderr)
     for head in push.shadow:
         print(f"ci-lint local-gate: warning: unattested head pushed (mode = shadow; hosted CI runs the "
               f"full suite): {head}", file=sys.stderr)
     if code:
-        print("ci-lint local-gate: push refused -- these heads have not passed the local gate (GATE-003):", file=sys.stderr)
+        print("ci-lint local-gate: push refused (GATE-003):", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
-        print("  fix: check out the refused head and run ci-lint local-gate run, then push again", file=sys.stderr)
-        print(f"  WIP/handoff branch that cannot pass yet: {WIP_PUSH_ENV}='<reason>' git push "
-              "(admits unattested heads only; CI verify still fails the PR)", file=sys.stderr)
+        print("  fix: resolve the invalid gate policy or tampered/expired attestation trailer, then push again",
+              file=sys.stderr)
     return code
 
 

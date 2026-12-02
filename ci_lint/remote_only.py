@@ -93,9 +93,6 @@ REMOTE_ONLY_ACTIONS: tuple[RemoteOnlyAction, ...] = (
         "edits the site generator's config from the live Pages site",
         only_with=("static_site_generator", "generator_config_file"),
     ),
-    RemoteOnlyAction("actions/attest-build-provenance", "needs an OIDC token and sigstore"),
-    RemoteOnlyAction("actions/attest-sbom", "needs an OIDC token and sigstore"),
-    RemoteOnlyAction("actions/attest", "needs an OIDC token and sigstore"),
     RemoteOnlyAction("pypa/gh-action-pypi-publish", "trusted publishing needs an OIDC token"),
     RemoteOnlyAction("dependabot/fetch-metadata", "needs a Dependabot PR"),
     RemoteOnlyAction("codecov/codecov-action", "uploads to the hosted Codecov service"),
@@ -230,12 +227,6 @@ def check_coderabbit(repo_root: Path) -> list[Finding]:
 # ── workflows: act-impossible steps on PR events ──────────────────────────
 
 
-def _id_token_write(permissions: YamlValue) -> bool:
-    if permissions == "write-all":
-        return True
-    return as_dict(permissions).get("id-token") == "write"
-
-
 def _local_reusable(uses: YamlValue) -> str | None:
     if isinstance(uses, str) and uses.startswith("./.github/workflows/"):
         return uses[2:].split("@", 1)[0]
@@ -270,19 +261,18 @@ def _combine(job_gate: Confinement, step_gate: Confinement) -> Confinement:
 
 def _job_findings(wf: ParsedYamlFile, document: YamlValue, context: Confinement) -> list[Finding]:
     """`context` is the confinement inherited from a caller (NONE for a
-    directly PR-triggered workflow)."""
+    directly PR-triggered workflow).
+
+    First-party OIDC Sigstore CI attestation (`id-token: write`, `prooft`,
+    `actions/attest*`) is permitted on PR/`merge_group` workflows (ci.yml#597,
+    prooft#29); `SEC-002` governs `id-token: write` scoping.
+    """
 
     doc = as_dict(document)
     findings: list[Finding] = []
-    wf_oidc = _id_token_write(doc.get("permissions"))
     for job_id, job in jobs_of(doc).items():
         job_gate = _combine(context, classify_if(job.get("if")))
         where = f"job '{job_id}'"
-        oidc = _id_token_write(job.get("permissions")) if "permissions" in job else wf_oidc
-        if oidc:
-            finding = _confinement_finding(wf.path, where, "requests `id-token: write` (act has no OIDC issuer)", job_gate)
-            if finding is not None:
-                findings.append(finding)
         for step in steps_of(job):
             uses = step.get("uses")
             action = _remote_only(uses, step.get("with")) if isinstance(uses, str) else None

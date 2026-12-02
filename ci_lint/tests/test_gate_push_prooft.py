@@ -47,9 +47,9 @@ class _Repo(unittest.TestCase):
 
 
 class Gate014Test(_Repo):
-    def test_a_local_gate_only_repo_without_push_needs_review(self) -> None:
+    def test_a_local_gate_only_repo_without_push_is_clean(self) -> None:
         self.write("local-gate.toml", "[gate]\nrun = [\"./ci.py\"]\n")
-        self.assertEqual(self.rules(), [("GATE-014", Status.NEEDS_REVIEW)])
+        self.assertEqual(self.rules(), [])
 
     def test_a_delegating_push_with_a_lint_lane_is_clean(self) -> None:
         self.write("push", DELEGATING_PUSH)
@@ -59,11 +59,9 @@ class Gate014Test(_Repo):
     def test_a_repo_without_push_or_attestation_is_out_of_scope(self) -> None:
         self.assertEqual(self.rules(), [])
 
-    def test_an_attesting_repo_without_push_is_flagged(self) -> None:
+    def test_an_attesting_repo_without_push_is_clean(self) -> None:
         self.write("ci-attestations.yml", RUST_POLICY)
-        findings = check_gate_014(self.root)
-        self.assertEqual([f.rule for f in findings], ["GATE-014"])
-        self.assertIn("no root `./push`", findings[0].message)
+        self.assertEqual(check_gate_014(self.root), [])
 
     def test_a_push_that_attests_and_pushes_itself_is_flagged_per_line(self) -> None:
         self.write("push", "#!/usr/bin/env python\nrun(['python', '-m', 'ci.attest'])\nrun(['git', 'push', 'origin'])\n"

@@ -131,15 +131,9 @@ def _finding(rule: str, message: str, fix: str, line: int | None = None,
 
 
 def check_gate_014(repo_root: Path) -> list[Finding]:
+    """`./push` is optional (ci.yml#597); validate its hygiene only when present."""
     push = repo_root / PUSH
     if not push.is_file():
-        if (repo_root / DEFINITION).is_file():
-            return [_finding(RULE_PUSH, "an attesting repository has no root `./push`", FIX_DELEGATE)]
-        if (repo_root / LOCAL_GATE).is_file():
-            # A Local-Gate-only repository attests through `ci-lint local-gate run`;
-            # moving it to prooft needs a ci-attestations.yml first, so it is reviewed, not failed.
-            return [_finding(RULE_PUSH, "a local-gate repository has no root `./push`", FIX_DELEGATE,
-                             status=Status.NEEDS_REVIEW)]
         return []
     try:
         text = push.read_text(encoding="utf-8")
@@ -278,21 +272,66 @@ def _ci_toml_targets(repo_root: Path) -> list[str]:
     return list(dict.fromkeys(targets))
 
 
+def _cargo_soldr_targets(repo_root: Path) -> list[str]:
+    try:
+        data = tomllib.loads((repo_root / "Cargo.toml").read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
+        return []
+    workspace = data.get("workspace")
+    metadata = workspace.get("metadata") if isinstance(workspace, dict) else None
+    soldr = metadata.get("soldr") if isinstance(metadata, dict) else None
+    raw = soldr.get("targets") if isinstance(soldr, dict) else None
+    if not isinstance(raw, list):
+        return []
+    return list(dict.fromkeys(str(t) for t in raw if isinstance(t, str) and t))
+
+
+def _lane_runs_soldr(doc: dict, lane: object) -> bool:
+    lanes = doc.get("lanes")
+    if not isinstance(lanes, dict) or not isinstance(lane, str):
+        return False
+    spec = lanes.get(lane)
+    if not isinstance(spec, dict):
+        return False
+    run = spec.get("run")
+    if isinstance(run, str):
+        stripped = run.strip()
+        return stripped == "soldr" or stripped.startswith("soldr ")
+    return isinstance(run, list) and bool(run) and str(run[0]) == "soldr"
+
+
+def _rust_all_lint_soldr(doc: dict, gates: dict) -> bool:
+    body = gates.get("rust/all/lint")
+    return isinstance(body, dict) and _lane_runs_soldr(doc, body.get("lane"))
+
+
 def _missing_target_lint(repo_root: Path, doc: dict) -> list[Finding]:
-    """Clause 9 (review): every ci.toml target has local Clippy and Dylint gates."""
+    """Clause 9 (review): every declared target has local Clippy and Dylint gates.
+
+    Recognizes `rust/all/lint` backed by `run: soldr` (PR #590) and targets
+    declared in both `ci.toml [platforms]` and `Cargo.toml`
+    `[workspace.metadata.soldr].targets`.
+    """
     gates = doc.get("gates")
     if not isinstance(gates, dict):
         return []
     local = {str(g) for g, b in gates.items() if isinstance(b, dict) and "lane" in b}
     if not any(g.startswith("rust/") for g in local):
         return []
+    ci_targets = _ci_toml_targets(repo_root)
+    soldr_targets = _cargo_soldr_targets(repo_root)
+    targets = list(dict.fromkeys([*ci_targets, *soldr_targets]))
+    soldr_all_lint = _rust_all_lint_soldr(doc, gates)
     findings: list[Finding] = []
-    for target in _ci_toml_targets(repo_root):
+    for target in targets:
+        if soldr_all_lint and (not soldr_targets or target in soldr_targets):
+            continue
         missing = [c for c in ("clippy", "dylint")
                    if f"rust/{target}/{c}" not in local and f"rust/all/{c}" not in local]
         if missing:
+            source = "ci.toml" if target in ci_targets else "Cargo.toml"
             findings.append(_finding(
-                RULE_TESTS_REMOTE, f"ci.toml target `{target}` has no locally attested "
+                RULE_TESTS_REMOTE, f"{source} target `{target}` has no locally attested "
                 f"{' or '.join(missing)} gate; the push lints every shipped target", FIX_ALL_TARGETS,
                 status=Status.NEEDS_REVIEW, path=DEFINITION))
     return findings

@@ -44,11 +44,14 @@ class RequiredModeTest(GitCase):
         self.assertIn("rust/all/fmt not attested for tree", out)
         self.assertIn("Run ./push", out)
 
-    def test_missing_required_gate_enforce_exits_one(self):
+    def test_missing_required_gate_enforce_emits_deprecation_notice_and_exits_zero(self):
         self.commit("only")
         code, out = _verify_with_required(self, "--required", "rust/all/fmt", "--mode", "enforce")
-        self.assertEqual(code, 1, out)
-        self.assertIn("::error title=Missing client attestation::", out)
+        self.assertEqual(code, 0, out)
+        self.assertIn("::notice title=Deprecated --mode enforce::", out)
+        self.assertNotIn("::error", out)
+        self.assertIn("soldr lint", out)
+        self.assertNotIn("soldr lint rust --attest", out)
 
     def test_mode_off_is_silent_and_unchanged(self):
         self.commit("only")
@@ -63,6 +66,15 @@ class RequiredModeTest(GitCase):
         code, out = _verify_with_required(self, "--required", "rust/all/fmt", "--mode", "enforce")
         self.assertEqual(code, 0, out)
         self.assertNotIn("Missing client attestation", out)
+
+    def test_tampered_trailer_still_exits_one(self):
+        self.commit("base")
+        self.commit("feature")
+        tampered = self.attest("rust/all/fmt", "rust").replace('"secs":3', '"secs":99')
+        self.amend_with(tampered)
+        code, out = _verify_with_required(self, "--required", "rust/all/fmt", "--mode", "enforce")
+        self.assertEqual(code, 1, out)
+        self.assertIn("bad-stamp", out)
 
     def test_comma_separated_and_repeated_flags_accumulate(self):
         self.commit("only")

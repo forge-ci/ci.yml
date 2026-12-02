@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import io
 import os
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from unittest.mock import patch
 
@@ -66,10 +66,16 @@ class LocalReplayVerifyTest(TempRepoCase):
         self.assertIn("trusted=false\n", result.github_output)
         self.assertIn("skip_lint=false\n", result.github_output)
 
-    def test_hosted_unattested_head_still_fails_enforcement(self) -> None:
+    def test_hosted_unattested_head_falls_through_to_ci_not_local_replay(self) -> None:
         sha = self.prepare()
         for act in ("", "false", "unknown"):
             with self.subTest(act=act):
-                result = self.invoke(sha, act)
-                self.assertEqual(result.code, 1, result.output)
+                err = io.StringIO()
+                with redirect_stderr(err):
+                    result = self.invoke(sha, act)
+                self.assertEqual(result.code, 0, result.output)
                 self.assertIn("attested=false\n", result.github_output)
+                self.assertIn("state=missing\n", result.github_output)
+                self.assertIn("trusted=false\n", result.github_output)
+                self.assertIn("skip_lint=false\n", result.github_output)
+                self.assertIn("deprecation", err.getvalue().lower())

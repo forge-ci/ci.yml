@@ -57,6 +57,7 @@ from typing import BinaryIO
 
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import make as make_attestation
+from ci_lint.attestations import parse_trailers as parse_attestation_trailers
 from ci_lint.attestations import strip_trailers as strip_attestation_trailers
 from ci_lint.attestations import MISSING, VALID, verify_commit as verify_gate_attestations
 from ci_lint.finding import Finding, Status
@@ -111,6 +112,7 @@ SETUP_ACTIONS: frozenset[str] = frozenset(
 VERIFY_TOKEN = "local-gate verify"
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _TRAILER_RE = re.compile(rf"^{TRAILER_KEY}:\s*(?P<body>.+?)\s*$", re.MULTILINE)
+_CI_ATTESTATION_LINE = re.compile(r"^Ci-Attestation:(?P<rest>.*)$", re.MULTILINE)
 _SHELL_BOILERPLATE = re.compile(r"^(set\s+-[a-zA-Z]+(\s+\S+)*|shopt\s.*|cd\s+\S+)$")
 
 
@@ -970,6 +972,33 @@ class PushCheck:
     shadow: list[str] = field(default_factory=list)
     # True when a checked head's policy leaves `mode` to the shadow default.
     mode_defaulted: bool = False
+    # Unattested heads admitted under deprecated `mode = "enforce"` (ci.yml#597).
+    deprecated_enforce: list[str] = field(default_factory=list)
+
+
+def tampered_attestation_problems(repo: Path, sha: str) -> tuple[str, ...]:
+    """Return problems for any malformed or bad-stamp Ci-Attestation trailer on `sha`.
+
+    Missing client attestations are allowed (client attestation is optional),
+    but tamper-evidence stays fail-closed when a trailer is present and
+    malformed or its stamp does not match the record (ci.yml#597).
+    """
+
+    try:
+        message = _git(repo, "log", "-1", "--format=%B", sha)
+    except GitError:
+        return ()
+    problems: list[str] = []
+    for match in _CI_ATTESTATION_LINE.finditer(message):
+        body = match.group("rest").strip()
+        if not (body.startswith("{") and body.endswith("}")):
+            problems.append("malformed Ci-Attestation trailer: expected a JSON object")
+    for item in parse_attestation_trailers(message):
+        if item.error is not None:
+            problems.append(item.error)
+        elif item.attestation is not None and item.attestation.compute_stamp() != item.attestation.stamp:
+            problems.append(f"{item.attestation.gate}: bad-stamp: stamp does not match the record")
+    return tuple(problems)
 
 
 def _publication_problems(repo: Path, sha: str, config: GateConfig) -> tuple[str, ...]:
@@ -992,118 +1021,32 @@ def _publication_problems(repo: Path, sha: str, config: GateConfig) -> tuple[str
                             if status.state != VALID and (status.gate in required or status.state != MISSING))
 
 
-def _commit_exists(repo: Path, sha: str) -> bool:
-    try:
-        _git(repo, "rev-parse", "--verify", "--quiet", f"{sha}^{{commit}}")
-    except GitError:
-        return False
-    return True
-
-
-def _default_branch_refs(repo: Path, remote: str | None) -> list[str]:
-    """Candidate refs for the remote's default branch: origin/HEAD, then the
-    pushed-to remote's HEAD/main/master, then origin's main/master."""
-
-    names = ["origin"] + ([remote] if remote and remote != "origin" else [])
-    refs = [f"refs/remotes/{name}/HEAD" for name in names]
-    refs += [f"refs/remotes/{name}/{branch}" for name in names for branch in ("main", "master")]
-    return [ref for ref in refs if _commit_exists(repo, ref)]
-
-
-def _remote_bases(repo: Path, local_sha: str, remote_sha: str, remote: str | None) -> list[str]:
-    """Every commit whose policy the push is judged against besides its own:
-    the remote tip when it is known locally, AND the merge-base of the
-    *pushed* commit (not HEAD) with the remote's default branch. Both are
-    needed: a tip that already flipped to shadow must not hide an enforcing
-    default branch."""
-
-    bases: list[str] = []
-    if remote_sha != ZERO_SHA and _commit_exists(repo, remote_sha):
-        bases.append(remote_sha)
-    for ref in _default_branch_refs(repo, remote):
-        try:
-            merge_base = _git(repo, "merge-base", ref, local_sha).strip()
-        except GitError:
-            continue
-        if merge_base:
-            bases.append(merge_base)
-            break
-    return bases
-
-
-def _unresolved_base_is_unsafe(repo: Path, remote_sha: str) -> bool:
-    """With no base found, honour the local mode only when there is nothing to
-    compare against at all (a brand-new repository, or a URL remote with no
-    tracking refs). A shallow clone, a remote tip we lack, or tracking refs
-    that do not resolve mean a base exists but is out of reach: fail closed."""
-
-    try:
-        if _git(repo, "rev-parse", "--is-shallow-repository").strip() == "true":
-            return True
-        if remote_sha != ZERO_SHA:
-            return True
-        return bool(_git(repo, "for-each-ref", "--count=1", "refs/remotes").strip())
-    except GitError:
-        return True
-
-
-@dataclass(frozen=True)
-class EffectiveMode:
-    mode: str
-    why: str | None = None
-
-
-def _strictest_mode(repo: Path, local_sha: str, remote_sha: str, local_mode: str,
-                    remote: str | None = None) -> EffectiveMode:
-    """`enforce` in the pushed policy or any base policy wins, so a branch
-    cannot escape the hook by flipping `mode` to shadow. A base commit with no
-    gate policy at all counts as shadow. Fails closed (reason in `why`) when a
-    base policy is unreadable or a base exists but cannot be reached."""
-
-    if local_mode == "enforce":
-        return EffectiveMode(local_mode)
-    fix = ("fetch the remote (`git fetch origin`, `git fetch --unshallow` for a shallow clone) or set "
-           "`mode` explicitly on the default branch")
-    bases = _remote_bases(repo, local_sha, remote_sha, remote)
-    if not bases:
-        if _unresolved_base_is_unsafe(repo, remote_sha):
-            return EffectiveMode(
-                "enforce", f"mode = shadow cannot be trusted: no remote base commit to compare against; {fix}")
-        return EffectiveMode(local_mode)
-    for base in dict.fromkeys(bases):
-        if base == local_sha:
-            continue
-        remote_policy = load_gate_config_at(repo, base)
-        if remote_policy.findings:
-            return EffectiveMode(
-                "enforce", f"mode = shadow cannot be trusted: the base policy at {base[:12]} is unreadable; {fix}")
-        if remote_policy.config is not None and remote_policy.config.mode == "enforce":
-            return EffectiveMode("enforce", f"the remote policy at {base[:12]} sets mode = enforce")
-    return EffectiveMode(local_mode)
-
-
 def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None,
                remote: str | None = None) -> PushCheck:
     """git's pre-push stdin: `<local ref> <local sha> <remote ref> <remote sha>`
-    per line. Every pushed branch head must be attested; tags and deletes
-    pass. A non-blank `wip_reason` admits unattested heads only (a paused
-    handoff branch, ci.yml#406); gate-policy and publication problems still
-    refuse, and hosted `local-gate verify` still fails the unattested PR.
-    Under the pushed policy's `mode = "shadow"` an unattested head is reported
-    in `PushCheck.shadow` and the push passes (talos-hq/clud#2265); `enforce`
-    refuses it."""
+    per line. Tags and deletes pass. Client-side attestation is optional
+    (ci.yml#597): unattested heads never refuse a push (`mode = "enforce"`
+    emits a deprecation notice to stderr and exits 0 so CI runs the checks).
+    Malformed or tampered `Ci-Attestation:` trailers, invalid outgoing gate
+    policies, and qualified replay publication failures are still refused."""
 
+    del remote  # kept for pre-push CLI signature compatibility
     wip_reason = (wip_reason or "").strip() or None
     problems: list[str] = []
     wip: list[str] = []
     shadow: list[str] = []
+    deprecated_enforce: list[str] = []
     defaulted = False
     for line in stdin_text.splitlines():
         parts = line.split()
         if len(parts) != 4:
             continue
-        local_ref, local_sha, remote_ref, remote_sha = parts
+        local_ref, local_sha, remote_ref, _remote_sha = parts
         if local_sha == ZERO_SHA or remote_ref.startswith("refs/tags/"):
+            continue
+        tampered = tampered_attestation_problems(repo, local_sha)
+        if tampered:
+            problems.extend(f"{local_ref} -> {remote_ref}: {problem}" for problem in tampered)
             continue
         loaded = load_gate_config_at(repo, local_sha)
         if loaded.findings:
@@ -1112,25 +1055,32 @@ def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None,
             continue
         if loaded.config is None:
             continue
-        not_explicit = not loaded.config.mode_explicit
+        defaulted = defaulted or (not loaded.config.mode_explicit)
         result = check_commit(repo, local_sha)
         if not result.ok:
             detail = f"{local_ref} -> {remote_ref}: {result.detail}"
             if wip_reason:
                 wip.append(detail)
-                defaulted = defaulted or not_explicit
+            elif loaded.config.mode == "enforce":
+                print(
+                    f'ci-lint local-gate: deprecation: mode = "enforce" no longer refuses unattested pushes '
+                    f"({detail}); client-side attestation is optional and CI will run the checks",
+                    file=sys.stderr,
+                )
+                deprecated_enforce.append(detail)
             else:
-                effective = _strictest_mode(repo, local_sha, remote_sha, loaded.config.mode, remote)
-                if effective.mode == "shadow":
-                    shadow.append(detail)
-                    defaulted = defaulted or not_explicit
-                else:
-                    problems.append(f"{detail} ({effective.why})" if effective.why else detail)
+                shadow.append(detail)
         else:
-            defaulted = defaulted or not_explicit
             problems.extend(f"{local_ref} -> {remote_ref}: {problem}"
                             for problem in _publication_problems(repo, local_sha, loaded.config))
-    return PushCheck(exit_code=1 if problems else 0, problems=problems, wip=wip, shadow=shadow, mode_defaulted=defaulted)
+    return PushCheck(
+        exit_code=1 if problems else 0,
+        problems=problems,
+        wip=wip,
+        shadow=shadow,
+        mode_defaulted=defaulted,
+        deprecated_enforce=deprecated_enforce,
+    )
 
 
 def hook_script(launcher: str, *, remote_probe: bool = True) -> str:
@@ -1264,10 +1214,22 @@ def verify(
 ) -> VerifyOutcome:
     """Only `pull_request`/`pull_request_target` heads are judged: a push to
     the default branch is a merge of an already-verified PR, and schedule or
-    dispatch runs are not an author's iteration loop."""
+    dispatch runs are not an author's iteration loop. Client-side attestation
+    is optional (ci.yml#597): missing attestations emit `attested=false` with
+    exit 0 (`mode = "enforce"` prints a deprecation notice to stderr), while
+    malformed or tampered `Ci-Attestation:` trailers are strictly rejected."""
 
     if event not in ("pull_request", "pull_request_target"):
         return VerifyOutcome(0, False, "not-applicable", f"[GATE-003] event '{event}' is not a pull request; nothing to verify")
+    tampered = tampered_attestation_problems(repo, sha)
+    if tampered:
+        detail = "; ".join(tampered)
+        return VerifyOutcome(
+            1,
+            False,
+            "tampered",
+            f"[GATE-003] {sha[:12]} rejected: malformed or tampered Ci-Attestation trailer ({detail})",
+        )
     if author is not None and author in config.exempt_authors:
         return VerifyOutcome(0, False, "exempt", f"[GATE-003] author '{author}' is exempt; the full remote run applies")
     result = check_commit(repo, sha)
@@ -1285,7 +1247,17 @@ def verify(
             result.state,
             message + "\n    (mode = shadow: not enforced — the full remote suite runs instead of skipping)",
         )
-    return VerifyOutcome(1, False, result.state, message)
+    print(
+        '[GATE-003] deprecation: mode = "enforce" no longer refuses unattested PRs; '
+        "client-side attestation is optional and unattested heads fall through to CI",
+        file=sys.stderr,
+    )
+    return VerifyOutcome(
+        0,
+        False,
+        result.state,
+        message + "\n    (mode = enforce is deprecated: client-side attestation is optional — the full remote suite runs instead of skipping)",
+    )
 
 
 # ── static rules (GATE-001, GATE-002) ────────────────────────────────────────

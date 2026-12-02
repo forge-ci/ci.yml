@@ -38,7 +38,7 @@ def python_changed(repo: Path, base: str, head: str) -> bool:
 
 
 def require_python_attestation(repo: Path, base: str, head: str) -> str | None:
-    """Return the same-repository admission error, if Python changed."""
+    """Return an unattested notice if Python changed and lacks valid client proof."""
     if not python_changed(repo, base, head):
         return None
     definition = Definition(VERSION, PYTHON_LINT, (), RULE)
@@ -47,7 +47,10 @@ def require_python_attestation(repo: Path, base: str, head: str) -> str | None:
     valid = {status.gate for status in result.statuses if status.state == VALID}
     if required <= valid and not result.malformed:
         return None
-    return f"[{RULE}] Python inputs changed: run ./push to attest basedpyright, Ruff check (with I), and Ruff format for this exact head"
+    return (
+        f"[{RULE}] Python inputs changed without valid client attestations for "
+        "basedpyright, Ruff check (with I), and Ruff format; CI will run Python lint"
+    )
 
 
 def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
@@ -84,12 +87,14 @@ def check_gate_020(repo: Path) -> list[Finding]:
         return []
     findings = _toolchain_findings(repo, paths)
     loaded = load_definition(repo)
-    if not (loaded and loaded.definition and all(
+    if loaded is None:
+        return findings
+    if not (loaded.definition and all(
         loaded.definition.gate(gate.path) == gate for gate in PYTHON_LINT
     )):
         findings.append(Finding(
             rule=RULE, path="ci-attestations.yml",
-            message="tracked Python sources require all three push attestation gates",
+            message="ci-attestations.yml with tracked Python sources must declare all three Python lint gates",
             fix="declare python/all/basedpyright, python/all/ruff-check, and python/all/ruff-format for lane py-static and record all three after the checks pass",
         ))
     return findings

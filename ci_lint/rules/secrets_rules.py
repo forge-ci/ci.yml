@@ -148,6 +148,7 @@ def _top_level_permission_findings(perms: YamlValue, path: str) -> list[Finding]
 
 
 CRATES_IO_AUTH_ACTION = "rust-lang/crates-io-auth-action"
+_PROOFT_RE = re.compile(r"\bprooft\b")
 
 
 def _pypi_environment(ci: CiToml) -> str:
@@ -166,19 +167,44 @@ def _uses_action(job: dict[str, YamlValue], action: str) -> bool:
     return False
 
 
+def _is_oidc_attestation_job(job: dict[str, YamlValue]) -> bool:
+    """First-party OIDC Sigstore CI attestation job (ci.yml#597, prooft#29):
+    invokes `prooft` or `actions/attest*` without requiring a release
+    deployment environment."""
+
+    steps = job.get("steps")
+    if not isinstance(steps, list):
+        return False
+    for step in steps:
+        if not isinstance(step, dict):
+            continue
+        uses = step.get("uses")
+        if isinstance(uses, str):
+            action = uses.split("@", 1)[0].lower()
+            if action == "actions/attest" or action.startswith("actions/attest-") or _PROOFT_RE.search(action):
+                return True
+        run = step.get("run")
+        if isinstance(run, str) and _PROOFT_RE.search(run):
+            return True
+    return False
+
+
 def _is_oidc_publisher(
     ci: CiToml, job_id: str, job: dict[str, YamlValue], env_name: YamlValue
 ) -> bool:
-    """ci.yml#134: the PyPI publisher is the 'publish' job in
-    [publish].pypi.environment; a crates.io trusted publisher is any job
-    that exchanges its OIDC token through rust-lang/crates-io-auth-action
-    inside a deployment environment (crates.io binds the registration to
-    the workflow/job/environment, so its names are not ours to choose).
-    Either way the job must still be listed in [allow].permissions."""
+    """ci.yml#134 / #597: `id-token: write` is allowed on:
+    - the PyPI `publish` job in `[publish].pypi.environment`,
+    - a crates.io trusted publisher running `rust-lang/crates-io-auth-action`
+      inside a deployment environment, or
+    - a first-party OIDC Sigstore CI attestation job invoking `prooft` or
+      `actions/attest*` (no release environment required).
+    Either way the job must still be listed in `[allow].permissions`."""
 
     if job_id == "publish" and env_name == _pypi_environment(ci):
         return True
-    return isinstance(env_name, str) and bool(env_name) and _uses_action(job, CRATES_IO_AUTH_ACTION)
+    if isinstance(env_name, str) and bool(env_name) and _uses_action(job, CRATES_IO_AUTH_ACTION):
+        return True
+    return _is_oidc_attestation_job(job)
 
 
 def _job_permission_findings(
@@ -233,13 +259,13 @@ def _job_permission_findings(
                 Finding(
                     rule="SEC-002",
                     path=path,
-                    message=f"{loc}.id-token = 'write' is only allowed on an OIDC publisher: the 'publish' "
-                    f"job with 'environment: {pypi_env}' ([publish].pypi.environment), or a job that "
-                    f"exchanges the token via {CRATES_IO_AUTH_ACTION} inside a deployment environment "
-                    f"(job '{job_id}' has environment={env_name!r})",
-                    fix="remove 'id-token: write' here; mint OIDC tokens only in the publishing job -- "
-                    f"'publish' with 'environment: {pypi_env}', or a crates.io trusted-publishing job "
-                    f"that runs {CRATES_IO_AUTH_ACTION} under an 'environment:'",
+                    message=f"{loc}.id-token = 'write' is only allowed on an OIDC publisher or CI attestation job: "
+                    f"the 'publish' job with 'environment: {pypi_env}' ([publish].pypi.environment), a job that "
+                    f"exchanges the token via {CRATES_IO_AUTH_ACTION} inside a deployment environment, or a job "
+                    f"invoking `prooft` / `actions/attest*` (job '{job_id}' has environment={env_name!r})",
+                    fix="remove 'id-token: write' here; mint OIDC tokens only in 'publish' with "
+                    f"'environment: {pypi_env}', a crates.io trusted-publishing job running {CRATES_IO_AUTH_ACTION} "
+                    "under an 'environment:', or a declared CI attestation job invoking `prooft` / `actions/attest*`",
                 )
             )
     return findings

@@ -70,11 +70,13 @@ class PythonAttestationTests(TestCase):
         lint_config = self.commit("ruff.toml", "[lint]\n")
         self.assertTrue(python_changed(self.root, self.base, lint_config))
 
-    def test_push_contract_requires_declaration(self) -> None:
+    def test_push_contract_requires_declaration_when_opted_in(self) -> None:
         self.commit("push", "prooft --push\n")
         self.commit("pyproject.toml", "[tool.basedpyright]\n[tool.ruff.lint]\nselect = ['I']\n")
         self.commit("lint", "uv run basedpyright\nuv run ruff check .\nuv run ruff format --check .\n")
-        self.assertEqual([finding.rule for finding in check_gate_020(self.root)], ["GATE-020"])
+        # Omitting ci-attestations.yml is valid (Python lint runs in CI, #597).
+        self.assertEqual(check_gate_020(self.root), [])
+        # Once a repo opts into ci-attestations.yml, all three gates are required.
         self.commit("ci-attestations.yml", "version: 1\ngates:\n  python/all/lint: {lane: py-static}\n")
         self.assertEqual([finding.rule for finding in check_gate_020(self.root)], ["GATE-020"])
         self.commit("ci-attestations.yml", "version: 1\ngates:\n" + "".join(
@@ -82,10 +84,10 @@ class PythonAttestationTests(TestCase):
         ))
         self.assertEqual(check_gate_020(self.root), [])
 
-    def test_python_repo_needs_config_and_receipts_without_root_push(self) -> None:
+    def test_python_repo_checks_toolchain_without_requiring_ci_attestations(self) -> None:
         findings = check_gate_020(self.root)
         self.assertTrue(any("basedpyright configuration" in f.message for f in findings))
-        self.assertTrue(any(f.path == "ci-attestations.yml" for f in findings))
+        self.assertFalse(any(f.path == "ci-attestations.yml" for f in findings))
 
     def test_detects_legacy_commands_but_not_inactive_dependencies(self) -> None:
         self.commit("pyproject.toml", "[tool.basedpyright]\n[tool.ruff.lint]\nselect = ['I']\n"

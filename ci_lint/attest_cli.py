@@ -100,10 +100,11 @@ def _required_gates(args: argparse.Namespace) -> list[str]:
 def _report_required(args: argparse.Namespace, repo: Path, result: CommitAttestations) -> int:
     """Report the `--required` gates the commit did not attest, honouring --mode.
 
-    `off` prints nothing and returns 0 so the command behaves exactly as before;
-    `warn` prints an annotation and still returns 0; `enforce` prints an ::error
-    and returns 1. A stale or forged trailer arrives here as `missing`, never as
-    a failure, so the message is always "not attested".
+    `off` prints nothing and returns 0; `warn` prints a warning annotation and
+    returns 0; `enforce` is deprecated (client-side attestation is optional,
+    ci.yml#597) and prints a non-fatal deprecation notice and returns 0 so
+    unattested PRs fall through to CI. Tampered or malformed trailers are
+    already rejected by `_cmd_verify` before this helper runs.
     """
 
     gates = _required_gates(args)
@@ -117,13 +118,17 @@ def _report_required(args: argparse.Namespace, repo: Path, result: CommitAttesta
     for gate in missing:
         text = (
             f"{gate} not attested for tree {tree}. Run ./push "
-            "(it runs 'soldr lint rust --attest' and stamps the commit)."
+            "(optional accelerator: runs 'soldr lint' and stamps the commit); CI will run this gate."
         )
         if args.mode == "enforce":
-            print(f"::error title=Missing client attestation::{text}")
+            print(
+                "::notice title=Deprecated --mode enforce::"
+                "client-side attestation is optional (--mode enforce no longer fails unattested PRs); "
+                f"{text}"
+            )
         else:
             print(f"::warning title=Missing client attestation::{text}")
-    return 1 if args.mode == "enforce" else 0
+    return 0
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
@@ -329,7 +334,7 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
         choices=("off", "warn", "enforce"),
         default="off",
         help="what a missing --required gate does: off prints nothing, warn annotates and exits 0, "
-        "enforce annotates and exits 1 (default: off)",
+        "enforce emits a deprecation notice and exits 0 (client attestation is optional; default: off)",
     )
     v.set_defaults(func=_cmd_verify)
 

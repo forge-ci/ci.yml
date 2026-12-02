@@ -137,11 +137,18 @@ class AttestedGateTest(unittest.TestCase):
                 with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request",
                                             "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}):
                     output = io.StringIO()
-                    with contextlib.redirect_stdout(output):
+                    err = io.StringIO()
+                    with contextlib.redirect_stdout(output), contextlib.redirect_stderr(err):
                         code = main(["local-gate", "verify", "--repo", str(self.repo), "--trust",
                                      "--author", "developer"])
-                self.assertEqual(code, 1, output.getvalue())
+                # Base policy still governs (head cannot flip to shadow or exempt itself),
+                # while deprecated mode = enforce falls through to CI with exit 0 and skips nothing (#597).
+                self.assertEqual(code, 0, output.getvalue())
+                self.assertIn("deprecation", err.getvalue().lower())
                 self.assertNotIn("mode = shadow", output.getvalue())
+                self.assertNotIn("exempt", output.getvalue())
+                self.assertIn("head-not-attested", output.getvalue())
+                self.assertIn("ci.yml:lint: run", output.getvalue())
 
     def test_missing_or_unavailable_pr_base_cannot_use_head_shadow_policy(self):
         import contextlib
