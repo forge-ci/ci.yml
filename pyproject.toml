@@ -1,6 +1,6 @@
 # Packaging only, so any repository can run the checker without a sister
-# checkout (zackees/ci.yml#166):
-#   uvx --from git+https://github.com/zackees/ci.yml@<sha> ci-lint local-gate run
+# checkout (forge-ci/ci.yml#166):
+#   uvx --from git+https://github.com/forge-ci/ci.yml@<sha> ci-lint local-gate run
 # The ci_lint source stays standard-library-importable, but the packaged
 # entrypoint depends on PyYAML: without it the fallback parser cannot read
 # real workflows and `local-gate lint` reports false GATE-008 violations
@@ -8,7 +8,7 @@
 [project]
 name = "ci-lint"
 version = "0.1.0"
-description = "Fleet CI policy checker for zackees/ci.yml"
+description = "Fleet CI policy checker for forge-ci/ci.yml"
 requires-python = ">=3.11"
 dependencies = ["pyyaml>=6"]
 
@@ -30,7 +30,11 @@ include = ["ci_lint*"]
 [tool.setuptools.package-data]
 ci_lint = ["data/*.toml"]
 
-# PY-004 (zackees/ci.yml#229): the function-complexity ratchet, applied to
+# GATE-020 (forge-ci/ci.yml#589/#603): Forge CI Python type-check configuration.
+[tool.basedpyright]
+typeCheckingMode = "basic"
+
+# PY-004 (forge-ci/ci.yml#229): the function-complexity ratchet, applied to
 # ci_lint itself. Only the ratchet's two rules are selected -- C901 at ruff's
 # default ceiling (max-complexity 10) and RUF100, which flags a `# noqa: C901`
 # left on a function that no longer needs it. Existing offenders carry a

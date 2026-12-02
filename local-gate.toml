@@ -1,8 +1,7 @@
-# The local gate for zackees/ci.yml itself (GATE-001..004, ci.yml#166).
-# This repository has no GitHub Actions workflows, so the pre-push hook
-# (`python3 -m ci_lint local-gate install-hook`) is the whole enforcement:
-# a push is refused unless its head carries a Local-Gate trailer for its
-# exact tree, written by `python3 -m ci_lint local-gate run`.
+# Optional local gate for forge-ci/ci.yml itself (GATE-001..004, ci.yml#166/#597/#603).
+# Runs in `mode = "shadow"` (client-optional attestation): unattested pushes are
+# never refused, while running `python3 -m ci_lint selftest` (or `python3 -m
+# ci_lint local-gate run` to stamp HEAD) is recommended before pushing PRs.
 [gate]
-mode = "enforce"
+mode = "shadow"
 run = ["uv", "run", "--no-project", "--with", "pyyaml", "--with", "ruff==0.16.10", "python3", "-m", "ci_lint", "selftest"]

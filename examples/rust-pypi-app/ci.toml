@@ -1,11 +1,12 @@
-# ci.toml — this repo's CI contract. Checked and planned by ci-lint (zackees/ci.yml).
+# ci.toml — this repo's CI contract. Checked and planned by ci-lint (forge-ci/ci.yml).
 # Nothing here generates YAML: it bounds what the YAML may do and decides what each run selects.
 schema  = 3
 profile = "rust-pypi-app"
-linter  = "zackees/ci.yml@<40-hex-sha>"      # the exact ci-lint commit precheck runs
+linter  = "forge-ci/ci.yml@0000000000000000000000000000000000000000"  # replace with the exact forge-ci/ci.yml commit SHA precheck runs
 
 # ── Platforms ────────────────────────────────────────────────────────────────
-# Every platform compiles on linux (Soldr cross) and executes on its own runner.
+# Every platform cross-compiles on Linux (Soldr cross, routed Dell-first via
+# forge-ci/ci.yml/actions/pool-select, GEN-034) and executes on its own runner.
 # Each id generates a [ci-<id>] tag; `group` generates [ci-<group>].
 [platforms]
 linux-x64     = { target = "x86_64-unknown-linux-gnu",  runs-on = "ubuntu-24.04",     group = "linux",   wheel = "manylinux_2_17" }
@@ -41,11 +42,16 @@ binaries = [
   "template-cli:test:cli",
 ]
 
-# ── Lint lanes ───────────────────────────────────────────────────────────────
-[lint.dylint]
-targets = "all-platforms"           # one check-only pass per declared target, all on Linux
-shape   = "multi-target"            # "multi-target" | "sequential" | "per-target-jobs"; round 3B measured multi-target 23-37% faster than sequential
-budget  = { warm = "115s", cold = "235s" }  # template round-3B measurements
+# ── Lint lanes (RUST-034, GATE-020) ──────────────────────────────────────────
+# Single-engine `soldr lint` runs once on Linux (optionally locally via `./push`
+# / `prooft --push`, or in the warm CI attestation engine). Authoritative targets,
+# lint steps (`fmt`, `clippy`, `dylint`), `dylint_targets = "all"`, and GATE-020
+# Python checks (`basedpyright`, `ruff check --select I`, `ruff format --check`)
+# live once in root Cargo.toml under `[workspace.metadata.soldr]`,
+# `[workspace.metadata.soldr.lint]`, and `[workspace.metadata.dylint]`
+# (see docs/forge-ci-readiness.md).
+[lint]
+job = "lint"
 
 # ── Suites ───────────────────────────────────────────────────────────────────
 # Each id generates [ci-test-<id>] and [no-test-<id>]. A skip inside a required suite is a failure.
@@ -91,54 +97,42 @@ ci-cache-save  = { cache = "pr-base" }                # allow a capped PR-scoped
 no-test        = { remove = { suites = "tests" } }    # any removal => not mergeable
 release        = { flow = "release", publish = "rehearsal" }
 
-# ── Caches (§6) ──────────────────────────────────────────────────────────────
+# ── Caches (§6, CACHE-041, CACHE-042) ────────────────────────────────────────
+# Large inter-job handoffs (cross-compiled binaries, nextest archives) stream
+# through `artifacts.forge-ci.com` with `zstd -9` and fail-open fallback to
+# `actions/upload-artifact@v4` (CACHE-041, docs/artifact-cache.md) — never stored
+# in GitHub Actions Cache. On Dell-first `pool-select` runners, node-local
+# `nodeSoldrRoot` / `/opt/forge-cache/public` and dual-key `zccache` serve warm
+# state directly (CACHE-042, docs/forge-ci-readiness.md); retired `dylint-output`
+# caches are omitted and swept by the janitor.
 [cache]
 budget   = "9GB"                    # proven statically: steady + lockfile peak + PR budget
 write-on = ["main", "nightly"]      # base layers: default branch only (setup-soldr#527, #5 RUST-010)
 never    = ["linked-tests", "nextest-archives", "wheels", "incremental", "target-dir", "perf-results"]
-retired  = ["solo-toolchain", "cook-delta-v2"]
+retired  = ["solo-toolchain", "cook-delta-v2", "setup-soldr-dylint-output-v1", "setup-soldr-dylint-output-v2"]
 pr       = { mode = "delta", families = ["compile"], max-per-pr = "128MB", budget = "1GB", trim = "on-close" }
 
 [cache.family]
 registry   = { via = "setup-soldr:cargo-registry",  max = "100MB", lockfile = true, per = "none" }
-deps       = { via = "setup-soldr:cook",            max = "150MB", lockfile = true, per = "none", evict = "lru", promote = "ancestor" }
-compile    = { via = "setup-soldr:build-cache",     max = "150MB", lockfile = true, per = "platform", min = "1MB", evict = "lru", promote = "ancestor" }
-sdk        = { via = "setup-soldr:cross-targets",   max = "500MB", per = "cross-platform", evict = "lru", promote = "ancestor" }
-dylint     = { via = "setup-soldr:dylint",          max = "750MB", per = "none", min = "1MB", evict = "lru", promote = "ancestor" }               # tool/driver/foundation, one host (round-4A: the live template saves this today, undeclared)
-dylint-out = { via = "setup-soldr:dylint-output",   max = "150MB", lockfile = true, per = "none", min = "1MB", evict = "lru", promote = "ancestor" }  # one generation per lockfile, not per target (round-4B measured)
-soldr-mini = { via = "setup-soldr:soldr-mini",      max = "30MB",  per = "none", min = "1MB" }  # round-4A: ditto
-uv         = { via = "setup-uv", max = "100MB", per = "platform" }   # round-4A amendment: astral-sh/setup-uv's own built-in cache; the template's setup-uv step must set its own save-cache input so it saves ONLY on writer flows (CACHE-003 applies to it on a PR ref exactly like a base layer)
+deps       = { via = "setup-soldr:cook",            max = "150MB", lockfile = true, per = "none", evict = "lru" }
+compile    = { via = "setup-soldr:build-cache",     max = "150MB", lockfile = true, per = "platform", min = "1MB", evict = "lru" }
+sdk        = { via = "setup-soldr:cross-targets",   max = "500MB", per = "cross-platform", evict = "lru" }
+dylint     = { via = "setup-soldr:dylint",          max = "750MB", per = "none", min = "1MB", evict = "lru" }
+verdict    = { via = "setup-soldr:verdict",         max = "50MB",  per = "none", evict = "lru" }
+soldr-mini = { via = "setup-soldr:soldr-mini",      max = "30MB",  per = "none", min = "1MB" }
+uv         = { via = "setup-uv", max = "100MB", per = "platform" }   # astral-sh/setup-uv built-in cache; save-cache must follow plan.cache_mode == "write" (CACHE-003)
 
-# Ancestor promotion (CACHE-024, zackees/ci.yml#335). Promotion standardizes on
-# setup-soldr's ancestor encoding -- shortest parent-edge distance from a live
-# git DAG walk -- rather than a first-parent ordinal, which INVERTS on wide
-# merges: a 50-commit branch tip reports ordinal 53 while the merge commit
-# containing it reports 4, so a cache saved at the merge looks older than one
-# saved 50 commits before it. #335 keeps the `m<n>` label for offline audit only.
-#
-# `promote = "ancestor"` on a family declares its keys carry the LINEAGE LABEL
-# that makes a nearest-ancestor search decidable. A key ending in a bare content
-# hash destroys the ancestry at save time -- not unindexed, unrecoverable by a
-# janitor (CACHE-031). Families at or above CACHE-031's 256MB floor opt in;
-# `registry` (100MB), `soldr-mini` (30MB) and `uv` (100MB) stay below it, where
-# unbounded entry count is noise rather than a budget threat.
-#
-# `evict = "lru"` is CACHE-029: nothing else bounds how many entries a family
-# may hold at once.
-#
-# DECLARATION ONLY: setup-soldr#566 is merged but unreleased, so CACHE-030 and
-# CACHE-032 report `needs_review` and the opt-in is inert until a tag lands.
-[cache.promote]
-mode          = "ancestor"
-max-age-hours = 168
-
-# ── Local runs: bosn → act (§11) ─────────────────────────────────────────────
+# ── Local runs & client-optional attestation (GATE-003/014/016/020) ──────────
+# Host `soldr lint` is the single lint engine (GATE-016, RUST-034); local
+# attestation via `./push` / `prooft --push` (or `local-gate.toml` with
+# `mode = "shadow"`) is an optional accelerator. Unattested PRs run cleanly in
+# CI on Dell-first pools and receive OIDC Sigstore signed CI attestations.
 [local]
-runner = "bosn-act"
-lanes  = ["precheck", "fast", "dylint"]
+runner = "soldr-host"
+lanes  = ["precheck", "lint", "fast"]
 cache  = "machine"
 
-# ── Default-branch verified reuse (GEN-021, zackees/ci.yml#162) ─────────────
+# ── Default-branch verified reuse (GEN-021, forge-ci/ci.yml#162) ─────────────
 # A push to `main` may skip a required job when the one merged pull request
 # already validated a byte-identical tree: one merged PR, `merge_commit_sha`
 # equal to the pushed SHA, the same tree, and a green, fresh per-job proving
@@ -163,7 +157,7 @@ max-age-hours  = 24
 # ── Allowlists ───────────────────────────────────────────────────────────────
 [allow]
 workflows         = { "ci.yml" = ["pull_request", "push:main", "schedule", "workflow_dispatch"], "ci-pre.yml" = ["workflow_call"] }
-actions           = ["actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache", "zackees/setup-soldr", "astral-sh/setup-uv"]
+actions           = ["actions/checkout", "actions/upload-artifact", "actions/download-artifact", "actions/cache", "forge-ci/setup-soldr", "forge-ci/ci.yml/actions/pool-select", "astral-sh/setup-uv"]
 # "plan" (round-4B): the wrapper's save-cache input must be an expression derived from the
 # precheck plan (needs.precheck.outputs.cache_save, passed through as inputs.save-cache), never a
 # literal -- saves only fire when plan.cache_mode == "write".
