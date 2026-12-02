@@ -53,7 +53,11 @@ from ci_lint.github_api import FetchStatusFn, GitHubApiError
 from ci_lint.rules.default_branch_skip import _REUSE_CHECK_RE
 from ci_lint.rules.setup_soldr_freshness import check_rust_014
 from ci_lint.rules.swatinem_ban import check_cache_025
-from ci_lint.rules.workflows import FLEET_RUNNERS
+from ci_lint.rules.workflows import (
+    FLEET_RUNNERS,
+    is_forge_pool_label,
+    is_sanctioned_self_hosted_runs_on,
+)
 from ci_lint.schema import load_ci_toml
 from ci_lint.settings_audit import (
     SettingsReply,
@@ -64,7 +68,7 @@ from ci_lint.settings_audit import (
     check_sec_007,
 )
 from ci_lint.workflow_scan import as_dict, get_on_section, jobs_of, load_workflows
-from ci_lint.yaml_io import LoadStatus
+from ci_lint.yaml_io import LoadStatus, YamlValue
 
 API_ROOT = "https://api.github.com"
 DEFAULT_OWNERS: tuple[str, ...] = ("zackees", "FastLED", "TechWatchProject")
@@ -294,6 +298,30 @@ def check_ci_toml(repo: str, status: int, text: str | None) -> CiTomlCheck:
     return CiTomlCheck(3, ())
 
 
+def _fleet_run_001_findings(path: str, doc: dict[str, YamlValue]) -> list[Finding]:
+    findings: list[Finding] = []
+    for job_id, job in jobs_of(doc).items():
+        runs_on = job.get("runs-on")
+        if is_sanctioned_self_hosted_runs_on(runs_on):
+            continue
+        labels = [runs_on] if isinstance(runs_on, str) else (
+            [x for x in runs_on if isinstance(x, str)] if isinstance(runs_on, list) else []
+        )
+        for label in labels:
+            if "${{" in label or label in FLEET_RUNNERS or is_forge_pool_label(label):
+                continue
+            findings.append(
+                Finding(
+                    rule="RUN-001",
+                    path=path,
+                    message=f"job '{job_id}' runs on '{label}', which is not a fleet runner label",
+                    fix=f"use an explicit fleet label from {sorted(FLEET_RUNNERS)} "
+                    "(never '-latest', never macos-13)",
+                )
+            )
+    return findings
+
+
 def check_workflows(repo_root: Path) -> WorkflowCheck:
     """GEN-001, GEN-008, RUN-001 over materialized workflow files."""
 
@@ -315,18 +343,7 @@ def check_workflows(repo_root: Path) -> WorkflowCheck:
         doc = as_dict(wf.document)
         if "pull_request" in get_on_section(doc):
             pr_entrypoints.append(wf.path)
-        for job_id, job in jobs_of(doc).items():
-            label = job.get("runs-on")
-            if isinstance(label, str) and "${{" not in label and label not in FLEET_RUNNERS:
-                findings.append(
-                    Finding(
-                        rule="RUN-001",
-                        path=wf.path,
-                        message=f"job '{job_id}' runs on '{label}', which is not a fleet runner label",
-                        fix=f"use an explicit fleet label from {sorted(FLEET_RUNNERS)} "
-                        "(never '-latest', never macos-13)",
-                    )
-                )
+        findings.extend(_fleet_run_001_findings(wf.path, doc))
     if ".github/workflows/ci.yml" not in pr_entrypoints:
         unreadable_ci = any(
             workflow.path == ".github/workflows/ci.yml" and workflow.status != LoadStatus.OK

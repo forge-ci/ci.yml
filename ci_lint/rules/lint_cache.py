@@ -57,10 +57,12 @@ from pathlib import Path
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.cache_static import (
     _NO_SAVE_VALUES,
+    _CompositeSoldr,
     _as_text,
     _composite_soldr_steps,
     _is_build_soldr,
     _resolve_input,
+    _self_hosted,
 )
 from ci_lint.rules.tools import _iter_uses_with
 from ci_lint.schema import CiToml
@@ -156,6 +158,36 @@ def _combine_cancel(workflow: bool | None, job: bool | None) -> bool | None:
     return False
 
 
+def _job_dylint_steps(
+    workflow: str,
+    job_id: str,
+    job: dict[str, YamlValue],
+    composites: list[_CompositeSoldr],
+    triggers: frozenset[str],
+    cancel: bool | None,
+) -> list[DylintStep]:
+    out: list[DylintStep] = []
+    for i, step in enumerate(steps_of(job)):
+        uses = step.get("uses")
+        if not isinstance(uses, str):
+            continue
+        with_ = as_dict(step.get("with"))
+        candidates = (
+            [with_]
+            if _is_build_soldr(uses)
+            else [
+                {k: _resolve_input(v, with_, comp.defaults) for k, v in comp.with_.items()}
+                for comp in composites
+                if comp.action == uses.rstrip("/")
+            ]
+        )
+        for cand in candidates:
+            s = DylintStep(workflow, f"jobs.{job_id}.steps[{i}]", cand, triggers, cancel)
+            if s.truthy("dylint"):
+                out.append(s)
+    return out
+
+
 def collect_dylint_steps(repo_root: Path) -> list[DylintStep]:
     composites = _composite_soldr_steps(repo_root)
     out: list[DylintStep] = []
@@ -166,22 +198,10 @@ def collect_dylint_steps(repo_root: Path) -> list[DylintStep]:
         triggers = frozenset(str(k) for k in get_on_section(doc))
         wf_cancel = _cancel_of(doc.get("concurrency"))
         for job_id, job in jobs_of(doc).items():
+            if _self_hosted(job.get("runs-on")):
+                continue
             cancel = _combine_cancel(wf_cancel, _cancel_of(job.get("concurrency")))
-            for i, step in enumerate(steps_of(job)):
-                uses = step.get("uses")
-                if not isinstance(uses, str):
-                    continue
-                with_ = as_dict(step.get("with"))
-                candidates: list[dict[str, YamlValue]] = []
-                if _is_build_soldr(uses):
-                    candidates.append(with_)
-                else:
-                    for comp in (c for c in composites if c.action == uses.rstrip("/")):
-                        candidates.append({k: _resolve_input(v, with_, comp.defaults) for k, v in comp.with_.items()})
-                for cand in candidates:
-                    s = DylintStep(item.path, f"jobs.{job_id}.steps[{i}]", cand, triggers, cancel)
-                    if s.truthy("dylint"):
-                        out.append(s)
+            out.extend(_job_dylint_steps(item.path, job_id, job, composites, triggers, cancel))
     return out
 
 
@@ -196,24 +216,39 @@ class CacheStep:
     paths: tuple[str, ...] = ()
 
 
+def _cache_step_from_with(path: str, loc: str, with_: dict[str, YamlValue]) -> CacheStep:
+    return CacheStep(
+        path,
+        loc,
+        _as_text(with_.get("key")) or "",
+        _as_text(with_.get("restore-keys")) or "",
+        tuple(ln.strip() for ln in (_as_text(with_.get("path")) or "").splitlines() if ln.strip()),
+    )
+
+
+def _workflow_cache_steps(path: str, doc: dict[str, YamlValue]) -> list[CacheStep]:
+    out: list[CacheStep] = []
+    for job_id, job in jobs_of(doc).items():
+        if _self_hosted(job.get("runs-on")):
+            continue
+        for i, step in enumerate(steps_of(job)):
+            uses = step.get("uses")
+            if isinstance(uses, str) and uses.startswith("actions/cache"):
+                out.append(_cache_step_from_with(path, f"jobs.{job_id}.steps[{i}]", as_dict(step.get("with"))))
+    return out
+
+
 def _cache_steps(repo_root: Path) -> list[CacheStep]:
     out: list[CacheStep] = []
-    docs = [(w, False) for w in load_workflows(repo_root)] + [(c, True) for c in load_composite_actions(repo_root)]
-    for item, composite in docs:
+    for item in load_workflows(repo_root):
+        if item.status == LoadStatus.OK:
+            out.extend(_workflow_cache_steps(item.path, as_dict(item.document)))
+    for item in load_composite_actions(repo_root):
         if item.status != LoadStatus.OK:
             continue
-        for s in _iter_uses_with(as_dict(item.document), is_composite=composite):
-            if not s.uses.startswith("actions/cache"):
-                continue
-            out.append(
-                CacheStep(
-                    item.path,
-                    s.loc,
-                    _as_text(s.with_.get("key")) or "",
-                    _as_text(s.with_.get("restore-keys")) or "",
-                    tuple(ln.strip() for ln in (_as_text(s.with_.get("path")) or "").splitlines() if ln.strip()),
-                )
-            )
+        for s in _iter_uses_with(as_dict(item.document), is_composite=True):
+            if s.uses.startswith("actions/cache"):
+                out.append(_cache_step_from_with(item.path, s.loc, s.with_))
     return out
 
 

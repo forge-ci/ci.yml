@@ -69,18 +69,10 @@ _RUST_004_JOBS_PER_PAGE = 50
 # CACHE-005: "poisoned/tiny" -- below the family's declared `min`, else at or
 # below 1KB (issue #6 §6: clud's 253-byte entry). A declared `min` replaces
 # the floor (#417), so a tiny-by-design family declares `min = "0B"`.
+# Attestation side entries (`att1-*`) were retired in PR #590 (GATE-010) and
+# are no longer exempted from CACHE-001 or CACHE-005 (#599), so the janitor
+# reclaims dead `att1-*` entries.
 TINY_BYTES = 1024
-
-# The attestation side-entry family `ci-lint attest keys` writes
-# (`att1-<gate>-<lineage>`, ~440 B per gate; attest_cli.SIDE_FAMILY) is a
-# known ci-lint family (#412): CACHE-005's floor never judges it -- a declared
-# family `min` still wins -- and CACHE-001 never calls it undeclared, so the
-# janitor cannot delete the lineage `attest resolve --require-gate` needs.
-# Measured on bosn (bosn#721): the floor planned 78 of 196 att1-* entries as
-# poisoned, and CACHE-005 bypasses the newest-entry guard, so janitor and
-# resolver fought each other; on obs-studio the undeclared path deleted the
-# lineage outright.
-ATTEST_SIDE_PREFIX = "att1-"
 BUDGET_WARN_RATIO = 0.90
 
 # `delta-v1-pr-<N>-<family>-<platform>-b<base8>[-g<gen8>]` (#23 §5 delimited
@@ -327,8 +319,6 @@ def _check_cache_001(classified: tuple[ClassifiedEntry, ...]) -> list[Finding]:
     for c in classified:
         if c.is_retired or c.family_id is not None:
             continue
-        if c.entry.key.startswith(ATTEST_SIDE_PREFIX):
-            continue  # a known ci-lint family (#412): never undeclared
         kind = "PR delta for an" if c.is_delta else "cache"
         findings.append(
             Finding(
@@ -382,13 +372,6 @@ def _check_cache_005(ci: CiToml, classified: tuple[ClassifiedEntry, ...]) -> lis
             # declares `min = "0B"`.
             if entry.size_in_bytes < min_bytes:
                 reason = f"{entry.size_in_bytes}B is below [cache.family.{c.family_id}].min ({fam.min})"
-        elif entry.key.startswith(ATTEST_SIDE_PREFIX):
-            # A known ci-lint family (#412): attestation side entries are
-            # ~440 B by design, with or without a family declaration, so
-            # the floor never judges them (a declared `min`, handled above,
-            # still wins). This is the route the janitor and
-            # `attest resolve --require-gate` need to stop fighting.
-            continue
         elif entry.size_in_bytes <= TINY_BYTES:
             reason = f"{entry.size_in_bytes}B is at or below the {TINY_BYTES}B poison-guard floor"
         if reason is not None:
@@ -465,7 +448,7 @@ _BUILDCACHE_RE = re.compile(
 )
 _COOK_RE = re.compile(
     r"^cook-base-v\d+-(?P<plat>.+?)-rustc(?P<rustc>\d+\.\d+\.\d+)-[^-]+-"
-    r"(?P<lock>l[0-9a-f]{16,64})-soldrv(?P<soldr>\d+\.\d+\.\d+)$"
+    r"(?P<lock>l[0-9a-f]{16,64})(?:-x[^-]+)?-soldrv(?P<soldr>\d+\.\d+\.\d+)$"
 )
 _DYLINT_PREFIXES = (
     "setup-soldr-dylint-v1-", "setup-soldr-dylint-v2-",
@@ -785,6 +768,21 @@ def _find_default_branch_dylint_run(
     return None
 
 
+def _is_active_hosted_dylint_family(ci: CiToml, fam_id: str, via: str) -> bool:
+    """True only when `fam_id` is a non-retired hosted Actions Dylint cache
+    family (`setup-soldr:dylint` / `setup-soldr:dylint-output`). Repos using
+    node-local btrfs / shared host-triple Dylint stores declare neither (or
+    retire the legacy prefix in `[cache].retired`) and must not fail RUST-004."""
+
+    if via not in DYLINT_CACHE_VIA_VALUES:
+        return False
+    prefixes = resolve_prefixes(via, fam_id)
+    retired = tuple(resolve_retired_prefix(r) for r in ci.cache.retired)
+    if prefixes and retired and all(any(p.startswith(r) for r in retired) for p in prefixes):
+        return False
+    return True
+
+
 def _check_rust_004(
     ci: CiToml,
     classified: tuple[ClassifiedEntry, ...],
@@ -794,7 +792,9 @@ def _check_rust_004(
     repo: str,
     default_branch: str,
 ) -> _RuleResult:
-    families = sorted(fam_id for fam_id, fam in ci.cache.family.items() if fam.via in DYLINT_CACHE_VIA_VALUES)
+    families = sorted(
+        fam_id for fam_id, fam in ci.cache.family.items() if _is_active_hosted_dylint_family(ci, fam_id, fam.via)
+    )
     if not families:
         return _RuleResult((), None)
 

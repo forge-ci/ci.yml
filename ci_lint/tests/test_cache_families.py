@@ -23,15 +23,16 @@ class FamilyResolutionTest(unittest.TestCase):
         # DESIGN SOURCE table, verbatim (round-4A brief, deliverable 1),
         # plus "setup-uv" (same-round amendment).
         expected = {
-            "setup-soldr:build-cache": "setup-soldr-buildcache-v2-",
+            "setup-soldr:build-cache": "setup-soldr-buildcache-v3-",
             "setup-soldr:cargo-registry": "setup-soldr-cargoregistry-v1-",
-            "setup-soldr:cook": "cook-base-v2-",
+            "setup-soldr:cook": "cook-base-v4-",
             "setup-soldr:cross-targets": "setup-soldr-prepare-v3-",
             "setup-soldr:dylint": "setup-soldr-dylint-v2-",
             "setup-soldr:dylint-output": "setup-soldr-dylint-output-v2-",
+            "setup-soldr:verdict": "soldr-verdict-v1-",
             "setup-soldr:soldr-mini": "soldr-mini-v2-",
             "setup-soldr:solo-toolchain": "solo-toolchain-v3-",
-            "setup-soldr:cook-delta": "cook-delta-v2-",
+            "setup-soldr:cook-delta": "cook-delta-v3-",
             "setup-uv": "setup-uv-2-",
         }
         for via, prefix in expected.items():

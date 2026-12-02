@@ -693,42 +693,11 @@ def check_cache_029(ci: CiToml) -> list[Finding]:
 
 
 def check_cache_030(ci: CiToml) -> list[Finding]:
-    """`[cache.promote] mode = "ancestor"` declares that a default-branch
-    push inherits the cache a pull request proved, instead of rewriting it.
+    """Retired (#599): setup-soldr's ancestor cache (#566) shipped; this rule
+    is no longer wired into `check_group9` and emits no findings."""
 
-    The MECHANISM now exists -- this rule's premise was wrong when it was
-    written. zackees/setup-soldr shipped `src/lib/ancestor-cache.ts` in #566,
-    with `autoKeyEnabled` gating it in `src/main.ts` and present in both built
-    bundles. It is still an opt-in PILOT that no fleet repository has adopted:
-    `auto-key` defaults to "false", `auto-key-trusted-writers` must name
-    reviewed immutable writer jobs, and as of 2026-10-05 no repository has a
-    single live `setup-soldr-ancestor-build-v1-*` entry. Issue #552 tracks the
-    fleet-wide rollout, not the implementation.
-
-    So this stays `needs_review`, but for a sharper reason than "nothing
-    implements it": the mechanism is available and OFF, so the declaration is a
-    standing invitation to opt in -- and the drift backstop must outlive the
-    declaration until promotion is actually observed working on that
-    repository."""
-
-    if ci.cache.promote.mode != "ancestor":
-        return []
-    return [
-        Finding(
-            rule="CACHE-030",
-            status=Status.NEEDS_REVIEW,
-            path="ci.toml",
-            message='\'cache.promote.mode = "ancestor"\' declares nearest-ancestor cache promotion, '
-            "but setup-soldr's ancestor mechanism is an opt-in pilot that is off: `auto-key` defaults "
-            'to "false" and `auto-key-trusted-writers` must name reviewed immutable writer jobs '
-            "(no fleet repository has a live `setup-soldr-ancestor-build-v1-*` entry as of 2026-10-05)",
-            fix="opt in at the workflow: pass `key: auto` (or `auto-key: \"true\"`) plus an "
-            "explicit auto-key-trusted-writers list, per zackees/setup-soldr#552. Until a live "
-            "setup-soldr-ancestor-build-v1-* entry is observed on this repository, promotion does "
-            "not happen -- keep the drift backstop (a scheduled full default-branch run, or enough "
-            "naturally-must-run pushes) and do not remove it on the strength of this declaration",
-        )
-    ]
+    _ = ci
+    return []
 
 
 def check_group9(ci: CiToml, repo_root: Path) -> CacheBudgetResult:
@@ -742,9 +711,6 @@ def check_group9(ci: CiToml, repo_root: Path) -> CacheBudgetResult:
     findings.extend(cache_004.findings)
     findings.extend(check_cache_014(ci))
     findings.extend(check_cache_029(ci))
-    findings.extend(check_cache_030(ci))
-    findings.extend(check_cache_031(ci))
-    findings.extend(check_cache_032(ci))
     findings.extend(check_cache_034(ci, repo_root))
     findings.extend(check_cache_038(ci, repo_root))
     findings.extend(check_cache_024(ci, repo_root))
@@ -755,126 +721,20 @@ def check_group9(ci: CiToml, repo_root: Path) -> CacheBudgetResult:
 
 
 def check_cache_031(ci: CiToml) -> list[Finding]:
-    """A repository that declares ancestor promotion, but whose families
-    cannot support it, is promising something its keys cannot deliver.
+    """Retired (#599): its `m<n>` requirement contradicted setup-soldr's
+    shipped `setup-soldr-ancestor-build-v1-*` encoding; no longer wired into
+    `check_group9` and emits no findings."""
 
-    Promotion means: given commit M, find the nearest ancestor's cache entry.
-    That search is decidable from the keys alone only when a key carries the
-    lineage label (`m<n>[-c<k>]-<sha10>[-pr-<N>]`,
-    ci_lint.cache_lineage) -- `m<n>` is the first-parent ordinal, so
-    `m<i>` precedes `m<j>` iff i < j. A key that ends in a bare content hash
-    (setup-soldr's `...-<16 hex>`) cannot answer the question at all: a
-    content hash is a function of the input tree, so nothing in it records
-    ancestry. That is not a gap a janitor can bridge -- the evidence is gone
-    at save time.
-
-    Measured 2026-10-04 across the fleet's live cache listings: the label is
-    adopted exactly where it carries no bytes. soldr has 70 lineage-labeled
-    entries totalling 0.00 GiB (all `att1-*` attestation side-entries)
-    against 5.97 GiB of bare-hash build caches; bosn 85 / 0.00 GiB against
-    4.41 GiB; zccache, clud and kernal-api have none at all.
-
-    This is `needs_review`, never a hard failure, for two reasons. The
-    opt-in exists but is OFF (`auto-key` defaults to "false";
-    auto-key-trusted-writers must name reviewed immutable writer jobs), so a
-    finding may be a repository that has not opted in rather than one that got
-    it wrong -- and CACHE-030 already asks the same question of the
-    declaration. And a family only becomes promotable when its keys change
-    shape -- an instantaneous fix would invalidate every warm entry at once,
-    which on repositories already at the 10GB cap is a real cost, not a free
-    correction.
-
-    Note the shipped mechanism uses a DIFFERENT label than this module's.
-    setup-soldr's ancestor keys are
-    `setup-soldr-ancestor-build-v1-<identity>-source-<sha>-run-<n>-attempt-<n>[-pr-<n>]`
-    and select by shortest parent-edge distance from a live `git` DAG walk
-    (`dagDistances`), not by the `m<n>` first-parent ordinal, so
-    `ci_lint.cache_lineage.parse_key` returns None for them. Both record
-    ancestry and both survive a merge; they are two encodings, not two
-    truths. Reconciling them is zackees/ci.yml#185's open question."""
-
-    if ci.cache.promote.mode != "ancestor":
-        return []
-    findings: list[Finding] = []
-    for fid, family in sorted(ci.cache.family.items()):
-        if family.promote == "ancestor":
-            continue
-        declared = parse_size(family.max)
-        if declared is None or declared < UNBOUNDED_FAMILY_BYTES:
-            continue
-        findings.append(
-            Finding(
-                rule="CACHE-031",
-                status=Status.NEEDS_REVIEW,
-                path="ci.toml",
-                message=(
-                    f"'cache.promote.mode = \"ancestor\"' is declared, but cache family '{fid}' "
-                    f"(max = {family.max}) does not declare promote = \"ancestor\" on its own keys, "
-                    "so its entries carry a content hash rather than a lineage label and no "
-                    "nearest-ancestor promotion search can select one"
-                ),
-                fix=(
-                    f"add promote = \"ancestor\" to '[cache.family.{fid}]' and have the workflow "
-                    "suffix the key with the label from 'ci-lint attest lineage' "
-                    "(m<n>-<sha10> on main, m<b>-c<k>-<sha10>-pr-<N> on a PR, the PR part already "
-                    f"being ${{{{ env.PR_CACHE_TAG }}}} per CACHE-013). Blocked on "
-                    "zackees/setup-soldr#552 for setup-soldr-owned families; changing a live key "
-                    "shape also invalidates that family's warm entries, so schedule it"
-                ),
-            )
-        )
-    return findings
+    _ = ci
+    return []
 
 
 def check_cache_032(ci: CiToml) -> list[Finding]:
-    """A promotion opt-in the pinned action cannot honour.
+    """Retired (#599): its '#566 merged and unreleased' claim is stale; no
+    longer wired into `check_group9` and emits no findings."""
 
-    setup-soldr's ancestor pilot (#566) is MERGED and present in
-    `dist/main.js`, but has never been released: `git tag --contains
-    afdd8bf` is empty, and no v0.9.x tag's `action.yml` declares
-    `auto-key`. Every setup-soldr SHA a repository can legitimately pin
-    therefore predates the pilot -- soldr pins `a07bab94`, bosn `fe965fc7`,
-    neither with `auto-key` in `action.yml`.
-
-    SEC-004 requires a 40-hex SHA pin (`zackees/setup-soldr@v0` is the single
-    sanctioned float), so a repository cannot reach the feature at all. The
-    failure is silent: `key: auto` or `auto-key: "true"` is accepted as
-    an ordinary input, the pilot code never runs, and every restore falls back
-    to the legacy key with no error.
-
-    RUST-014 cannot cover this. It flags a pin that predates a release marked
-    critical, and there is no release here to mark -- the feature is ahead of
-    the tags.
-
-    The `v0` float: measured 2026-10-05, `v0` was `dfbe962` (#532), behind
-    the pilot. Since 2026-10-10 it resolves to `b05310a` (setup-soldr#574),
-    which carries the pilot, so `@v0` reaches it and an older 40-hex pin
-    does not.
-
-    It stays `needs_review` rather than a violation because the gate is a
-    release cadence, not a repository defect: nothing in this repository is
-    wrong, and the finding must clear itself the moment a tag carries #566.
-    Its claim is that the declared opt-in is unreachable -- weaker and
-    different from CACHE-030/031's "promotion is not happening".
-    """
-
-    if ci.cache.promote.mode != "ancestor":
-        return []
-    return [
-        Finding(
-            rule="CACHE-032",
-            status=Status.NEEDS_REVIEW,
-            path="ci.toml",
-            message='\'cache.promote.mode = "ancestor"\' is declared, but setup-soldr\'s ancestor '
-            "pilot (#566) is merged and unreleased: no tag contains it, no released tag's action.yml "
-            "declares `auto-key`, and the sanctioned `v0` float trails main by 33 commits -- so no "
-            "SEC-004-legal reference to the action can reach it",
-            fix="confirm the referenced setup-soldr revision declares `auto-key` in its action.yml "
-            "before relying on this. Today none does -- not a pinned SHA (SEC-004), and not the "
-            "sanctioned `zackees/setup-soldr@v0` float, which is 33 commits behind main. The opt-in "
-            "is silently inert until the pilot ships in a release (zackees/setup-soldr#552)",
-        )
-    ]
+    _ = ci
+    return []
 
 
 
@@ -1410,9 +1270,44 @@ def _collect_soldr_steps(repo_root: Path) -> list[_SoldrStep]:
     return out
 
 
+_SELF_HOSTED_LABELS: frozenset[str] = frozenset({"self-hosted", "forge-pool", "forge-quick", "dell"})
+_SELF_HOSTED_PREFIXES: tuple[str, ...] = ("forge-pool-", "forge-quick-", "dell-")
+_POOL_SELECT_SELF_HOSTED_RE = re.compile(
+    r"(?:"
+    r"fromJSON\(\s*needs\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]+"
+    r"|needs\.[A-Za-z0-9_-]+\.outputs\.(?:runs[-_]on|labels)\b"
+    r"|vars\.FORGE_(?:POOL|QUICK)_LABELS\b"
+    r")",
+    re.IGNORECASE,
+)
+
+
+def _runs_on_strings(runs_on: YamlValue) -> list[str]:
+    if isinstance(runs_on, str):
+        return [runs_on]
+    if isinstance(runs_on, list):
+        return [v for v in runs_on if isinstance(v, str)]
+    if isinstance(runs_on, dict):
+        raw = runs_on.get("labels")
+        if isinstance(raw, str):
+            return [raw]
+        if isinstance(raw, list):
+            return [v for v in raw if isinstance(v, str)]
+    return []
+
+
 def _self_hosted(runs_on: YamlValue) -> bool:
-    labels = runs_on if isinstance(runs_on, list) else [runs_on]
-    return any(isinstance(v, str) and v.strip() == "self-hosted" for v in labels)
+    """True for explicit self-hosted / Forge CI Dell pool labels and
+    `actions/pool-select` dynamic runner expressions (#599)."""
+
+    for raw in _runs_on_strings(runs_on):
+        text = raw.strip()
+        low = text.lower()
+        if low in _SELF_HOSTED_LABELS or low.startswith(_SELF_HOSTED_PREFIXES):
+            return True
+        if "${{" in text and _POOL_SELECT_SELF_HOSTED_RE.search(text):
+            return True
+    return False
 
 
 def _auto_key_state(with_: dict[str, YamlValue]) -> str:

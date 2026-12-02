@@ -41,6 +41,16 @@ FLEET_RUNNERS: frozenset[str] = frozenset(
         "macos-15-intel",
     }
 )
+FORGE_POOL_LABELS: frozenset[str] = frozenset({"forge-pool", "forge-quick", "dell"})
+_FORGE_POOL_PREFIXES: tuple[str, ...] = ("forge-pool-", "forge-quick-", "dell-")
+_SELF_HOSTED_QUALIFIERS: frozenset[str] = frozenset({"self-hosted", "linux", "x64", "arm64", "macos", "windows"})
+_POOL_SELECT_ACTION_RE = re.compile(r"(?:^|/)actions/pool-select(?:@|$)", re.IGNORECASE)
+_POOL_SELECT_OUTPUT_RE = re.compile(
+    r"needs\.(?P<job>[A-Za-z0-9_-]+)\.outputs\.(?P<out>[A-Za-z0-9_-]+)",
+    re.IGNORECASE,
+)
+_POOL_SELECT_OUTPUT_NAMES: frozenset[str] = frozenset({"runs-on", "runs_on", "labels"})
+_FORGE_RUNNER_VAR_RE = re.compile(r"\bvars\.FORGE_(?:POOL|QUICK)_LABELS\b", re.IGNORECASE)
 NON_LINUX_FLEET_LABELS: frozenset[str] = frozenset(
     {"windows-2025", "windows-11-arm", "macos-15", "macos-15-intel"}
 )
@@ -359,6 +369,69 @@ def _matrix_platform_lane_key(job: dict[str, YamlValue]) -> str | None:
     return None
 
 
+def is_forge_pool_label(label: str) -> bool:
+    """True when `label` names a sanctioned Forge CI self-hosted pool/host."""
+    low = label.strip().lower()
+    return low in FORGE_POOL_LABELS or low.startswith(_FORGE_POOL_PREFIXES)
+
+
+def _extract_runs_on_labels(runs_on: YamlValue) -> list[str]:
+    if isinstance(runs_on, str):
+        return [runs_on]
+    if isinstance(runs_on, list):
+        return [x for x in runs_on if isinstance(x, str)]
+    if isinstance(runs_on, dict):
+        raw = runs_on.get("labels")
+        if isinstance(raw, str):
+            return [raw]
+        if isinstance(raw, list):
+            return [x for x in raw if isinstance(x, str)]
+    return []
+
+
+def is_sanctioned_self_hosted_runs_on(runs_on: YamlValue) -> bool:
+    """True when a static `runs-on` targets sanctioned Forge CI self-hosted
+    pool runners (`forge-pool`, `forge-quick`, `dell`, `dell-*`, etc.)."""
+    labels = _extract_runs_on_labels(runs_on)
+    if not labels or any("${{" in lab for lab in labels):
+        return False
+    norm = [lab.strip().lower() for lab in labels if lab.strip()]
+    if not norm or any(lab.endswith("-latest") for lab in norm):
+        return False
+    if not any(is_forge_pool_label(lab) for lab in norm):
+        return False
+    if "self-hosted" in norm:
+        return True
+    return all(is_forge_pool_label(lab) or lab in _SELF_HOSTED_QUALIFIERS for lab in norm)
+
+
+def pool_select_job_ids(doc: dict[str, YamlValue]) -> frozenset[str]:
+    """Job IDs in `doc` that invoke `actions/pool-select`."""
+    out: set[str] = set()
+    for job_id, job in jobs_of(doc).items():
+        for step in steps_of(job):
+            uses = step.get("uses")
+            if isinstance(uses, str) and _POOL_SELECT_ACTION_RE.search(uses.strip()):
+                out.add(job_id)
+                break
+    return frozenset(out)
+
+
+def is_pool_select_runs_on(
+    expr: str, pool_jobs: frozenset[str] = frozenset()
+) -> bool:
+    """True when a dynamic `runs-on` expression reads `actions/pool-select`
+    outputs or the sanctioned Forge CI pool/quick kill-switch variables."""
+    if "${{" not in expr:
+        return False
+    if _FORGE_RUNNER_VAR_RE.search(expr):
+        return True
+    for m in _POOL_SELECT_OUTPUT_RE.finditer(expr):
+        if m.group("out").lower() in _POOL_SELECT_OUTPUT_NAMES or m.group("job") in pool_jobs:
+            return True
+    return False
+
+
 def _check_platform_runs_on(ci: CiToml) -> list[Finding]:
     """RUN-001 resolved for the matrix case: validate ci.toml's own
     [platforms].*.runs-on values, since that is what the matrix leg's
@@ -368,7 +441,7 @@ def _check_platform_runs_on(ci: CiToml) -> list[Finding]:
         label = platform.runs_on
         if not label:
             continue
-        if label in FLEET_RUNNERS:
+        if label in FLEET_RUNNERS or is_forge_pool_label(label):
             continue
         reason = (
             "a '-latest' label (retires without notice)"
@@ -403,7 +476,7 @@ def _check_literal_matrix_labels(
     validated against the fleet list exactly like a literal label."""
     findings: list[Finding] = []
     for value in sorted(set(values)):
-        if value in FLEET_RUNNERS:
+        if value in FLEET_RUNNERS or is_forge_pool_label(value):
             continue
         reason = (
             "a '-latest' label (retires without notice)"
@@ -422,55 +495,71 @@ def _check_literal_matrix_labels(
     return findings
 
 
-def check_run_001(ci: CiToml, workflows: list[ParsedYamlFile]) -> list[Finding]:  # noqa: C901
+def _check_run_001_literal(path: str, job_id: str, label: str) -> Finding | None:
+    if label in FLEET_RUNNERS or is_forge_pool_label(label):
+        return None
+    reason = (
+        "a '-latest' label (retires without notice)"
+        if label.endswith("-latest")
+        else "not in the fleet runner list"
+    )
+    return Finding(
+        rule="RUN-001",
+        path=path,
+        message=f"jobs.{job_id}.runs-on = '{label}' is {reason}",
+        fix=f"use one of the fleet labels: {sorted(FLEET_RUNNERS)}",
+    )
+
+
+def _check_run_001_dynamic(
+    path: str,
+    job_id: str,
+    job: dict[str, YamlValue],
+    label: str,
+    pool_jobs: frozenset[str],
+) -> list[Finding]:
+    if is_pool_select_runs_on(label, pool_jobs):
+        return []
+    literal = _literal_matrix_runs_on(job, label)
+    if literal is not None:
+        return _check_literal_matrix_labels(path, job_id, label, literal)
+    return [
+        Finding(
+            rule="RUN-001",
+            path=path,
+            status=Status.NEEDS_REVIEW,
+            message=f"jobs.{job_id}.runs-on is a dynamic expression '{label}'; cannot "
+            "statically verify it against the fleet runner list",
+            fix="resolve what the expression evaluates to and confirm it is one of the "
+            "fleet labels documented in docs/ci-toml.md",
+        )
+    ]
+
+
+def check_run_001(ci: CiToml, workflows: list[ParsedYamlFile]) -> list[Finding]:
     findings: list[Finding] = []
     platform_runs_on_checked = False
     for wf in workflows:
         if wf.status != LoadStatus.OK:
             continue
-        for job_id, job in jobs_of(as_dict(wf.document)).items():
+        doc = as_dict(wf.document)
+        pool_jobs = pool_select_job_ids(doc)
+        for job_id, job in jobs_of(doc).items():
             runs_on = job.get("runs-on")
-            labels: list[str] = []
-            if isinstance(runs_on, str):
-                labels = [runs_on]
-            elif isinstance(runs_on, list):
-                labels = [x for x in runs_on if isinstance(x, str)]
+            if is_sanctioned_self_hosted_runs_on(runs_on):
+                continue
             lane_key = _matrix_platform_lane_key(job)
-            for label in labels:
-                if "${{" in label:
-                    if lane_key is not None and f"matrix.{lane_key}.runs_on" in label:
-                        if not platform_runs_on_checked:
-                            findings.extend(_check_platform_runs_on(ci))
-                            platform_runs_on_checked = True
-                        continue
-                    literal = _literal_matrix_runs_on(job, label)
-                    if literal is not None:
-                        findings.extend(_check_literal_matrix_labels(wf.path, job_id, label, literal))
-                        continue
-                    findings.append(
-                        Finding(
-                            rule="RUN-001",
-                            path=wf.path,
-                            status=Status.NEEDS_REVIEW,
-                            message=f"jobs.{job_id}.runs-on is a dynamic expression '{label}'; cannot "
-                            "statically verify it against the fleet runner list",
-                            fix="resolve what the expression evaluates to and confirm it is one of the "
-                            "fleet labels documented in docs/ci-toml.md",
-                        )
-                    )
-                elif label not in FLEET_RUNNERS:
-                    reason = "a '-latest' label (retires without notice)" if label.endswith(
-                        "-latest"
-                    ) else "not in the fleet runner list"
-                    findings.append(
-                        Finding(
-                            rule="RUN-001",
-                            path=wf.path,
-                            message=f"jobs.{job_id}.runs-on = '{label}' is {reason}",
-                            fix="use one of the fleet labels: "
-                            f"{sorted(FLEET_RUNNERS)}",
-                        )
-                    )
+            for label in _extract_runs_on_labels(runs_on):
+                if "${{" not in label:
+                    finding = _check_run_001_literal(wf.path, job_id, label)
+                    if finding is not None:
+                        findings.append(finding)
+                elif lane_key is not None and f"matrix.{lane_key}.runs_on" in label:
+                    if not platform_runs_on_checked:
+                        findings.extend(_check_platform_runs_on(ci))
+                        platform_runs_on_checked = True
+                else:
+                    findings.extend(_check_run_001_dynamic(wf.path, job_id, job, label, pool_jobs))
     return findings
 
 

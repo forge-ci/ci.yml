@@ -254,85 +254,25 @@ class CacheStaticFixtureTest(unittest.TestCase):
         findings = check_cache_029(replace(ci, cache=replace(ci.cache, family=fam)))
         self.assertFalse(any("'small'" in f.message for f in findings), [f.message for f in findings])
 
-    def test_cache_030_promotion_is_needs_review_until_it_is_implemented(self) -> None:
-        """`[cache.promote] mode = "ancestor"` is a policy statement today.
-        setup-soldr declares an `auto-key` input in its action.yml, but the
-        input appears nowhere in its source or its built bundle, and
-        zackees/setup-soldr#552 is open. Recording the intent must be
-        allowed; believing it happened must not."""
+    def test_cache_030_031_032_are_retired(self) -> None:
+        """#599: CACHE-030, CACHE-031, and CACHE-032 emitted stale '#566
+        unreleased' and contradicting `m<n>` findings; all three are retired
+        and removed from `check_group9`."""
 
         ci = load_ci_toml(fixture("CACHE-004", "green")).ci
-        self.assertEqual(check_cache_030(ci), [])
-        promoted = replace(ci, cache=replace(ci.cache, promote=CachePromote(mode="ancestor")))
-        findings = check_cache_030(promoted)
-        self.assertEqual([f.rule for f in findings], ["CACHE-030"])
-        self.assertEqual(findings[0].status.value, "needs_review")
-        self.assertIn("#552", findings[0].fix)
-
-    @requires_yaml_tooling
-    def test_cache_031_unpromotable_family_under_a_promotion_claim(self) -> None:
-        """Promotion is a promise about a KEY SHAPE. A family that does not
-        carry the lineage label cannot honor it -- a content hash discards
-        the ancestry the nearest-ancestor search needs (fleet measurement
-        2026-10-04: soldr 70 labeled entries = 0.00 GiB against 5.97 GiB of
-        bare-hash build caches; bosn 85 / 0.00 against 4.41)."""
-
-        ci = load_ci_toml(fixture("CACHE-004", "green")).ci
-        # Without a promotion claim there is nothing to be inconsistent with.
-        self.assertEqual(check_cache_031(ci), [])
-
-        promoted = replace(ci, cache=replace(ci.cache, promote=CachePromote(mode="ancestor")))
-        self.assertEqual(check_cache_031(promoted), [])  # fixture families are 10MB, under the floor
-
-        # A small family is noise; only one big enough to threaten the budget
-        # can make a promotion claim that its keys cannot keep.
-        big = replace(
-            promoted,
+        promoted = replace(
+            ci,
             cache=replace(
-                promoted.cache,
-                family={**promoted.cache.family, "compile": replace(promoted.cache.family["compile"], max="500MB")},
+                ci.cache,
+                promote=CachePromote(mode="ancestor"),
+                family={**ci.cache.family, "compile": replace(ci.cache.family["compile"], max="500MB")},
             ),
         )
-        findings = check_cache_031(big)
-        self.assertEqual([f.rule for f in findings], ["CACHE-031"])
-        self.assertIn("compile", findings[0].message)
-        for f in findings:
-            self.assertEqual(f.status.value, "needs_review")
-            self.assertIn("#552", f.fix)
-
-    @requires_yaml_tooling
-    def test_cache_031_a_family_that_declares_the_label_is_quiet(self) -> None:
-        ci = load_ci_toml(fixture("CACHE-004", "green")).ci
-        promoted = replace(ci, cache=replace(ci.cache, promote=CachePromote(mode="ancestor")))
-        fams = {
-            fid: replace(fam, promote="ancestor") if parse_size(fam.max) and parse_size(fam.max) >= 256 * 1024**2 else fam
-            for fid, fam in promoted.cache.family.items()
-        }
-        quiet = replace(promoted, cache=replace(promoted.cache, family=fams))
-        self.assertEqual(check_cache_031(quiet), [])
-
-    @requires_yaml_tooling
-    def test_cache_032_opt_in_the_pinned_action_cannot_reach(self) -> None:
-        """The pilot is MERGED but UNRELEASED. `git tag --contains afdd8bf`
-        is empty and no v0.9.x action.yml declares `auto-key`, so every
-        SHA-pinned setup-soldr predates it and the opt-in is inert. Silent:
-        the input parses, the pilot never runs, restores fall back."""
-
-        ci = load_ci_toml(fixture("CACHE-004", "green")).ci
-        self.assertEqual(check_cache_032(ci), [])  # no promotion claim, nothing unreachable
-
-        claimed = replace(ci, cache=replace(ci.cache, promote=CachePromote(mode="ancestor")))
-        findings = check_cache_032(claimed)
-        self.assertEqual([f.rule for f in findings], ["CACHE-032"])
-        self.assertEqual(findings[0].status.value, "needs_review")
-        self.assertIn("auto-key", findings[0].message)
-        self.assertIn("#552", findings[0].fix)
-        # The sanctioned v0 float is NOT an escape hatch: it resolves to
-        # dfbe962 (#532), 33 commits behind main, with no auto-key. An
-        # earlier revision told users the float "can run ahead of the
-        # pilot"; measured against the tags on 2026-10-05, it trails.
-        self.assertIn("trails main by 33 commits", findings[0].message)
-        self.assertNotIn("sanctioned exception", findings[0].fix)
+        self.assertEqual(check_cache_030(promoted), [])
+        self.assertEqual(check_cache_031(promoted), [])
+        self.assertEqual(check_cache_032(promoted), [])
+        group9 = cache_static.check_group9(promoted, fixture("CACHE-004", "green")).findings
+        self.assertEqual([f for f in group9 if f.rule in {"CACHE-030", "CACHE-031", "CACHE-032"}], [])
 
     def test_per_shape_max_is_the_family_footprint_not_max_times_cardinality(self) -> None:
         """A family whose entries differ in size cannot be declared with one

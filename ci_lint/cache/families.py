@@ -36,26 +36,36 @@ class FamilyShape:
 EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
     FamilyShape(
         via="setup-soldr:build-cache",
-        prefix="setup-soldr-buildcache-v2-",
-        source="setup-soldr src/lib/resolve-setup.ts:829 -- "
-        "buildCachePrefix = `setup-soldr-buildcache-v2-${runnerOs}-${runnerArch}`",
+        prefix="setup-soldr-buildcache-v3-",
+        legacy_prefixes=("setup-soldr-buildcache-v2-",),
+        source="setup-soldr src/lib/resolve-setup.ts:969 -- "
+        "buildCachePrefix = `setup-soldr-buildcache-v3-${runnerOs}-${runnerArch}`",
+        note="v3 is current in setup-soldr (fixes #541/#520); v2 is retained in legacy_prefixes "
+        "so older pinned setup-soldr entries still classify cleanly instead of being deleted as "
+        "CACHE-001.",
     ),
     FamilyShape(
         via="setup-soldr:cargo-registry",
         prefix="setup-soldr-cargoregistry-v1-",
-        source="setup-soldr src/lib/resolve-setup.ts:1055 -- cargoRegistryCachePrefix",
-        note="v1 unless cargoRegistryArchiveFormat() resolves to 'soldr-v2' (then v2 instead); v1 "
-        "is the shape observed live on template-python-rust-cmd's main on 2026-09-28.",
+        legacy_prefixes=("setup-soldr-cargoregistry-v2-",),
+        source="setup-soldr src/lib/resolve-setup.ts:1201 -- cargoRegistryCachePrefix",
+        note="v1 unless cargoRegistryArchiveFormat() resolves to 'soldr-v2' (then v2 instead); "
+        "both generations classify cleanly.",
     ),
     FamilyShape(
         via="setup-soldr:cook",
-        prefix="cook-base-v2-",
-        source="setup-soldr src/lib/cook-cache.ts:247 -- COOK_BASE_KEY_PREFIX = \"cook-base-v2\"",
+        prefix="cook-base-v4-",
+        legacy_prefixes=("cook-base-v3-", "cook-base-v2-"),
+        source="setup-soldr src/lib/cook-cache.ts:266 -- COOK_BASE_KEY_PREFIX = \"cook-base-v4\"",
+        note="v4 is current in setup-soldr (setup-soldr#625 bumped v2->v3->v4); v3 and v2 are "
+        "retained in legacy_prefixes so live entries across pinned versions classify cleanly "
+        "(fixes #520).",
     ),
     FamilyShape(
         via="setup-soldr:cook-delta",
-        prefix="cook-delta-v2-",
-        source="setup-soldr src/lib/cook-cache.ts:248 -- COOK_DELTA_KEY_PREFIX = \"cook-delta-v2\"",
+        prefix="cook-delta-v3-",
+        legacy_prefixes=("cook-delta-v2-",),
+        source="setup-soldr src/lib/cook-cache.ts:267 -- COOK_DELTA_KEY_PREFIX = \"cook-delta-v3\"",
         note="retired fleet-wide (setup-soldr#533, issue #6 D14); declared here only so a "
         "[cache].retired entry naming it resolves to a real prefix for the live audit.",
     ),
@@ -85,13 +95,12 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         prefix="setup-soldr-ancestor-build-v1-",
         source="setup-soldr src/lib/ancestor-cache.ts:37-40 -- ancestorKeyPrefix(identity) "
         "returns `setup-soldr-ancestor-build-v1-${identity}-`",
-        note="the ancestor pilot (zackees/ci.yml#335, setup-soldr#566). The prefix is followed by a "
+        note="the ancestor build cache (zackees/ci.yml#335, setup-soldr#566). The prefix is followed by a "
         "16-64 hex identity, so the key does NOT end in a hash: cache.audit._shape collapses the "
         "per-save `-source-<sha>-run-<n>-attempt-<n>` tail (see cache_lineage.parse_ancestor_key) or "
         "every save of one lineage lands in its own group and CACHE-006 goes blind. BOTH halves are "
         "required -- this shape so classify() resolves the entry to a declared family, and _shape so "
-        "same-lineage saves group once it has. MERGED BUT UNRELEASED: no setup-soldr tag contains "
-        "#566, so no entry exists in any live repository yet (CACHE-032).",
+        "same-lineage saves group once it has.",
     ),
     FamilyShape(
         via="setup-soldr:dylint",
@@ -106,9 +115,20 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         prefix="setup-soldr-dylint-output-v2-",
         source="setup-soldr src/lib/resolve-setup.ts:1258 -- dylintOutputKeyPrefix = "
         "`setup-soldr-dylint-output-v2-${runnerOs}-${runnerArch}-${dylintOutputNonLockHash}`",
-        note="v2 since setup-soldr v0.9.82 (source-SHA-keyed output cache); the pre-v0.9.82 "
-        "`setup-soldr-dylint-output-v1-` entries are a dead generation -- list that literal "
-        "prefix in [cache].retired so the janitor deletes them (CACHE-009).",
+        note="RETIRED/LEGACY (#110, #599): superseded by the deps-only lint cache / node-local "
+        "Dylint store and soldr verdict ledger; kept here so existing ci.toml declarations and "
+        "[cache].retired entries still resolve cleanly. Pre-v0.9.82 "
+        "`setup-soldr-dylint-output-v1-` entries are also dead -- list retired prefixes in "
+        "[cache].retired so the janitor deletes them (CACHE-009).",
+    ),
+    FamilyShape(
+        via="setup-soldr:verdict",
+        prefix="soldr-verdict-v1-",
+        legacy_prefixes=("soldr-verdict-manifest-v1-",),
+        source="setup-soldr src/lib/verdict-cache.ts:28-29 -- VERDICT_PREFIX = \"soldr-verdict-v1-\", "
+        "MANIFEST_PREFIX = \"soldr-verdict-manifest-v1-\"",
+        note="soldr's verdict ledger remote tier (setup-soldr#593/#594, soldr#3894); content-addressed "
+        "per-crate verdict records and per-run verdict manifests.",
     ),
     FamilyShape(
         via="setup-soldr:soldr-mini",

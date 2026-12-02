@@ -71,10 +71,10 @@ class BuildFamilyKeyTest(unittest.TestCase):
         # real key); build_family_key still resolves the correct prefix so
         # e.g. `cache heal` can be pointed at the right family shape.
         fk = build_family_key(self.ci, "compile", platform_id=None, repo_root=REPO)
-        self.assertEqual("setup-soldr-buildcache-v2-", fk.prefix)
+        self.assertEqual("setup-soldr-buildcache-v3-", fk.prefix)
         self.assertEqual((), fk.components)
         # no declared `key` components: .key drops the dangling trailing hyphen.
-        self.assertEqual("setup-soldr-buildcache-v2", fk.key)
+        self.assertEqual("setup-soldr-buildcache-v3", fk.key)
 
     def test_setup_uv_family_ignores_a_declared_key_array(self) -> None:
         # round-4A amendment: astral-sh/setup-uv builds its OWN real key
