@@ -48,6 +48,7 @@ from ci_lint.rules.acceptance_evidence import check_rel_008
 from ci_lint.rules.macos_signing import check_rel_006
 from ci_lint.rules.release_recompute import check_rel_007
 from ci_lint.rules.release_symbols import check_rel_009
+from ci_lint.rules.release_channels import check_rel_010
 from ci_lint.rules.host_sweeps import check_gen_030
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.script_tests import check_gate_018
@@ -286,6 +287,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rel_007(repo_root))
         all_findings.extend(check_rel_008(repo_root))
         all_findings.extend(check_rel_009(repo_root))
+        all_findings.extend(check_rel_010(repo_root))
         all_findings.extend(check_gen_023(repo_root))
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))
