@@ -237,7 +237,7 @@ def _verify_policy(repo: Path, config: GateConfig, inp: TrustInput, *,
             return resolved.error
         assert resolved.config is not None
         config = resolved.config
-    outcome = verify(repo, config, sha=inp.head_sha, event=inp.event, author=author)
+    outcome = verify(repo, config, sha=inp.head_sha, event=inp.event, author=author, base=inp.base_sha)
     if outcome.exit_code != 0:
         return outcome
     if is_pr and inp.base_sha and inp.head_repo and inp.head_repo == inp.base_repo and outcome.attested:
@@ -402,6 +402,9 @@ def _cmd_check_push(args: argparse.Namespace) -> int:
     for head in push.shadow:
         print(f"ci-lint local-gate: warning: unattested head pushed (mode = shadow; hosted CI runs the "
               f"full suite): {head}", file=sys.stderr)
+    for head in push.inert:
+        print(f"ci-lint local-gate: unattested head needs no gate (the gate would execute nothing here; "
+              f"hosted CI still runs the full suite): {head}", file=sys.stderr)
     if code:
         print("ci-lint local-gate: push refused (GATE-003):", file=sys.stderr)
         for problem in problems:
