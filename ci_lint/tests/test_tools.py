@@ -173,7 +173,7 @@ class ToolFixtureTest(unittest.TestCase):
             lint = ("      - run: uv run --no-project ruff check --extend-select I .\n"
                     "      - run: uv run --no-project ruff format --check .\n"
                     "      - run: uv run --no-project basedpyright\n")
-            for job in ("dylint", "lint"):
+            for job in ("dylint", "py-lint"):
                 (repo / ".github" / "workflows" / "ci.yml").write_text(
                     "on: [pull_request]\njobs:\n  fast:\n    runs-on: ubuntu-24.04\n    steps:\n"
                     "      - run: python3 ci.py\n"

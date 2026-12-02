@@ -11,10 +11,11 @@ that manual step (talos-hq/clud run 40397465277).
 The static check scans every workflow a tag push or `release` event starts,
 plus the local reusable workflows it calls, and flags:
 
-- a step that can run there and invokes `local-gate verify`, `reuse-check`
-  or `attest resolve`. A step whose `if:` (or whose job's `if:`) requires a
-  PR, merge-group or schedule event, or a branch ref, cannot run from a tag
-  push or a release and is skipped. Any other condition is assumed reachable.
+- a step that can run there and invokes `ci-lint local-gate verify`,
+  `ci-lint reuse-check`, or `prooft verify|plan|queue|verify-signed`. A step
+  whose `if:` (or whose job's `if:`) requires a PR, merge-group or schedule
+  event, or a branch ref, cannot run from a tag push or a release and is
+  skipped. Any other condition is assumed reachable.
 - a step that runs a repository script (`python -m ci.x`, `python ci/x.py`)
   which lists earlier workflow runs (`gh run list`, `/actions/runs`) and
   reads their `conclusion`: that is earlier-run proof. Downloading a run's
@@ -37,7 +38,9 @@ POLICY = "docs/policy-general.md#a-release-recomputes-its-validation-rel-007"
 
 # The command, not a file named after it: `ci-lint gate --default-branch-reuse
 # reuse-check.json` reads a document that only a default-branch push fills.
-_EVIDENCE = re.compile(r"\bci[-_]lint\s+(local-gate\s+verify|reuse-check|attest\s+resolve)\b")
+_EVIDENCE = re.compile(
+    r"\b(?:ci[-_]lint\s+(?:local-gate\s+verify|reuse-check)|prooft\s+(?:verify-signed|verify|plan|queue))\b"
+)
 _RUN_LISTING = re.compile(
     r"gh\s+run\s+list\b|[\"']gh[\"'],\s*[\"']run[\"'],\s*[\"']list[\"']"
     r"|/actions/runs\b|/actions/workflows/[^\s\"']*/runs\b"
@@ -130,7 +133,7 @@ def _step_findings(repo_root: Path, item: _Step) -> list[Finding]:
     if evidence:
         findings.append(Finding(
             rule=RULE, path=item.workflow.path,
-            message=f"{where} runs `{evidence.group(1)}` where a tag push or release can reach it; "
+            message=f"{where} runs `{evidence.group(0)}` where a tag push or release can reach it; "
             "a release must not skip or reuse a job on attestation or reuse evidence",
             fix="confine the step with `if: github.event_name == 'pull_request'` (or a default-branch push "
             f"ref), so the release executes every job itself ({POLICY})",

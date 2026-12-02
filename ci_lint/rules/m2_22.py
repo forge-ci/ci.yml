@@ -49,12 +49,18 @@ uploads).
 
 from __future__ import annotations
 
+import tomllib
 from dataclasses import dataclass
-
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
-from ci_lint.rules.tools import ENV_ASSIGN_RE, find_commands
+from ci_lint.rules.tools import (
+    ENV_ASSIGN_RE,
+    _follow_ci_scripts,
+    _is_soldr_lint_invocation,
+    _runs_on_is_linux,
+    find_commands,
+)
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import as_dict, as_list, get_on_section, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
@@ -131,7 +137,7 @@ def check_gen_007(repo_root: Path) -> list[Finding]:
 
 # ── RUST-008 ─────────────────────────────────────────────────────────────
 
-_FAST_QUICK_JOB_ID_HINTS: tuple[str, ...] = ("fast", "quick")
+_FAST_QUICK_JOB_ID_HINTS: tuple[str, ...] = ("fast", "quick", "lint")
 _CHECK_SUBCOMMANDS: frozenset[str] = frozenset({"check"})
 
 
@@ -146,7 +152,47 @@ def _is_cargo_check_command(tokens: list[str]) -> bool:
 
 
 def _target_values(tokens: list[str]) -> list[str]:
-    return [tokens[i + 1] for i, t in enumerate(tokens[:-1]) if t == "--target"]
+    out: list[str] = []
+    for i, token in enumerate(tokens):
+        if token == "--target" and i + 1 < len(tokens):
+            out.append(tokens[i + 1])
+        elif token.startswith("--target=") and len(token) > len("--target="):
+            out.append(token.split("=", 1)[1])
+    return out
+
+
+def _cargo_soldr_targets(repo_root: Path) -> set[str]:
+    cargo_path = repo_root / "Cargo.toml"
+    if not cargo_path.is_file():
+        return set()
+    try:
+        data = tomllib.loads(cargo_path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return set()
+    targets: set[str] = set()
+    for section in ("workspace", "package"):
+        table = data.get(section)
+        meta = table.get("metadata") if isinstance(table, dict) else None
+        soldr = meta.get("soldr") if isinstance(meta, dict) else None
+        raw = soldr.get("targets") if isinstance(soldr, dict) else None
+        if isinstance(raw, list):
+            targets.update(t for t in raw if isinstance(t, str))
+    return targets
+
+
+def _covered_targets_for_job(
+    job: dict[str, YamlValue],
+    repo_root: Path,
+    cargo_targets: set[str],
+) -> set[str]:
+    covered: set[str] = set()
+    for tokens in _follow_ci_scripts(_job_commands(job), repo_root):
+        if _is_cargo_check_command(tokens):
+            covered.update(_target_values(tokens))
+        elif _is_soldr_lint_invocation(tokens):
+            explicit = _target_values(tokens)
+            covered.update(explicit if explicit else cargo_targets)
+    return covered
 
 
 def _has_boundary_lint(repo_root: Path) -> bool:
@@ -189,7 +235,9 @@ def check_rust_008(ci: CiToml, repo_root: Path) -> list[Finding]:  # noqa: C901
             continue
         doc = as_dict(wf.document)
         for job_id, job in jobs_of(doc).items():
-            if any(hint in job_id.lower() for hint in _FAST_QUICK_JOB_ID_HINTS):
+            if any(hint in job_id.lower() for hint in _FAST_QUICK_JOB_ID_HINTS) or (
+                ci.lint_job and job_id == ci.lint_job
+            ):
                 fast_jobs.append(_FastJob(wf.path, job_id, job))
 
     if not fast_jobs:
@@ -198,19 +246,20 @@ def check_rust_008(ci: CiToml, repo_root: Path) -> list[Finding]:  # noqa: C901
                 rule="RUST-008",
                 path=None,
                 message=(
-                    "no 'fast'/'quick' job runs a check-only (cargo check) analysis for the declared "
+                    "no 'fast'/'quick'/'lint' job runs check-only/lint analysis for the declared "
                     f"target triples ({', '.join(targets)}), and no dylints/**/*boundary*.rs lint "
                     "proves platform cfg is otherwise confined"
                 ),
                 fix=(
-                    "add 'soldr cargo check --target <T>' for every declared [platforms].*.target to "
-                    "the quick gate job (named 'fast'/'quick'), or add a Dylint boundary lint under "
-                    "dylints/ (its path naming 'boundary') that confines platform-specific cfg to a "
-                    "reviewed module so a missing check-only pass cannot hide a cross-target break"
+                    "run 'soldr lint' with [workspace.metadata.soldr].targets (or 'soldr cargo check "
+                    "--target <T>' for every declared [platforms].*.target) in the quick/lint job, or "
+                    "add a Dylint boundary lint under dylints/ (its path naming 'boundary') that confines "
+                    "platform-specific cfg to a reviewed module"
                 ),
             )
         ]
 
+    cargo_targets = _cargo_soldr_targets(repo_root)
     covered: set[str] = set()
     uses_matrix_target = False
     for fast in fast_jobs:
@@ -218,9 +267,7 @@ def check_rust_008(ci: CiToml, repo_root: Path) -> list[Finding]:  # noqa: C901
         strategy = job.get("strategy")
         if isinstance(strategy, dict) and isinstance(strategy.get("matrix"), dict):
             uses_matrix_target = True
-        for tokens in _job_commands(job):
-            if _is_cargo_check_command(tokens):
-                covered.update(_target_values(tokens))
+        covered.update(_covered_targets_for_job(job, repo_root, cargo_targets))
 
     missing = [t for t in targets if t not in covered]
     if not missing:
@@ -279,14 +326,6 @@ def _step_has_default_branch_guard(step: dict[str, YamlValue]) -> bool:
         return False
     lowered = condition.lower()
     return any(hint in lowered for hint in _DEFAULT_BRANCH_GUARD_HINTS)
-
-
-def _runs_on_is_linux(runs_on: YamlValue) -> bool | None:
-    if isinstance(runs_on, str):
-        return runs_on.strip().lower().startswith("ubuntu")
-    if isinstance(runs_on, list) and runs_on and all(isinstance(x, str) for x in runs_on):
-        return all(x.strip().lower().startswith("ubuntu") for x in runs_on)
-    return None
 
 
 def check_rust_010(repo_root: Path) -> list[Finding]:  # noqa: C901

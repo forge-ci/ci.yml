@@ -27,10 +27,16 @@ import re
 import shlex
 import tomllib
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ci_lint.finding import Finding, Status
-from ci_lint.python_toolchain import LEGACY_TOOLS, lint_command, ruff_config, ruff_import_check
+from ci_lint.python_toolchain import (
+    LEGACY_TOOLS,
+    lint_command,
+    ruff_config,
+    ruff_import_check,
+    soldr_lint_extra_commands,
+)
 from ci_lint.repo_files import list_repo_files
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
@@ -525,13 +531,21 @@ def _is_bare_dylint_tool(tokens: list[str]) -> bool:
     return bool(tokens) and (tokens[0] in DYLINT_BARE_TOOL_NAMES or _is_bare_dylint_cargo_subcommand(tokens))
 
 
-def _is_soldr_dylint_invocation(tokens: list[str]) -> bool:
-    """The two accepted indirections: `soldr dylint ...` (soldr's own
-    subcommand) and `soldr cargo dylint ...` (soldr's cargo passthrough)."""
+def _is_soldr_lint_invocation(tokens: list[str]) -> bool:
+    """Recognize `soldr lint ...` invocations (e.g., `soldr lint`,
+    `soldr lint --check`, `soldr lint rust --check --cross-dylint`)."""
 
-    if not tokens or tokens[0] != "soldr":
+    return len(tokens) > 1 and PurePosixPath(tokens[0]).name == "soldr" and tokens[1] == "lint"
+
+
+def _is_soldr_dylint_invocation(tokens: list[str]) -> bool:
+    """The accepted soldr Dylint indirections: `soldr dylint ...` (soldr's own
+    subcommand), `soldr cargo dylint ...` (soldr's cargo passthrough), and
+    `soldr lint ...` (soldr's unified lint engine)."""
+
+    if not tokens or PurePosixPath(tokens[0]).name != "soldr":
         return False
-    if len(tokens) > 1 and tokens[1] == "dylint":
+    if len(tokens) > 1 and tokens[1] in ("dylint", "lint"):
         return True
     return len(tokens) > 2 and tokens[1] == "cargo" and tokens[2] == "dylint"
 
@@ -571,7 +585,12 @@ def _rust_002_findings_for_command(tokens: list[str], path: str | None, loc: str
                 "dylint-toolchain input), never compiled per run",
             )
         )
-    if _is_dylint_related(tokens) and "--workspace" in tokens and "--all" not in tokens:
+    if (
+        _is_dylint_related(tokens)
+        and not _is_soldr_lint_invocation(tokens)
+        and "--workspace" in tokens
+        and "--all" not in tokens
+    ):
         findings.append(
             Finding(
                 rule="RUST-002",
@@ -639,16 +658,61 @@ def _job_effective_commands(job: dict[str, YamlValue], repo_root: Path) -> list[
     return _follow_ci_scripts(commands, repo_root)
 
 
-def _runs_on_is_linux(runs_on: YamlValue) -> bool | None:
-    """`True`/`False` for a literal runner label (or list of them);
-    `None` -- not statically confirmable -- for a matrix/expression value
-    (e.g. `${{ matrix.os }}`) or a self-hosted-labels array ci-lint cannot
-    resolve without live context."""
+_LINUX_POOL_LABELS: frozenset[str] = frozenset({
+    "forge-pool",
+    "forge-quick",
+    "dell",
+    "linux",
+    "linux-x64",
+    "linux-arm64",
+})
+_NON_LINUX_HINT_RE = re.compile(r"(?:^|[^a-z0-9])(?:macos|windows|darwin|win32)(?:[^a-z0-9]|$)")
+_NEEDS_RUNS_ON_RE = re.compile(r"\bneeds\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]*(?:runs[_-]on|pool|runner)\b")
+_FROM_JSON_POOL_RE = re.compile(
+    r"\bfromjson\s*\([^)]*(?:pool|runs[_-]on|runner|forge[_-](?:pool|quick)|dell|linux)[^)]*\)"
+)
 
+
+def _is_linux_label(label: str) -> bool:
+    low = label.strip().lower()
+    if _NON_LINUX_HINT_RE.search(low):
+        return False
+    return low.startswith(("ubuntu", "linux-", "forge-pool", "forge-quick")) or low in _LINUX_POOL_LABELS
+
+
+def _runs_on_expr_is_linux(expr: str) -> bool | None:
+    low = expr.strip().lower()
+    if _NON_LINUX_HINT_RE.search(low):
+        return False
+    if "matrix." in low:
+        return None
+    if _NEEDS_RUNS_ON_RE.search(low) or _FROM_JSON_POOL_RE.search(low):
+        return True
+    return None
+
+
+def _runs_on_list_is_linux(labels: list[str]) -> bool | None:
+    if any(_NON_LINUX_HINT_RE.search(x.strip().lower()) for x in labels):
+        return False
+    if any(_is_linux_label(x) for x in labels):
+        return True
+    return None
+
+
+def _runs_on_is_linux(runs_on: YamlValue) -> bool | None:
+    """`True`/`False` for a literal runner label (or list of them) or a
+    recognized Forge CI Linux `pool-select` expression; `None` -- not
+    statically confirmable -- for an arbitrary matrix/expression value
+    (e.g. `${{ matrix.os }}`) or unrecognized self-hosted-labels array."""
+
+    if isinstance(runs_on, dict) and "labels" in runs_on:
+        return _runs_on_is_linux(runs_on["labels"])
     if isinstance(runs_on, str):
-        return runs_on.strip().lower().startswith("ubuntu")
+        if "${{" in runs_on:
+            return _runs_on_expr_is_linux(runs_on)
+        return _is_linux_label(runs_on)
     if isinstance(runs_on, list) and runs_on and all(isinstance(x, str) for x in runs_on):
-        return all(x.strip().lower().startswith("ubuntu") for x in runs_on)
+        return _runs_on_list_is_linux([str(x) for x in runs_on])
     return None
 
 
@@ -757,6 +821,13 @@ def _classify_lint_tokens(tokens: list[str], ruff_options: dict) -> str | None:
     return None
 
 
+def _strip_leading_env(tokens: list[str]) -> list[str]:
+    i = 0
+    while i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):
+        i += 1
+    return tokens[i:]
+
+
 def _scan_commands_for_gen_004(  # noqa: C901
     commands: list[list[str]],
     repo_root: Path,
@@ -767,6 +838,7 @@ def _scan_commands_for_gen_004(  # noqa: C901
     unresolved: list[str],
     loc: str,
     follow_scripts: bool,
+    follow_soldr: bool = True,
 ) -> None:
     for tokens in commands:
         kind = _classify_lint_tokens(tokens, ruff_options)
@@ -774,6 +846,25 @@ def _scan_commands_for_gen_004(  # noqa: C901
             found.add(kind)
         elif kind in LEGACY_TOOLS:
             legacy_hits.append(LintToolHit(kind, loc))
+
+        if follow_soldr and _is_soldr_lint_invocation(tokens):
+            extra_cmds = [
+                stripped
+                for raw in soldr_lint_extra_commands(repo_root / "Cargo.toml")
+                if (stripped := _strip_leading_env(raw))
+            ]
+            if extra_cmds:
+                _scan_commands_for_gen_004(
+                    extra_cmds,
+                    repo_root,
+                    found=found,
+                    ruff_options=ruff_options,
+                    legacy_hits=legacy_hits,
+                    unresolved=unresolved,
+                    loc=f"Cargo.toml [workspace.metadata.soldr.lint].extra (via {loc})",
+                    follow_scripts=follow_scripts,
+                    follow_soldr=False,
+                )
 
         if not follow_scripts:
             continue
@@ -792,12 +883,7 @@ def _scan_commands_for_gen_004(  # noqa: C901
                 continue
             sub_commands: list[list[str]] = []
             for cmd in _extract_ast_commands(script_path):
-                sub_tokens = cmd.tokens
-                _lineno = cmd.lineno
-                i = 0
-                while i < len(sub_tokens) and ENV_ASSIGN_RE.match(sub_tokens[i]):
-                    i += 1
-                remaining = sub_tokens[i:]
+                remaining = _strip_leading_env(cmd.tokens)
                 if remaining:
                     sub_commands.append(remaining)
             # "Follow one level": the script's own subprocess calls are
@@ -812,6 +898,7 @@ def _scan_commands_for_gen_004(  # noqa: C901
                 unresolved=unresolved,
                 loc=f"{candidate} (called from {loc})",
                 follow_scripts=False,
+                follow_soldr=follow_soldr,
             )
 
 
@@ -825,12 +912,13 @@ class _LintJob:
 
 
 def gen_004_lint_job_ids(ci: CiToml | None) -> tuple[str, ...]:
-    """The jobs whose Ruff/basedpyright count for GEN-004: `fast`, plus the
-    plan-required lint jobs -- `dylint` when `[lint.dylint]` is declared and
-    `[lint] job` when set. Lint never runs under bosn (GATE-016), so a repo
-    whose local gate replays `fast` runs Ruff/basedpyright in its lint job."""
+    """The jobs whose Ruff/basedpyright count for GEN-004: `fast` and `lint`,
+    plus the plan-required lint jobs -- `dylint` when `[lint.dylint]` is
+    declared and `[lint] job` when set. Lint never runs under bosn (GATE-016),
+    so a repo whose local gate replays `fast` runs Ruff/basedpyright in its
+    lint job (including via `soldr lint`)."""
 
-    ids = ["fast"]
+    ids = ["fast", "lint"]
     if ci is not None and ci.lint_dylint is not None:
         ids.append("dylint")
     if ci is not None and ci.lint_job and ci.lint_job not in ids:
@@ -872,17 +960,17 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
     ids = gen_004_lint_job_ids(ci)
     lint_jobs = _gen_004_jobs(workflows, ids)
     names = " or ".join(f"jobs.{i}" for i in ids)
-    if not any(j.job_id == "fast" for j in lint_jobs):
+    if not lint_jobs:
         return [
             Finding(
                 rule="GEN-004",
-                message="repository has Python sources but no job id 'fast' exists in any workflow",
-                fix="add a job id 'fast' that runs 'ruff check' with I, 'ruff format --check', and "
-                "'basedpyright' over the Python sources (directly, or via a 'ci/*.py' script it calls), "
-                "or run them in a plan-required lint job ('dylint', or ci.toml's [lint] job)",
+                message="repository has Python sources but no job id 'fast' or 'lint' exists in any workflow",
+                fix="add a job id 'fast' or 'lint' that runs 'ruff check' with I, 'ruff format --check', and "
+                "'basedpyright' over the Python sources (directly, via a 'ci/*.py' script, or via "
+                "'soldr lint' with [workspace.metadata.soldr.lint].extra)",
             )
         ]
-    fast_path = next(j.path for j in lint_jobs if j.job_id == "fast")
+    fast_path = next((j.path for j in lint_jobs if j.job_id == "fast"), lint_jobs[0].path)
     ruff_options = ruff_config(repo_root)
 
     found: set[str] = set()

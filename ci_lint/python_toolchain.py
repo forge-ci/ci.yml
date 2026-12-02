@@ -88,7 +88,7 @@ def lint_command(tokens: list[str]) -> tuple[str, ...]:
     return ()
 
 
-def _shell(text: str) -> Iterator[tuple[str, ...]]:
+def _split_shell_tokens(text: str) -> Iterator[list[str]]:
     for line in text.splitlines():
         lexer = shlex.shlex(line.lstrip().lstrip("@"), posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
@@ -99,10 +99,50 @@ def _shell(text: str) -> Iterator[tuple[str, ...]]:
         start = 0
         for end, token in enumerate([*tokens, ";"]):
             if token and all(char in ";&|" for char in token):
-                command = lint_command(tokens[start:end])
-                if command:
-                    yield command
+                segment = tokens[start:end]
+                if segment:
+                    yield segment
                 start = end + 1
+
+
+def _shell(text: str) -> Iterator[tuple[str, ...]]:
+    for segment in _split_shell_tokens(text):
+        command = lint_command(segment)
+        if command:
+            yield command
+
+
+def _cargo_extra_entries(data: dict) -> list[object]:
+    out: list[object] = []
+    for section in ("workspace", "package"):
+        table = data.get(section)
+        meta = table.get("metadata") if isinstance(table, dict) else None
+        soldr = meta.get("soldr") if isinstance(meta, dict) else None
+        lint = soldr.get("lint") if isinstance(soldr, dict) else None
+        extra = lint.get("extra") if isinstance(lint, dict) else None
+        if isinstance(extra, list):
+            out.extend(extra)
+    return out
+
+
+def _extra_entry_commands(entry: object) -> list[list[str]]:
+    if isinstance(entry, dict):
+        entry = entry.get("command") or entry.get("argv") or entry.get("run")
+    if isinstance(entry, list) and entry and all(isinstance(word, str) for word in entry):
+        return [list(entry)]
+    if isinstance(entry, str):
+        return list(_split_shell_tokens(entry))
+    return []
+
+
+def soldr_lint_extra_commands(cargo_toml: Path) -> list[list[str]]:
+    """Return raw argv lists declared in [workspace.metadata.soldr.lint].extra."""
+    if not cargo_toml.is_file() or cargo_toml.is_symlink():
+        return []
+    out: list[list[str]] = []
+    for entry in _cargo_extra_entries(_toml(cargo_toml)):
+        out.extend(_extra_entry_commands(entry))
+    return out
 
 
 def _python(text: str) -> Iterator[tuple[str, ...]]:
@@ -145,10 +185,29 @@ def lint_surface(path: str) -> bool:
         return False
     return (
         file.name in ENTRYPOINTS
+        or path == "Cargo.toml"
         or path.startswith((".github/workflows/", ".github/actions/")) and file.suffix in {".yaml", ".yml"}
         or file.parts[0] in {"ci", "scripts", "tools", ".github"}
         and file.suffix == ".py" and not file.name.startswith("test") and "tests" not in file.parts
     )
+
+
+def _package_json_commands(text: str) -> Iterator[tuple[str, ...]]:
+    try:
+        scripts = json.loads(text).get("scripts", {})
+    except (ValueError, AttributeError):
+        return
+    if isinstance(scripts, dict):
+        for value in scripts.values():
+            if isinstance(value, str):
+                yield from _shell(value)
+
+
+def _cargo_commands(path: Path) -> Iterator[tuple[str, ...]]:
+    for argv in soldr_lint_extra_commands(path):
+        command = lint_command(argv)
+        if command:
+            yield command
 
 
 def commands(path: Path) -> Iterator[tuple[str, ...]]:
@@ -160,16 +219,12 @@ def commands(path: Path) -> Iterator[tuple[str, ...]]:
     if path.name == "local-gate.toml":
         yield from _structured(_toml(path))
         return
+    if path.name == "Cargo.toml":
+        yield from _cargo_commands(path)
+        return
     text = path.read_text(encoding="utf-8", errors="replace")
     if path.name == "package.json":
-        try:
-            scripts = json.loads(text).get("scripts", {})
-        except (ValueError, AttributeError):
-            return
-        if isinstance(scripts, dict):
-            for value in scripts.values():
-                if isinstance(value, str):
-                    yield from _shell(value)
+        yield from _package_json_commands(text)
     elif path.suffix == ".py" or text.startswith("#!") and "python" in text.splitlines()[0]:
         yield from _python(text)
     else:
