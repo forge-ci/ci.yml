@@ -1,5 +1,7 @@
 # Design: per-test selection inside a lane (GATE-007 follow-up)
 
+> **Historical / Superseded by 2026-12 Forge CI Architecture ([#595](https://github.com/forge-ci/ci.yml/issues/595), [#602](https://github.com/forge-ci/ci.yml/issues/602)):** This document records a local per-test-selection design written when product test suites ran inside local `GATE-007` attestation lanes. Under the current 2026-12 architecture, `[gate.lanes]` is retired for Rust repos, product tests are never attested locally and always run on the self-hosted CI pool (`GATE-019`), and client-side attestation is strictly optional (`GATE-003`). Retained for historical context and optional non-Rust local-dev reference.
+
 **Status:** design only; nothing here is enforced. The policy decision is recorded under `GATE-007` in [policy-general.md](../policy-general.md) as decided policy, not yet enforced: test-impact selection may skip tests only in local lanes, never in a release, `ci-full`, `merge_group` or default-branch writer run, and a run that used selection attests its lane as `partial`. Issue: [#188](https://github.com/zackees/ci.yml/issues/188) (pytest half). The Rust/nextest half is generalized in [#191](https://github.com/zackees/ci.yml/issues/191) under the PR critical-path umbrella [#189](https://github.com/zackees/ci.yml/issues/189). The binding text, once measured, goes into `GATE-007` in [policy-general.md](../policy-general.md) or into a new `GATE` ID taken from the registry in AGENTS.md (`GATE-014` is the next free one today).
 
 ## Problem

@@ -1,5 +1,7 @@
 # Design: the ordinary-PR critical path (GATE-008, attested skip)
 
+> **Historical / Superseded by 2026-12 Forge CI Architecture ([#595](https://github.com/forge-ci/ci.yml/issues/595), [#602](https://github.com/forge-ci/ci.yml/issues/602)):** This document records the October 2026 `Local-Gate:` / multi-lane `local-gate.toml` pilot that originally shaped `GATE-008`. Under the current 2026-12 architecture, client-side attestation is **optional** (never push-blocking or PR-failing, `GATE-003`), attestation skips **lint jobs only** (`GATE-019`, never product test suites), Rust repos converge on `soldr lint` (`RUST-034`), and unattested PRs run on the warm CI attestation engine with OIDC Sigstore signed CI attestations (`prooft#29`). See [policy-general.md](../policy-general.md#attested-skip-of-remote-lint-jobs-gate-008) and [ci-attestations.md](../ci-attestations.md) for current rules.
+
 **Status:** adopted as `GATE-008` ([#190](https://github.com/zackees/ci.yml/issues/190)), piloted in zackees/soldr. Umbrella issue: [#189](https://github.com/zackees/ci.yml/issues/189).
 
 **Evidence:** [`pr-critical-path-ledger.json`](pr-critical-path-ledger.json) records each experiment, its pros and cons, and the adversarial rounds below. The policy text is in [policy-general.md](../policy-general.md#attested-skip-of-the-remote-quick-gate-gate-008).

@@ -5,6 +5,8 @@
 **Related:** [ci-attestations.md](../ci-attestations.md), [prooft-retrospective.md](prooft-retrospective.md), [local-gate-pilot-retrospective.md](local-gate-pilot-retrospective.md), [forge-ci/soldr#4531](https://github.com/forge-ci/soldr/issues/4531), [forge-ci/soldr#4534](https://github.com/forge-ci/soldr/issues/4534).
 
 > **Note:** This is a case study and architecture retrospective, not binding policy. Binding rules stay in [docs/policy-general.md](../policy-general.md) and [docs/policy-rust.md](../policy-rust.md).
+>
+> **2026-12-02 Addendum ([#595](https://github.com/forge-ci/ci.yml/issues/595), [#597](https://github.com/forge-ci/ci.yml/issues/597), [#602](https://github.com/forge-ci/ci.yml/issues/602), [#609](https://github.com/forge-ci/ci.yml/pull/609)):** Following the 2026-12-01/02 `soldr lint` + paired Dell worker + OIDC Sigstore (`prooft#29`) milestone, **client-side push attestation (`./push` / `prooft --push`) is now strictly an optional accelerator — never push-blocking or PR-failing**. Plain `git push`, GitHub Web UI edits, external contributor PRs, and WIP branches are always accepted without client trailers (`GATE-003`/`GATE-014`/`GATE-020`), and unattested PR heads cleanly dispatch to the **warm CI attestation engine** (running `soldr lint` on Dell runners with OIDC Sigstore signed CI attestations verified via `prooft verify-signed`). Tampered or malformed `Ci-Attestation:` trailers still fail closed, tests remain on the CI pool (`GATE-019`), and releases still recompute from scratch (`REL-007`).
 
 ---
 

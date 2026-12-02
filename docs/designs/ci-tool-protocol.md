@@ -1,5 +1,7 @@
 # CI execution and attestation protocol
 
+> **Historical / Superseded by 2026-12 Forge CI Architecture ([#595](https://github.com/forge-ci/ci.yml/issues/595), [#602](https://github.com/forge-ci/ci.yml/issues/602)):** This document is a historical working specification for the `#362` `bosn`/`act2` local workflow replay and mandatory `local-gate push` protocol. Under the current 2026-12 architecture, mandatory `bosn → act` PR replay (`ACT-001..003`), `local-gate.toml` multi-lane mirrors (`GATE-001`), `.gate-nonce` (`GATE-009`), and push-blocking client attestation (`GATE-003` `mode = "enforce"`) are retired or deprecated for Rust+Python. Rust repos use single-engine `soldr lint` (`RUST-034`), client-optional `./push` (`prooft --push`, `GATE-014`), lint-only skips (`GATE-019`), and the warm CI attestation engine with OIDC Sigstore CI attestations (`prooft#29`). See [policy-general.md](../policy-general.md) and [ci-attestations.md](../ci-attestations.md) for current rules.
+
 Working specification for [issue #362](https://github.com/zackees/ci.yml/issues/362).
 This is a design, not an adopted policy or a claim that the pilot is complete.
 The existing format is specified in [ci-attestations.md](../ci-attestations.md).

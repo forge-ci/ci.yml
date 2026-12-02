@@ -29,8 +29,9 @@ round-2A) checks a real build's output against. It documents what
   actions`, `CACHE-001`/`CACHE-002` refinement); plan-driven cache saves
   (`[allow].setup-soldr.require`/`[allow].setup-uv.require` values may be
   the special string `"plan"`, and the planner's `cache_save` `--github-
-  output` key); and the static `GEN-004` implementation (Ruff + Pylint in
-  the `fast` job, no standalone Black/isort).
+  output` key); and the static `GEN-004` implementation (Ruff `check` with
+  `I`, `ruff format --check`, and `basedpyright` in the `fast`/lint job or
+  `Cargo.toml` `[workspace.metadata.soldr.lint].extra`, no legacy Pylint/Black/isort).
 - round-5: `ci_lint audit` (`python3 -m ci_lint audit`) -- a live,
   read-only settings/secrets audit (`SEC-005`/`006`/`007`, `GEN-006`,
   `GEN-011`; see "Settings audit (round-5)" below) -- replaces the stub
@@ -226,7 +227,7 @@ Two tables describing how a cache entry moves **between** branches. Both are dec
 | `mode` | `"off"` \| `"ancestor"` | `"off"` | `ancestor`: a default-branch push inherits the entry a pull request proved, through the git DAG, instead of rewriting it on every push. `off` (today's behavior) rewrites. |
 | `max-age-hours` | number | `168` | how old a promotable entry may be. |
 
-| `[cache.family.<id>].promote` | `"ancestor"` or absent | absent | Declares that this family's saved keys carry the **lineage label** (`ci_lint.cache_lineage`), which is what makes a nearest-ancestor promotion search decidable from the keys alone. `CACHE-031`. |
+| `[cache.family.<id>].promote` | `"ancestor"` or absent | absent | Historical declaration from the retired `CACHE-031` lineage-key pilot (PR #608). |
 
 | `[cache.share.<family-id>]` | type | default | meaning |
 | --- | --- | --- | --- |
@@ -237,73 +238,12 @@ family that does not exist describes nothing, and is `CT-002`. `scope = "repo"`
 is only coherent for a family whose key is `lockfile = true`, since that is what
 makes every branch's entry interchangeable.
 
-**Promotion's mechanism is reachable through `v0`, and is still a pilot on GitHub-hosted runners.**
-`zackees/setup-soldr` shipped `src/lib/ancestor-cache.ts` in
-[#566](https://github.com/zackees/setup-soldr/pull/566), gated by `autoKeyEnabled` in
-`src/main.ts`. On 2026-10-10 the sanctioned `zackees/setup-soldr@v0` float moved to
-`b05310a` ([#574](https://github.com/zackees/setup-soldr/pull/574)), so a repository can
-opt in with `key: auto` (or `auto-key: "true"`) without breaking `SEC-004`. No immutable
-`v0.9.x` tag carries it yet. A repository that pins a 40-hex SHA older than `b05310a` is
-still silently inert: the input parses, the pilot never runs, and restores fall back to the
-legacy key.
+> **Retired rules (`CACHE-030`, `CACHE-031`, `CACHE-032`, PR #608 / [#602](https://github.com/forge-ci/ci.yml/issues/602)):** `CACHE-030`, `CACHE-031`, and `CACHE-032` are **retired** and no longer wired into `check_group9`. `setup-soldr`'s ancestor mechanism shipped, `att1-*` lineage side entries were retired in PR #590, and Dell-first repos use node-local `nodeSoldrRoot` + btrfs bases (`CACHE-042`). On GitHub-hosted fallback runners, `CACHE-024` still requires a non-empty `auto-key-trusted-writers` whenever `key: auto` / `auto-key: "true"` is enabled.
 
-The behaviour depends on the runner:
-- **GitHub-hosted:** an opt-in pilot. `auto-key-trusted-writers` must name reviewed
-  immutable writer jobs
-  (`owner/repo/.github/workflows/file.yml@FULL_SOURCE_SHA:RUN_ID:ATTEMPT:JOB_ID`). Without
-  one, saves go under per-source keys and restores use the legacy key.
-- **Local runner (`ACT=true`, act/act2 under bosn), since #574:** no token and no reviewed
-  writer are needed, because the local cache server holds only that machine's saves. The
-  build cache saves under the source's own ancestor key and restores the newest
-  same-identity entry, then the legacy keys. A stale legacy key that exact-hits therefore
-  no longer blocks saving new workspace units. This is "newest", not true DAG-nearest.
-  Zccache entries are content-addressed, so the choice affects speed only.
-
-#574 also makes the save gate count compiles from a cargo nested in another tool (for
-example uv -> a PEP 517 backend -> `soldr cargo build`) through `<build-cache>/history/`.
-That fixes setup-soldr#573's "0 new compile(s)" skip.
-[setup-soldr#552](https://github.com/zackees/setup-soldr/issues/552) tracks the rollout.
-
-`CACHE-030` therefore reports `mode = "ancestor"` as **`needs_review`** — not because
-nothing implements it, but because a declaration with the mechanism sitting off beside it
-is a standing invitation to opt in, and the drift backstop must outlive the declaration
-until promotion is observed actually working on that repository.
-
-**A promotion claim is a claim about key *shapes*, not just intent.**
-`CACHE-031` therefore also checks that the families can honor it. Promotion means: given
-commit `M`, find the nearest ancestor's cache entry. That search is decidable from the
-keys alone only when a key carries the lineage label
-`m<n>[-c<k>]-<sha10>[-pr-<N>]`, where `m<n>` is the first-parent ordinal — so
-`m<i>` precedes `m<j>` iff `i < j`. A key ending in a bare content hash
-(setup-soldr's `...-<16 hex>`) cannot answer the question at all: a content hash is a
-function of the input tree, so nothing in it records ancestry. That is not a gap a
-janitor can bridge — the evidence is destroyed at save time.
-
-Measured 2026-10-04 across the fleet's live cache listings, the label is adopted exactly
-where it carries no bytes:
-
-| repository | lineage-labeled entries | their size | bare-hash build caches |
-| --- | --- | --- | --- |
-| soldr | 70 | **0.00 GiB** (all `att1-*` attestation side-entries) | 5.97 GiB |
-| bosn | 85 | **0.00 GiB** (same) | 4.41 GiB |
-| zccache | 0 | — | 7.57 GiB |
-| clud | 0 | — | 22 of 24 entries |
-| kernal-api | 0 | — | 9 |
-
-So a family opts in with `promote = "ancestor"` on `[cache.family.<id>]`, and its workflow
-suffixes the key with the label from `ci-lint attest lineage` — the PR part already being
-`${{ env.PR_CACHE_TAG }}` per `CACHE-013`. `CACHE-031` is **`needs_review`, never a hard
-failure**: the opt-in is available but off, and changing a live key shape invalidates that
-family's warm entries at once, which on a repository already at the 10 GB cap is a real
-cost.
-
-**Two encodings of ancestry, not two truths.** setup-soldr's shipped ancestor keys are
+**Two encodings of ancestry (historical context).** setup-soldr's shipped ancestor keys are
 `setup-soldr-ancestor-build-v1-<identity>-source-<sha>-run-<n>-attempt-<n>[-pr-<n>]` and
 select by **shortest parent-edge distance** from a live `git` DAG walk (`dagDistances`),
-not by the `m<n>` first-parent ordinal — so `ci-lint.cache_lineage.parse_key` returns
-`None` for them. Both record ancestry and both survive a merge; they differ in how
-selection is decided. Reconciling the two is [#185](https://github.com/zackees/ci.yml/issues/185)'s
-open question, and any normalization has to pick one rather than assume they already agree.
+rather than the retired `m<n>` first-parent ordinal.
 
 ### Reading the cache must paginate (CACHE-033)
 
@@ -336,30 +276,14 @@ open question, and any normalization has to pick one rather than assume they alr
 | `max` | string (size) | The per-instance cap, used directly in `CACHE-004`'s arithmetic and (round-4A) `cache save-ok`'s rule 6 and `cache preprune`'s live forecast. |
 | `lockfile` | bool (default `false`) | If true, this family's steady-state size is counted **twice** in `CACHE-004` (steady state, plus the lockfile-change peak where old and new coexist), and (round-4A) `cache preprune` only prunes superseded entries of `lockfile = true` families. |
 | `per` | string (optional) | Cardinality multiplier. A **strict enum**: `"none"` (the default, same as omitting it) -> `1`; `"platform"` -> number of declared platforms; `"cross-platform"` -> platforms minus one; `"os"` -> number of distinct platform groups. Any other value (e.g. `"target"`) is `CT-002` -- never a silent fallback to `1`, which would undercount `CACHE-004`'s arithmetic without warning. |
-| `min` | string (size, optional) | Round-4A: the poison-guard floor `cache save-ok`'s rule 6 and the live `cache audit`'s `CACHE-005` both check payload/entry size against. A family that declares no `min` treats a live entry at or below 1KB as poisoned; a declared `min` replaces that floor (#417), so a family whose entries are tiny by design (soldr verdict records, empty pass markers) declares `min = "0B"`. One family is exempt from the floor without any declaration: ci-lint's own attestation side entries (`att1-*`, ~440 B per gate, #412) are a known ci-lint family -- a declared `min` for a family matching them still wins. |
+| `min` | string (size, optional) | Round-4A: the poison-guard floor `cache save-ok`'s rule 6 and the live `cache audit`'s `CACHE-005` both check payload/entry size against. A family that declares no `min` treats a live entry at or below 1KB as poisoned; a declared `min` replaces that floor (#417), so a family whose entries are tiny by design (`setup-soldr:verdict` records, pass markers) declares `min = "0B"`. (Retired `att1-*` side entries are no longer exempted and are reclaimed by the janitor, PR #590/#608.) |
 | `evict` | string (optional) | zackees/ci.yml#23 §4.2: `"lru"` marks an evictable family (e.g. experiment lanes) -- `cache janitor` LRU-evicts its entries, least recently used first, down to its declared footprint (`max` × cardinality), always keeping its single newest entry. Omitted (the default): the janitor keeps the newest entry per key prefix (`CACHE-006`); an `"lru"` family is exempt from `CACHE-006`, because its keys may be content-addressed (#421). Any other value is `CT-002`. |
 | `shapes` | table of `{ max = "<size>" }` (optional) | Per-shape ceilings for a family whose entries differ in size. When present the family's footprint is the **sum** of these and its cardinality is the number of them, instead of `max x cardinality`. |
 | `key` | array of strings (optional) | Key components, e.g. `["os", "python", "uv.lock"]`. Scanned by `CACHE-002` for volatile tokens the same way a workflow's `with.key` is, and (round-4A, `via = "ci-lint"` families only) built by `ci-lint cache key <family>` -- `"os"` resolves to `--platform`'s id, `"python"` to `[python].pythons[0]` (the floor version), anything else to the first-16-hex-chars of that repo-relative file's sha256. |
 
 `CACHE-004`'s formula: `worst = Σ(family.max × cardinality) + Σ(family.max × cardinality, families with lockfile=true) + [cache.pr].budget` -- unless **every** writer flow (`cache = "write"`) sets `pre-prune = true`, in which case the middle (lockfile-change-peak) term is dropped: `worst = Σ(family.max × cardinality) + [cache.pr].budget`. Either way, `worst > [cache].budget` is always a violation; pre-prune narrows the sum, it never waives the comparison. Precheck always prints the arithmetic and which formula it applied.
 
-**A GATE-010 repository's attestation side entries (#412).** `ci-lint attest
-keys` publishes one ~440 B cache entry per gate, keyed `att1-<gate>-<lineage>`
-(`docs/ci-attestations.md`). ci-lint knows this family intrinsically: neither
-`CACHE-001` (undeclared) nor `CACHE-005` (the 1 KB poison floor) ever fires on
-`att1-*`, with or without a declaration, so a janitor-enabled repository no
-longer deletes the very lineage `attest resolve --require-gate` needs
-(bosn#721; obs-studio's undeclared janitor was losing it outright). Declare
-the family anyway when you want it inside the budget arithmetic and bounded by
-a cap -- the exemption is only from those two rules, and a `pr-<N>`-tagged side
-entry is still reclaimed by `CACHE-008` when its PR closes:
-
-```toml
-[cache.family.attest]
-prefix = "att1-"
-max = "1MB"      # optional: brings att1-* into CACHE-004's arithmetic
-evict = "lru"    # optional: bound growth by footprint instead of CACHE-006
-```
+**Retired `att1-*` attestation side entries (PR #590, PR #608).** Former `ci-lint attest keys` side entries (`att1-<gate>-<lineage>`) are retired: `CACHE-001` and `CACHE-005` no longer exempt `att1-*`, so `ci-lint cache janitor` automatically reclaims dead `att1-*` entries (remove any legacy `[cache.family.attest]` declaration or list `att1-` in `[cache].retired`).
 
 ### Sizing `[cache.pr]` for repository scale (M2-17, ci.yml#42)
 
@@ -440,15 +364,17 @@ verified 2026-09-29 -- both actions are READ-ONLY for this worker); `via =
 and `delta` is the PR-delta wrapper (`ci_lint.cache.keys.build_delta_key`),
 not a `[cache.family].via` value at all.
 
-| `via` | Key prefix | Source |
+| `via` | Key prefix (and legacy generations) | Source |
 | --- | --- | --- |
-| `setup-soldr:build-cache` | `setup-soldr-buildcache-v2-` | `resolve-setup.ts:829` |
-| `setup-soldr:cargo-registry` | `setup-soldr-cargoregistry-v1-` | `resolve-setup.ts:1055` (v2 only if `cargoRegistryArchiveFormat()` resolves `"soldr-v2"`; v1 is what template-python-rust-cmd's main uses today) |
-| `setup-soldr:cook` | `cook-base-v2-` | `cook-cache.ts:247` |
-| `setup-soldr:cook-delta` | `cook-delta-v2-` | `cook-cache.ts:248` (retired fleet-wide, setup-soldr#533; declared only so a `[cache].retired` entry resolves to a real prefix) |
+| `setup-soldr:build-cache` | `setup-soldr-buildcache-v3-` (legacy: `setup-soldr-buildcache-v2-`) | `resolve-setup.ts:969` (v3 current per PR #608 / #541/#520; v2 accepted in `legacy_prefixes` for classification) |
+| `setup-soldr:cargo-registry` | `setup-soldr-cargoregistry-v1-` (legacy: `setup-soldr-cargoregistry-v2-`) | `resolve-setup.ts:1201` (both generations classify cleanly) |
+| `setup-soldr:cook` | `cook-base-v4-` (legacy: `cook-base-v3-`, `cook-base-v2-`) | `cook-cache.ts:266` (v4 current per PR #608 / setup-soldr#625; v3/v2 accepted in `legacy_prefixes`) |
+| `setup-soldr:cook-delta` | `cook-delta-v3-` (legacy: `cook-delta-v2-`) | `cook-cache.ts:267` (retired fleet-wide, setup-soldr#533; declared only so a `[cache].retired` entry resolves to a real prefix) |
 | `setup-soldr:cross-targets` | `setup-soldr-prepare-v3-` | `blessed-cross-prepare.ts:89` |
+| `setup-soldr:ancestor-build` | `setup-soldr-ancestor-build-v1-` | `ancestor-cache.ts:37-40` (GitHub-hosted opt-in ancestor build cache; `CACHE-024`) |
 | `setup-soldr:dylint` | `setup-soldr-dylint-v2-` | `resolve-setup.ts:1185-1186` (one entry covers the dylint tool/driver/foundation together; v1 when `dylintModeEnabled` is false) |
-| `setup-soldr:dylint-output` | `setup-soldr-dylint-output-v2-` | `resolve-setup.ts:1258` (v2 since setup-soldr v0.9.82; list the literal `setup-soldr-dylint-output-v1` in `[cache].retired` to delete the old generation) |
+| `setup-soldr:dylint-output` | `setup-soldr-dylint-output-v2-` (**RETIRED/LEGACY**) | `resolve-setup.ts:1258` (**retired** per #110/#599/PR #608; superseded by node-local Dylint stores and `setup-soldr:verdict`; list retired prefixes in `[cache].retired` so the janitor reclaims them) |
+| `setup-soldr:verdict` | `soldr-verdict-v1-` (also `soldr-verdict-manifest-v1-`) | `verdict-cache.ts:28-29` (`soldr`'s verdict ledger remote tier, setup-soldr#593/#594, soldr#3894; declare `min = "0B"`) |
 | `setup-soldr:target-cache` | `setup-soldr-targetcache-` | `resolve-setup.ts:965,974` -- `setup-soldr-targetcache-${buildCacheMode}-v2-...`; :957 is the `-off-v1` variant. The prefix is a template, and classification matches by `startswith`, so one entry covers every mode. |
 | `setup-soldr:soldr-mini` | `soldr-mini-v2-` | `soldr-mini-cache.ts:85` |
 | `setup-soldr:solo-toolchain` | `solo-toolchain-v3-` | `solo-toolchain-cache.ts:276,280` (retired in the template, issue #6 D14; declared only so a `[cache].retired` entry resolves to a real prefix) |
@@ -603,13 +529,13 @@ See policy-general.md's "Cache policy".
 
 | Rule | Fires on |
 | --- | --- |
-| `CACHE-001` | a key matching no declared family prefix (and not a delta, not retired, not a ci-lint attestation side entry: `att1-*` is a known ci-lint family, #412) |
+| `CACHE-001` | a key matching no declared family prefix (and not a delta, not retired; retired `att1-*` entries are no longer exempted and are reclaimed by the janitor, PR #590/#608) |
 | `CACHE-003` | a declared **base**-layer family's key saved on a ref other than `refs/heads/<default branch>` (inferred when `--default-branch` is omitted, #425; unresolvable -> skipped as one `needs_review`, never guessed) |
-| `CACHE-005` | an entry below its family's declared `min`, else <= 1KB -- except `att1-*` attestation side entries, which are tiny by design and never judged by the floor (#412; a declared `min` still applies) |
+| `CACHE-005` | an entry below its family's declared `min`, else <= 1KB (declare `min = "0B"` for tiny-by-design families like `setup-soldr:verdict`; retired `att1-*` entries are no longer exempted, PR #608) |
 | `CACHE-006` | >= 2 entries of the same family whose keys differ only in a trailing lockfile/version hash (best-effort: strips trailing hyphen-hex segments and groups what's left; a `setup-soldr-cargoregistry-` key keeps its trailing toolchain digest in the shape and only its Cargo.lock hash is a generation, since per-job digests are live at once -- ci.yml#88) -- all but the most-recently-accessed are flagged. **Plus same-lock toolchain generations (#222, the zccache#1876 rule):** a default-branch base entry (build-cache with its mid-key digest dropped, dylint/dylint-output with the trailing digest dropped, registry with its toolchain tail dropped, cook bases by explicit soldr/rustc version) created before the generation epoch -- the earliest default-branch `soldr-mini` save of the highest present soldr version, less 10 minutes of slack -- is flagged once a replacement of its restore family exists after the epoch. Post-epoch entries (concurrent job shapes among them) are never targets; without `soldr-mini` entries the check stays silent; a soldr rollback re-seeds the epoch (documented limitation) |
 | `CACHE-008` | an entry of a closed/merged PR -- its key carries a delimited `pr-<N>` component (#23 §5; the legacy `delta-v1-pr<N>-...` form is still recognized) or it was saved on `refs/pull/<N>/merge` -- or a PR delta whose PR is closed/merged (one GraphQL query, all referenced PR numbers batched via aliased fields), or whose `b<base8>` matches none of the family's live base entries' own key hashes |
 | `CACHE-009` | a key matching a `[cache].retired` prefix |
-| `RUST-004` (round-6E) | a declared `via = "setup-soldr:dylint-output"`/`"setup-soldr:dylint"` family with NO live entry at all on `refs/heads/<--default-branch>`, while the default branch's latest run has a successful `dylint`-named job -- NOT "no entry created since that job's `started_at`": a live run against the real template repo proved that stricter freshness signal false-positives on an entirely healthy "exact hit, skipping save" case (an unrelated commit legitimately reproduces the identical `dylintOutputHash`), so only bare presence is trusted. Only evaluated when a `--fetch` is available (`cache audit`/`precheck --live` always have one; `ci_lint.cache.ops`'s trim/janitor/preprune classify+audit for their own rule subsets, none of which include RUST-004, and so never pass one -- zero extra live calls there) and only when the repo declares one of those two families; silent (no finding, not a pass) when no successful default-branch `dylint` job is found yet, so a repo that has simply never run Dylint successfully is never flagged |
+| `RUST-004` (**Retired**, PR #608) | `setup-soldr:dylint-output` is retired and superseded by node-local Dylint stores (`CACHE-042`) and `setup-soldr:verdict`. `ci-lint cache audit` skips retired or absent hosted Dylint families (#608). |
 | `CACHE-004` | (appended, not a live-only rule) total live bytes >= 90% of `[cache].budget`; (ci.yml#139, live) a declared family's default-branch entries exceed its model -- more than `per`'s cardinality (x2 when `lockfile = true`) or any entry above `max` -- a violation when the family's live bytes exceed its declared worst case, else `needs_review`. |
 
 A PR delta's family/platform are parsed against `ci.toml`'s own declared
@@ -772,9 +698,11 @@ a real local act `--cache-server-path` directory.
 | `cache` | string | e.g. `"machine"`. Informational in round 1A. |
 | `gate` | table | `[local.gate]`, the local gate (GATE-001..004, #166). See below. |
 
-### `[local.gate]` (GATE-001..005, 007; zackees/ci.yml#166, #168, #177)
+### `[local.gate]` (GATE-001..005, 007; client-optional attestation per #597 / #602 / #609)
 
-For direct runner integration, `[gate.replay]` (or `[local.gate.replay]`)
+> **2026-12-02 update ([#597](https://github.com/forge-ci/ci.yml/issues/597), [#602](https://github.com/forge-ci/ci.yml/issues/602), [#609](https://github.com/forge-ci/ci.yml/pull/609)):** client-side attestation is **optional** (accelerator only, never push-blocking or PR-failing). For Rust and Rust+Python repositories, multi-lane `local-gate.toml` mirrors, `[gate.replay]` `bosn`/`act2` replay, and `[gate.lanes]` / `[gate.full-run]` are **deprecated** in favor of `Cargo.toml` `[workspace.metadata.soldr.lint]` (`RUST-034`) + `ci-attestations.yml` (`run: soldr`). Legacy `mode = "enforce"` is **deprecated**: `local-gate verify` and `local-gate check-push` emit `attested=false` (plus a deprecation notice when `mode = "enforce"` is configured) and **exit `0`** on missing or stale attestations so CI runs checks on the warm CI attestation engine. Malformed or bad-stamp `Ci-Attestation:` trailers remain strictly rejected.
+
+For direct runner integration (opt-in legacy/non-Rust consumers), `[gate.replay]` (or `[local.gate.replay]`)
 accepts `report-source = "stdout"`. The declared command must output exactly
 one terminal JSON document, as `bosn ci run ... --wait --json` does. Ci-lint
 captures and verifies that document directly; stderr remains diagnostic output.
@@ -819,7 +747,7 @@ repo-root `local-gate.toml`; declaring both is `GATE-001`. Parsed strictly
 | `verify` | `"<workflow file>:<job id>"` | The PR entry job that runs `ci-lint local-gate verify`; every other job in that workflow must transitively `needs:` it. `GATE-002`. |
 | `verify-exempt` | array of strings | Job ids in the verify workflow allowed to run before/without it (e.g. `ci-pre`). |
 | `exempt-authors` | array of strings | PR authors verify passes without a trailer. Default `["dependabot[bot]", "renovate[bot]", "github-actions[bot]"]`. |
-| `mode` | `"shadow"` (default) or `"enforce"` | `shadow`: verify reports a missing/stale attestation and exits 0, so no job is skipped and the PR runs the full remote suite — a missing attestation costs CI time, never a red PR. `enforce` opts a repository back into failing the PR run on `missing`/`stale`. |
+| `mode` | `"shadow"` (default) or `"enforce"` (**deprecated**) | Client-side attestation is optional (`GATE-003`, PR #609): both `"shadow"` and deprecated `"enforce"` emit `attested=false` and exit `0` when attestations are missing or stale so CI runs the checks (deprecated `"enforce"` prints a deprecation notice). Malformed or bad-stamp `Ci-Attestation:` trailers always fail closed. |
 | `isolation.marker` | string (env var name) | `GATE-005`: set only by the isolated test environment, e.g. `SOLDR_TEST_ISOLATED`. |
 | `isolation.runner` | array of strings | `GATE-005`: how the local gate runs the suite isolated, e.g. `["bosn", "run", "--task", "test"]`. A `bosn` runner's task must exist in `bosn.toml`, and its command or stack Dockerfile (`ENV <marker>=1`) must set the marker; the gate's script (a repository file named in `run`) must invoke the runner. |
 | `isolation.guard` | path | `GATE-005`: the file every test process passes through (soldr: its nextest run-wrapper), which must check both `CI` and the marker and refuse otherwise. |
@@ -835,8 +763,8 @@ repo-root `local-gate.toml`; declaring both is `GATE-001`. Parsed strictly
 | `lanes.<id>.optional` | bool (default false) | `GATE-007`/`GATE-010`: a lane that cannot run on every host (a local VM or emulator, zackees/ci.yml#202). It may exit **75** (EX_TEMPFAIL) to mean "not applicable here". It is then recorded as `<id>:n/a` in the trailer, never cached, never attested (its gates are omitted, so CI runs them), and the gate still passes. GATE-008 accepts `n/a` only for lanes the PR base declares optional. A required lane exiting 75 is a failure. |
 | `full-run.receipt` | `"lane-passes-v1"` | `GATE-007`: opt into seeding distinct required lane passes from one successful full gate command. The command writes the exact tree-bound receipt below, or qualified workflow replay derives it from validated execution evidence. |
 | `full-run.min-misses` | int (default 2; minimum 2) | Run the full gate command when at least this many lanes miss their caches. With fewer misses, run the individual missing lanes. |
-| `trust.mode` | `"never"` (default), `"shadow"`, `"enforce"` | `GATE-008`: whether an attested PR head may stand in for the remote quick-gate jobs. Read from the PR's **base** commit, never the head. `shadow` reports `would_trust` and changes nothing. |
-| `trust.skip` | array of `<workflow>:<job>` | `GATE-008`: the remote jobs a trusted head skips. Each needs a job-level `if:` consuming `needs.<verify job>.outputs.trusted`, and its workflow must also trigger on default-branch pushes (the post-merge run), directly or, for an `on: workflow_call` workflow, through a push-triggered caller. |
+| `trust.mode` | `"never"` (default), `"shadow"`, `"enforce"` | `GATE-008`: whether a validly attested PR head may skip its attested **lint** jobs (`GATE-019`). Read from the PR's **base** commit, never the head. Unattested heads never fail under any mode — they emit `skip_<job>=false` and run lint on the warm CI attestation engine. `shadow` reports `would_trust` and changes nothing. |
+| `trust.skip` | array of `<workflow>:<job>` | `GATE-008` / `GATE-019`: the remote **lint** jobs (never test jobs) a validly attested head skips. Each needs a job-level `if:` consuming `needs.<verify job>.outputs.skip_<job>` (or `trusted`), and its workflow must also trigger on default-branch pushes (the post-merge run), directly or, for an `on: workflow_call` workflow, through a push-triggered caller. |
 | `trust.covered-by` | table `"<workflow>:<job>" = [lane ids]` | `GATE-008`: required for a skip job that is not a GATE-001 mirror: the lanes the owner asserts cover what it runs. |
 | `trust.surfaces` | array of globs | `GATE-008`: extra paths whose change forces the remote run (e.g. scripts only the skipped jobs execute). Always included: the declaration, files named in the gate's or a lane's argv, their statically resolvable tracked Python imports (transitively, from the base revision), the skip and verify jobs' workflow files, and every local reusable workflow or action they reference. Dynamic imports need explicit surfaces; symlinked modules force every change to run remotely, and an unparseable/unreadable Python helper protects its directory. |
 | `trust.full-labels` | array of strings (default `["ci-full"]`) | `GATE-008`: a PR carrying one of these labels always runs remotely. |
@@ -940,8 +868,8 @@ attested), `stale` (trailer tree differs from the commit's tree), `missing`.
 | Command | Does |
 | --- | --- |
 | `run [--repo .] [--no-stamp] [--force]` | Refuses (2) on uncommitted tracked changes; no-op (0) if HEAD is already attested; runs `run`; exits with the gate's code on failure; fails (1) if the gate changed tracked files or moved HEAD; else amends HEAD's message with the trailer (`git commit --amend --no-verify`, tree unchanged). |
-| `verify [--repo .] [--sha S] [--event E] [--author A] [--github-output]` | `GATE-003`. Defaults from `GITHUB_EVENT_PATH`/`GITHUB_EVENT_NAME`. Non-PR events and exempt authors pass. Exit 1 on `missing`/`stale` in `enforce` mode (with a `::error` annotation in Actions). Local workflow replay (`ACT=true`) reports `state=local-replay`, `attested=false`, and, with `--trust`, false trust and per-job skip outputs so checks execute before proof is created. `--github-output` appends `attested=`/`state=`. Needs only git, no token; check out the PR head (`fetch-depth: 2` if merge-from-base commits should resolve via their first parent). |
-| `check-push` | pre-push hook body: reads git's stdin, refuses (1) any pushed branch head that is not attested; tags and deletes pass; a repository with no gate declared passes. `CI_LINT_GATE_WIP_PUSH=<reason>` admits unattested heads only (a paused WIP/handoff branch, #406) and names each on stderr; policy and publication problems still refuse, and hosted `verify` still fails the PR. Use it instead of `--no-verify`. |
+| `verify [--repo .] [--sha S] [--event E] [--author A] [--github-output]` | `GATE-003` / `GATE-008` (PR #609). Defaults from `GITHUB_EVENT_PATH`/`GITHUB_EVENT_NAME`. Emits `attested=true` and `skip_<job>=true` for validly attested lint jobs; emits `attested=false` and `skip_<job>=false` and **exits `0`** when attestations are missing or stale (printing a deprecation notice if legacy `mode = "enforce"` is configured). Fails closed (exit 1) on malformed, duplicate, or bad-stamp `Ci-Attestation:` trailers. Local workflow replay (`ACT=true`) reports `state=local-replay`, `attested=false`, and false skip outputs. |
+| `check-push` | Optional pre-push hook body (PR #609): emits a warning and **exits `0`** on unattested/stale heads (printing a deprecation notice if `mode = "enforce"` is set), never blocking plain `git push` or WIP branches. Fails closed (exit 1) on malformed, duplicate, or bad-stamp `Ci-Attestation:` trailers or broken policy files. |
 | `install-hook [--repo .] [--launcher CMD] [--force]` | Writes `$(git rev-parse --git-path hooks)/pre-push`; refuses (1) to replace a hook it did not write unless `--force`. |
 | `lint [--repo .]` | `GATE-001`/`GATE-002` for any repository, with or without `ci.toml` (needs PyYAML or `yq`). |
 | `first-pass --slug o/r --since ISO [--workflow ci.yml] [--target 0.8] [--min-prs 5] [--json]` | `GATE-004`, live GET-only (`GITHUB_TOKEN`/`GH_TOKEN`). `--workflow` is the workflow *file* name, matched against each run's `path`. Reports strict single-head adoption and a separate earliest-head pass/fail/unknown companion. |
@@ -1116,8 +1044,8 @@ when neither PyYAML nor `yq` is available).
 | `CACHE-008` | (round-4A, live; widened by #23 §4.1) Any entry of a closed/merged PR -- key with a delimited `pr-<N>` component, a legacy `delta-v1-pr<N>-...` key, or ref `refs/pull/<N>/merge` -- or a PR delta whose base hash matches none of that family's live base entries. A `pr-<N>`-keyed entry is PR-scoped, never a `CACHE-003` base layer. | Delete it (`ci-lint cache janitor` deletes closed-PR entries on every push sweep; `ci-lint cache trim` also covers stale-base deltas). |
 | `CACHE-013` | (#23 §5, static) A cache save reachable from a PR (a workflow with `pull_request`/`workflow_call`, or a composite action) whose key input lacks a delimited `pr-<N>` component: `zackees/setup-soldr` `cache-key-suffix` (unless `save-cache: "false"`), `astral-sh/setup-uv` `cache-suffix` (unless `enable-cache: false` or `save-cache: false`), `actions/cache`/`actions/cache/save` `key`. Accepted: an expression containing `github.event.pull_request.number`, or the plan output `cache_key_pr` (`pr-<N>` on `pull_request`, empty elsewhere, from `ci-lint plan/precheck --github-output`); inside a composite action, an `inputs.*` passthrough. | Set the key input to `${{ needs.precheck.outputs.cache_key_pr }}` (or a `format('pr-{0}', github.event.pull_request.number)` expression). |
 | `CACHE-029` | (static) A `[cache.family.<id>]` declaring `max` >= 256 MB with no `evict = "lru"` -- nothing bounds how many entries the family may hold at once. `max` sizes ONE entry, not the family's footprint, so it cannot catch this. `per` is **not** accepted as an exemption: it declares the writer shape, not the entry count. | Add `evict = "lru"` to the family so `ci-lint cache janitor` keeps it at `max x cardinality`. Measure first with `ci-lint cache audit --repo .` -- CACHE-006 names the superseded entries eating the budget. Declaring `[cache.family]` is also what makes the boundary machine-checkable: kernal-api reclaimed 6.5 GiB with the janitor, while clud and running-process, which declare none, can only be inferred from the key shape. |
-| `CACHE-031` | (static, `needs_review`) `[cache.promote] mode = "ancestor"` declared while a `[cache.family.<id>]` of `max` >= 256 MB does not itself declare `promote = "ancestor"` -- its keys carry a content hash, which discards the git-DAG ancestry a nearest-ancestor search needs, so no promotion can select one. Blocked on setup-soldr#552 for setup-soldr-owned families. | Add `promote = "ancestor"` to the family and suffix its key with `ci-lint attest lineage`'s label. Sequence it: a live key-shape change invalidates that family's warm entries. |
-| `CACHE-032` | (static, `needs_review`) `[cache.promote] mode = "ancestor"` declared while setup-soldr's ancestor pilot (#566) is merged and unreleased, so a `SEC-004` SHA-pinned setup-soldr cannot reach it. | Confirm the referenced revision's `action.yml` declares `auto-key`. None does today — not a `SEC-004` SHA pin, and not the sanctioned `v0` float, which trails `main` by 33 commits. The pilot must ship in a release (#552). |
+| `CACHE-031` | (**Retired**, PR #608) Formerly checked `promote = "ancestor"` lineage keys; no longer wired into `check_group9`. | No action required; retired in favor of node-local Forge CI bases (`CACHE-042`). |
+| `CACHE-032` | (**Retired**, PR #608) Formerly checked whether setup-soldr's #566 ancestor pilot was released; no longer wired into `check_group9`. | No action required; retired. |
 | `CACHE-014` | (M2-17, ci.yml#42, static; only fires when the corresponding optional input is set) `[cache.pr].max-per-pr x expected-open-prs > [cache.pr].budget`, and/or `[cache.pr].max-per-pr < [cache.pr].measured-largest-delta`. | Lower `max-per-pr` or `expected-open-prs`, or raise `[cache.pr].budget`; and/or raise `max-per-pr` to at least the measured largest delta -- see "Sizing `[cache.pr]` for repository scale" above. |
 | `CACHE-025` | (#209, static; also `ci-lint local-gate lint` and `ci-lint fleet scan`) A workflow or composite-action step `uses: Swatinem/rust-cache@<ref>`. | Delete it. Rust build caching goes through `zackees/setup-soldr@v0` (cache on) or `soldr cargo`/`soldr cook`. There are no exceptions (maintainer decision 2026-10-02): no same-line allow comment, no `[[exceptions]]` entry, not for a soldr bootstrap job or a benchmark baseline (docs/policy-rust.md). |
 | `SEC-005` | (round-5, live, `ci-lint audit`) Any repository or `[publish].pypi.environment` environment Actions secret exists; a 403 (needs an admin token) is `needs_review`, never a pass. | This profile is OIDC-only (issue #6 §7): delete the stored secret(s). |
@@ -1136,10 +1064,10 @@ when neither PyYAML nor `yq` is available).
 | `CPP-001` | (#393, static, precheck and `local-gate lint`) A CI `ctest` invocation (a `run:` line, one level into a referenced `ci/*.py` script, or a `ci/*.py` script the local gate names) with no `-j`/`--parallel`, no `CTEST_PARALLEL_LEVEL` and no test-preset `execution.jobs`, or one pinning the level to 1; an unresolvable `--preset` or a dynamically built script argv is `needs_review`. See [policy-cpp.md](policy-cpp.md). | Pass `-j` (or `--parallel <N>`), or set `CTEST_PARALLEL_LEVEL` in `env:`; keep host-sharing tests serial with `RESOURCE_LOCK`/`RUN_SERIAL`, or excuse one line with `# ci-lint: allow CPP-001 <reason>`. |
 | `GATE-001` | (#166, static, precheck group 17 / `local-gate lint`) The local gate declaration is invalid or duplicated, or a `mirrors` job runs a `run:` line or non-setup `uses:` step other than the gate command; no mirrors is `needs_review`. | Move the command into the gate script and have the job invoke the gate, or name a pure-setup step in `setup-steps`. |
 | `GATE-002` | (#166, static) No `verify` job, verify does not run `ci-lint local-gate verify`, or a job does not transitively `needs:` it; a job-level `if:` on verify is `needs_review`. | Add the verify step and route every job's `needs:` through it, or list a must-run-first job in `verify-exempt`. |
-| `GATE-003` | (#166, runtime, `local-gate verify` / `check-push`) The PR head has no `Local-Gate:` trailer for its exact tree. | `ci-lint local-gate run`, then `git push --force-with-lease`. |
-| `GATE-004` | (#166, live, `local-gate first-pass`) First-push pass rate below target (default 80%) over >= `--min-prs` merged PRs; `needs_review`. | Move each recurring first-push failure class into the local gate, or fix the flaky remote lane. |
-| `GATE-005` | (#168, static, group 17 / `local-gate lint`) `[gate.isolation]` declared but its guard ignores `CI` or the marker, its bosn runner never sets the marker, or the gate never invokes the runner; a known self-hosted tool repo (soldr, zccache, clud, bosn) with no isolation is `needs_review`. |
-| `GATE-008` | (#190, static, group 17 / `local-gate lint`; runtime `local-gate verify --trust`) `[gate.trust]` enabled with no verify job; a `skip` job with no job-level `if:` consuming the verify job's `trusted` output; a non-mirror `skip` job with no `covered-by` lanes (or naming undeclared lanes); a skip job's workflow with no push trigger, direct or inherited from a push-triggered `workflow_call` caller (no post-merge run); a bad `mode`/`audit-rate`. | Wire the `if:`, declare `covered-by`, keep the default-branch push run. |
+| `GATE-003` | (#597/#609, runtime, `local-gate verify` / `check-push` / `attest verify`) Client-side attestation is optional: missing/stale attestations emit `attested=false` and exit `0` so CI runs lint on the warm CI attestation engine. Tampered, malformed, duplicate, or bad-stamp `Ci-Attestation:` trailers fail closed. | Remove or re-stamp any corrupted `Ci-Attestation:` trailer (`./push` / `prooft --push`), or push without trailers to run on CI. |
+| `GATE-004` | (#166, live, `local-gate first-pass`) First-push pass rate below target (default 80%) over >= `--min-prs` merged PRs; `needs_review`. | Run `soldr lint` / optional `./push` before pushing, or fix the recurring remote failure class. |
+| `GATE-005` | (#168, static, group 17 / `local-gate lint`) Optional local dev safety guard for self-hosted tools: when `[gate.isolation]` is declared, its guard ignores `CI` or the marker, its bosn runner never sets the marker, or the gate never invokes the runner. | Wire the guard to check `CI` and the isolation marker, and set the marker in the bosn runner. |
+| `GATE-008` | (#190/#609, static, group 17 / `local-gate lint`; runtime `local-gate verify --trust`) `[gate.trust]` enabled with no verify job; a lint `skip` job with no job-level `if:` consuming `skip_<job>`/`trusted`; a skip job's workflow with no push trigger, direct or inherited; or a bad `mode`/`audit-rate`. Skips lint jobs only (`GATE-019`); unattested heads exit `0` and run in CI. | Wire the `if:` on lint jobs only, keep the default-branch push run, and read `ci-attestations.yml` from PR base. |
 | `RUST-001` (gate surfaces) | (#170, static, `local-gate lint` / precheck group 17) In a repository with a root `Cargo.toml`: a bare `cargo`/`rustc`/`rustup`/`maturin`/`cargo-nextest` in a workflow or composite-action `run:` line (`local-gate lint` only; precheck's group-4 RUST-001 covers a ci.toml repo's workflows), in the local gate's `run` argv or a file it names (shell lines; Python string-literal argv), or in a `bosn.toml` task `cmd`. `"$soldr" rustup ...` (the tool as soldr's argument) is not bare. Excuse one line with `# ci-lint: allow RUST-001 <reason>`. |
 | `RUST-019` | (#413, static, precheck group 21, `ci_lint.rules.rust_async_guards`) In a repository with a root `Cargo.toml`: `[workspace.lints.clippy]` (or a lone package's `[lints.clippy]`) does not set `await_holding_lock`, `await_holding_refcell_ref` and `await_holding_invalid_type` to `deny`/`forbid`; a workspace member lacks `[lints] workspace = true` or re-declares one of the three weaker; or `clippy.toml`'s `await-holding-invalid-types`, when present, is not a list of non-empty `{path, reason}` tables. | Set all three to `deny` under `[workspace.lints.clippy]`, give every member `[lints] workspace = true` without re-declaring them, and register only the repository's own blocking wrappers (with reasons) in `clippy.toml` -- std guards are the built-in lints' job (soldr#3856). Candidate, not enforced: custom-type coverage completeness and `large_futures` thresholds (#413) |
 
