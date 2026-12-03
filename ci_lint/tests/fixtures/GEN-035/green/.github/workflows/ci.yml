@@ -1,0 +1,7 @@
+env:
+  SOLDR_VERBOSE: "1"
+jobs:
+  ci:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: echo "${{ env.SOLDR_VERBOSE }}"

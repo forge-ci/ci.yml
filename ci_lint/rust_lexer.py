@@ -175,6 +175,161 @@ def strip_comments_and_strings(source: str) -> str:  # noqa: C901
     return "".join(out)
 
 
+def _blank_line_comment(source: str, i: int, out: list[str]) -> int:
+    n = len(source)
+    while i < n and source[i] != "\n":
+        out.append(" ")
+        i += 1
+    return i
+
+
+def _blank_block_comment(source: str, i: int, out: list[str]) -> int:
+    n = len(source)
+    depth = 1
+    out.append("  ")
+    i += 2
+    while i < n and depth > 0:
+        pair = source[i : i + 2]
+        if pair == "/*":
+            depth += 1
+            out.append("  ")
+            i += 2
+        elif pair == "*/":
+            depth -= 1
+            out.append("  ")
+            i += 2
+        else:
+            out.append(_is_blank(source[i]))
+            i += 1
+    return i
+
+
+def _copy_raw_string(source: str, i: int, raw: _RawPrefix, out: list[str]) -> int:
+    body_start = i + raw.prefix_len
+    closer = '"' + "#" * raw.hashes
+    end = source.find(closer, body_start)
+    stop = len(source) if end == -1 else end + len(closer)
+    out.append(source[i:stop])
+    return stop
+
+
+def _copy_quoted_string(source: str, i: int, out: list[str]) -> int:
+    n = len(source)
+    start = i
+    i += 1 if source[i] == '"' else 2
+    while i < n and source[i] != '"':
+        i += 2 if source[i] == "\\" and i + 1 < n else 1
+    if i < n:
+        i += 1
+    out.append(source[start:i])
+    return i
+
+
+def _advance_non_comment_literal(source: str, i: int, out: list[str]) -> int | None:
+    raw = _raw_string_prefix_len(source, i)
+    if raw is not None:
+        return _copy_raw_string(source, i, raw, out)
+    ch = source[i]
+    if ch == '"' or (ch == "b" and i + 1 < len(source) and source[i + 1] == '"'):
+        return _copy_quoted_string(source, i, out)
+    if ch == "'":
+        length = _char_literal_len(source, i)
+        if length is not None:
+            out.append(source[i : i + length])
+            return i + length
+    return None
+
+
+def strip_comments(source: str) -> str:
+    """Blank Rust `//`/`//!`/`///` and nestable `/* ... */` comments while
+    preserving string literals and newlines verbatim."""
+
+    out: list[str] = []
+    i = 0
+    n = len(source)
+    while i < n:
+        pair = source[i : i + 2]
+        if pair == "//":
+            i = _blank_line_comment(source, i, out)
+            continue
+        if pair == "/*":
+            i = _blank_block_comment(source, i, out)
+            continue
+        next_i = _advance_non_comment_literal(source, i, out)
+        if next_i is not None:
+            i = next_i
+            continue
+        out.append(source[i])
+        i += 1
+    return "".join(out)
+
+
+@dataclass(frozen=True)
+class CharRange:
+    """Half-open character offset range `[start, end)` inside a source string."""
+
+    start: int
+    end: int
+
+
+_CFG_TEST_RE = re.compile(r"^#\[\s*cfg\s*\((?P<inner>.*)\)\s*\]$")
+_NOT_TEST_RE = re.compile(r"\bnot\s*\(\s*test\s*\)")
+_WORD_TEST_RE = re.compile(r"\btest\b")
+
+
+def _is_cfg_test_attr(text: str) -> bool:
+    match = _CFG_TEST_RE.match(text)
+    if match is None:
+        return False
+    inner = match.group("inner")
+    if _NOT_TEST_RE.search(inner):
+        return False
+    return _WORD_TEST_RE.search(inner) is not None
+
+
+def _item_body_brace(code: str, start: int) -> int | None:
+    """Starting just after a `#[cfg(test)]` attribute in `code` (already passed
+    through `strip_comments_and_strings`), return the index of the `{` that
+    opens the annotated item's body, or None for a `;`-terminated item such as
+    `#[cfg(test)] mod tests;`."""
+
+    i = start
+    n = len(code)
+    while i < n:
+        ch = code[i]
+        if ch == "{":
+            return i
+        if ch == ";":
+            return None
+        if ch == "#" and i + 1 < n and code[i + 1] == "[":
+            close_attr = _match_bracket(code, i + 1, "[", "]")
+            if close_attr is None:
+                return None
+            i = close_attr + 1
+            continue
+        i += 1
+    return None
+
+
+def cfg_test_ranges(source: str) -> tuple[CharRange, ...]:
+    """Return character offset ranges of `#[cfg(test)]` item blocks in Rust
+    source, so rules can exempt inline unit-test modules cleanly."""
+
+    code = strip_comments_and_strings(source)
+    ranges: list[CharRange] = []
+    for span in find_attribute_and_macro_spans(code):
+        if not _is_cfg_test_attr(span.text):
+            continue
+        brace = _item_body_brace(code, span.end)
+        if brace is None:
+            continue
+        close = _match_bracket(code, brace, "{", "}")
+        if close is None:
+            continue
+        ranges.append(CharRange(start=span.start, end=close + 1))
+    return tuple(ranges)
+
+
 @dataclass(frozen=True)
 class AttrSpan:
     """One `#[...]` / `#![...]` attribute, `cfg!(...)` macro call, or

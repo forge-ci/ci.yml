@@ -335,6 +335,7 @@ class FleetConfig:
 # ── Reuse (GEN-021 default-branch reuse, phase 2) ────────────────────────
 
 _REUSE_MODES: tuple[str, ...] = ("off", "shadow", "enforce")
+ENV_MODES: tuple[str, ...] = ("off", "ratchet", "enforce")
 RUST_PUBLIC_ROLES: tuple[str, ...] = ("amalgam", "library")
 
 # -- Profiles (CT-006 / profile rule families, forge-ci/ci.yml CT-006 scope) --
@@ -391,6 +392,28 @@ class ReuseConfig:
     exempt_jobs: tuple[str, ...] = ()
     max_age_hours: float = 24.0
     nightly: bool = True
+
+
+# ── Environment-variable registry (GEN-035, forge-ci/ci.yml#558) ──────────
+
+
+@dataclass(frozen=True)
+class EnvConfig:
+    """`[env]` (GEN-035, forge-ci/ci.yml#558): declares the repository's typed
+    environment-variable key registry (`docs/env.json`), the owned key prefixes
+    (e.g. `["SOLDR_", "ZCCACHE_"]`), and the rollout mode (`ratchet` against
+    the merge base, or `enforce`, or `off`).
+
+    An absent `[env]` table means the repository has not opted into GEN-035
+    yet, so every pre-existing `ci.toml` loads unchanged.
+    """
+
+    registry: str
+    prefixes: tuple[str, ...]
+    mode: str = "enforce"
+    base_ref: str = "origin/main"
+    rust_registry: tuple[str, ...] = ()
+    docs: tuple[str, ...] = ()
 
 
 # ── Allowlists ────────────────────────────────────────────────────────────
@@ -495,6 +518,8 @@ class CiToml:
     # `[lint] job`: a host-run lint job the plan requires (GEN-004 accepts
     # Ruff/Pylint there instead of in the bosn-replayed `fast`, GATE-016).
     lint_job: str | None = None
+    # `[env]` (GEN-035, forge-ci/ci.yml#558): declared env-key registry.
+    env: EnvConfig | None = None
 
 
 def _parse_platforms(root: Cursor) -> PlatformIndex:
@@ -1183,6 +1208,70 @@ def _parse_reuse(root: Cursor) -> ReuseConfig:
     )
 
 
+def _parse_env_paths(root: Cursor, sub: Cursor, key: str) -> tuple[str, ...]:
+    raw = sub.str_or_list(key, required=False, default=())
+    if raw is None or raw == ():
+        return ()
+    values: tuple[str, ...] = (raw,) if isinstance(raw, str) else raw
+    cleaned = tuple(v.strip() for v in values)
+    if any(not v for v in cleaned):
+        _reuse_finding(
+            root, sub, key,
+            f"entries must be non-empty repo-relative paths, got {list(values)!r}",
+            f"set '{sub.key_path(key)}' to a non-empty path or array of paths",
+        )
+        return tuple(v for v in cleaned if v)
+    return cleaned
+
+
+def _parse_env(root: Cursor) -> EnvConfig | None:
+    raw = root.table_("env", required=False)
+    if raw is None:
+        return None
+    sub = Cursor(raw, "env", root.findings, root.source)
+    registry = (sub.str_("registry", required=True) or "").strip()
+    if raw.get("registry") is not None and isinstance(raw.get("registry"), str) and not registry:
+        _reuse_finding(
+            root, sub, "registry",
+            "must be a non-empty repo-relative path to the JSON registry",
+            "set 'env.registry' to e.g. \"docs/env.json\"",
+        )
+    prefixes = sub.list_str("prefixes", required=True)
+    if raw.get("prefixes") is not None and (not prefixes or any(not p.strip() for p in prefixes)):
+        _reuse_finding(
+            root, sub, "prefixes",
+            f"must be a non-empty array of non-empty key prefixes, got {list(prefixes)!r}",
+            "set 'env.prefixes' to e.g. [\"SOLDR_\", \"ZCCACHE_\"]",
+        )
+    mode = sub.str_("mode", required=False, default="enforce") or "enforce"
+    if mode not in ENV_MODES:
+        _reuse_finding(
+            root, sub, "mode",
+            f"must be one of {', '.join(repr(m) for m in ENV_MODES)}, got {mode!r}",
+            f"set 'env.mode' to one of {', '.join(repr(m) for m in ENV_MODES)}",
+        )
+        mode = "enforce"
+    base_ref = (sub.str_("base-ref", required=False, default="origin/main") or "").strip()
+    if not base_ref:
+        _reuse_finding(
+            root, sub, "base-ref",
+            "must be a non-empty git ref",
+            "set 'env.base-ref' to e.g. \"origin/main\"",
+        )
+        base_ref = "origin/main"
+    rust_registry = _parse_env_paths(root, sub, "rust-registry")
+    docs = _parse_env_paths(root, sub, "docs")
+    sub.finish()
+    return EnvConfig(
+        registry=registry,
+        prefixes=tuple(p.strip() for p in prefixes if p.strip()),
+        mode=mode,
+        base_ref=base_ref,
+        rust_registry=rust_registry,
+        docs=docs,
+    )
+
+
 def _parse_publish(root: Cursor) -> PublishConfig:
     raw = root.table_("publish", required=True)
     if raw is None:
@@ -1323,6 +1412,7 @@ def load_ci_toml(repo_root: Path) -> LoadResult:
     exceptions = _parse_exceptions(root)
     fleet = _parse_fleet(root)
     reuse = _parse_reuse(root)
+    env = _parse_env(root)
 
     root.finish()
 
@@ -1347,6 +1437,7 @@ def load_ci_toml(repo_root: Path) -> LoadResult:
         fleet=fleet,
         reuse=reuse,
         source_path=source,
+        env=env,
     )
 
     findings.extend(_validate_cross_refs(ci))

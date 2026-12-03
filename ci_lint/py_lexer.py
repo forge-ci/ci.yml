@@ -36,12 +36,22 @@ def _string_like_and_comment_token_types() -> frozenset[int]:
 
 
 _BLANK_TYPES = _string_like_and_comment_token_types()
+_COMMENT_ONLY_TYPES: frozenset[int] = frozenset({tokenize.COMMENT})
 
 
-def strip_comments_and_strings(source: str) -> str:
+def _collect_tokens(source: str, *, keep_partial: bool) -> list[tokenize.TokenInfo] | None:
+    tokens: list[tokenize.TokenInfo] = []
     try:
-        tokens = list(tokenize.generate_tokens(io.StringIO(source).readline))
+        for tok in tokenize.generate_tokens(io.StringIO(source).readline):
+            tokens.append(tok)
     except (tokenize.TokenError, IndentationError, SyntaxError, ValueError):
+        return tokens if keep_partial else None
+    return tokens
+
+
+def _blank_tokens(source: str, token_types: frozenset[int], *, keep_partial: bool = False) -> str:
+    tokens = _collect_tokens(source, keep_partial=keep_partial)
+    if tokens is None:
         return source
 
     lines = source.splitlines(keepends=True)
@@ -56,7 +66,7 @@ def strip_comments_and_strings(source: str) -> str:
 
     chars = list(source)
     for tok in tokens:
-        if tok.type not in _BLANK_TYPES:
+        if tok.type not in token_types:
             continue
         start = offset(*tok.start)
         end = offset(*tok.end)
@@ -64,3 +74,14 @@ def strip_comments_and_strings(source: str) -> str:
             if chars[idx] != "\n":
                 chars[idx] = " "
     return "".join(chars)
+
+
+def strip_comments_and_strings(source: str) -> str:
+    return _blank_tokens(source, _BLANK_TYPES)
+
+
+def strip_comments(source: str) -> str:
+    """Blank Python `# ...` comments while keeping string literals and line
+    numbers intact."""
+
+    return _blank_tokens(source, _COMMENT_ONLY_TYPES, keep_partial=True)

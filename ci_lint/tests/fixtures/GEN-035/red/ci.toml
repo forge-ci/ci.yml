@@ -1,0 +1,61 @@
+schema = 3
+profile = "rust-cli"
+linter = "forge-ci/ci.yml@0123456789abcdef0123456789abcdef01234567"
+
+[platforms.linux-x64]
+target = "x86_64-unknown-linux-gnu"
+runs-on = "ubuntu-24.04"
+group = "linux"
+
+[suites.unit]
+run = "soldr cargo test --locked"
+required = true
+
+[flow.pr]
+platforms = ["linux-x64"]
+suites = ["unit"]
+
+[flow.main]
+extends = "pr"
+
+[tags]
+
+[cache]
+budget = "1 GB"
+write-on = ["main"]
+never = ["target"]
+retired = []
+
+[cache.family]
+
+[cache.pr]
+mode = "none"
+families = []
+max-per-pr = "0 MB"
+budget = "0 MB"
+trim = "none"
+
+[local]
+runner = "bosn"
+lanes = ["fast"]
+cache = "none"
+
+[allow]
+workflows = { "ci.yml" = ["pull_request", "push"] }
+actions = []
+tools = ["soldr"]
+secrets = []
+platform-selector = "cfg"
+platform-code = []
+
+[allow.setup-soldr]
+only-in = ".github/actions/setup"
+require = {}
+
+[publish]
+
+[env]
+registry = "docs/env.json"
+prefixes = ["SOLDR_"]
+mode = "enforce"
+docs = ["docs/ENV.md"]

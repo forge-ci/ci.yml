@@ -116,6 +116,7 @@ from ci_lint.rules.cache_payload import (
 from ci_lint.rules.cache_static import check_cache_003_setup_uv
 from ci_lint.rules.cache_static import parse_size as cache_parse_size
 from ci_lint.rules.complexity import register as register_complexity
+from ci_lint.rules.env_registry import register as register_env_registry
 from ci_lint.rules.contract import extract_bracket_tokens
 from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage
 from ci_lint.runtime.dylint import render_text as render_dylint_coverage_text
@@ -1945,6 +1946,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_py(sub)
     register_remote_only(sub)
     register_complexity(sub)
+    register_env_registry(sub)
 
     return parser
 
