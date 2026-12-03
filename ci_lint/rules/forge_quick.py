@@ -1,5 +1,14 @@
-"""RUN-004: a job that can run on the `forge-quick` runner class is small,
+"""RUN-004 and RUN-006: the `forge-quick` runner class policy.
+
+RUN-004: a job that can run on the `forge-quick` runner class is small,
 pinned, container-free and behind the kill switch.
+
+RUN-006: the converse of RUN-004 — any workflow job that acts as a
+pool-routing or fast merge-queue administrative decision-maker (invoking
+`forge-ci/ci.yml/actions/pool-select`, probing `fleet_route.py` or
+`signal.forge-ci.com/v1/pool`, or running `cancel_superseded`) MUST route
+through the `vars.FORGE_QUICK_LABELS` kill switch rather than hardcoding
+hosted `ubuntu-*` runners or burning heavy `FORGE_POOL_LABELS` Dell slots.
 
 `forge-quick` is a dense pool of ephemeral self-hosted Linux runners for
 short administrative jobs (pool-select routing, lease calls,
@@ -41,10 +50,12 @@ from functools import cache
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
+from ci_lint.rules.test_invocations import allowed
 from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
 
 RULE = "RUN-004"
+RULE_006 = "RUN-006"
 LABEL = "forge-quick"
 VAR = "FORGE_QUICK_LABELS"
 MAX_TIMEOUT_MINUTES = 2
@@ -56,6 +67,15 @@ _HOSTED_FALLBACK_RE = re.compile(r"\|\|\s*'(ubuntu-[A-Za-z0-9.-]+)'\s*\}\}\s*$")
 _VAR_SET_RE = re.compile(r"vars\.FORGE_QUICK_LABELS\s*!=\s*''", re.IGNORECASE)
 _VAR_FROMJSON_RE = re.compile(r"fromJSON\(\s*vars\.FORGE_QUICK_LABELS\s*\)", re.IGNORECASE)
 _KILL_SWITCH_EXAMPLE = "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+_RUN_006_KILL_SWITCH = (
+    "${{ vars.FORGE_QUICK_LABELS != '' && "
+    "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) "
+    "&& fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}"
+)
+_POOL_SELECT_ACTION = "forge-ci/ci.yml/actions/pool-select"
+_SIGNAL_PROBE_RE = re.compile(r"\bfleet_route\.py\b|signal\.forge-ci\.com/v1/pool", re.IGNORECASE)
+_CANCEL_SUPERSEDED_RE = re.compile(r"cancel_superseded", re.IGNORECASE)
+_SHELL_COMMENT_RE = re.compile(r"(^|\s)#.*$")
 
 
 @dataclass(frozen=True)
@@ -280,4 +300,140 @@ def check_run_004(repo_root: Path, allowlist: Allowlist | None = None) -> list[F
                         "forge-quick limits; otherwise compute its labels from a non-forge-quick variable",
                     )
                 )
+    return findings
+
+
+@dataclass(frozen=True)
+class _JobLines:
+    header_line: int | None
+    header_raw: str
+    runs_on_line: int | None
+    runs_on_raw: str
+
+
+def _line_indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _find_job_header(lines: list[str], job_id: str) -> int | None:
+    pattern = re.compile(rf"^(?P<q>['\"]?){re.escape(job_id)}(?P=q)\s*:")
+    in_jobs = False
+    job_indent: int | None = None
+    for idx, raw in enumerate(lines):
+        stripped = raw.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = _line_indent(raw)
+        if indent == 0:
+            in_jobs = re.match(r"^jobs\s*:", stripped) is not None
+            job_indent = None
+            continue
+        if not in_jobs:
+            continue
+        if job_indent is None:
+            job_indent = indent
+        if indent == job_indent and pattern.match(stripped):
+            return idx
+    return None
+
+
+def _find_runs_on(lines: list[str], header_idx: int) -> int | None:
+    job_indent = _line_indent(lines[header_idx])
+    prop_indent: int | None = None
+    for idx in range(header_idx + 1, len(lines)):
+        raw = lines[idx]
+        stripped = raw.lstrip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = _line_indent(raw)
+        if indent <= job_indent:
+            break
+        if prop_indent is None:
+            prop_indent = indent
+        if indent == prop_indent and re.match(r"^runs-on\s*:", stripped):
+            return idx
+    return None
+
+
+def _job_lines(text: str, job_id: str) -> _JobLines:
+    lines = text.splitlines()
+    header_idx = _find_job_header(lines, job_id)
+    if header_idx is None:
+        return _JobLines(None, "", None, "")
+    runs_on_idx = _find_runs_on(lines, header_idx)
+    return _JobLines(
+        header_line=header_idx + 1,
+        header_raw=lines[header_idx],
+        runs_on_line=runs_on_idx + 1 if runs_on_idx is not None else None,
+        runs_on_raw=lines[runs_on_idx] if runs_on_idx is not None else "",
+    )
+
+
+def _step_decision_reason(step: dict[str, YamlValue]) -> str | None:
+    uses = step.get("uses")
+    if isinstance(uses, str) and uses.strip().partition("@")[0].lower() == _POOL_SELECT_ACTION:
+        return "invokes forge-ci/ci.yml/actions/pool-select"
+    run = step.get("run")
+    if not isinstance(run, str):
+        return None
+    code = "\n".join(_SHELL_COMMENT_RE.sub("", line) for line in run.splitlines())
+    if _SIGNAL_PROBE_RE.search(code):
+        return "probes Signal fleet routing (fleet_route.py / signal.forge-ci.com/v1/pool)"
+    if _CANCEL_SUPERSEDED_RE.search(code):
+        return "runs cancel-superseded merge-queue cleanup"
+    return None
+
+
+def _decision_maker_reason(job: dict[str, YamlValue]) -> str | None:
+    if "uses" in job:
+        return None
+    for step in steps_of(job):
+        reason = _step_decision_reason(step)
+        if reason is not None:
+            return reason
+    return None
+
+
+def _check_run_006_job(wf_path: str, text: str, job_id: str, job: dict[str, YamlValue]) -> Finding | None:
+    reason = _decision_maker_reason(job)
+    if reason is None or _kill_switch_ok(job.get("runs-on")):
+        return None
+    loc = _job_lines(text, job_id)
+    if allowed(loc.header_raw, RULE_006) or allowed(loc.runs_on_raw, RULE_006):
+        return None
+    runs_on = job.get("runs-on")
+    return Finding(
+        rule=RULE_006,
+        path=wf_path,
+        line=loc.runs_on_line or loc.header_line,
+        status=Status.VIOLATION,
+        message=(
+            f"decision-maker job '{job_id}' ({reason}) has `runs-on: {runs_on!r}` instead of "
+            f"the `vars.{VAR}` forge-quick kill switch"
+        ),
+        fix=(
+            f"route '{job_id}' through `forge-quick` with `runs-on: {_RUN_006_KILL_SWITCH}`, "
+            f"`timeout-minutes: {MAX_TIMEOUT_MINUTES}`, and allowlisted action SHAs from "
+            "`ci_lint/data/forge_quick_allowlist.toml` (or excuse a deliberate exception with a "
+            f"same-line `# ci-lint: allow {RULE_006} <reason>` on the job header or `runs-on:` line)"
+        ),
+    )
+
+
+def check_run_006(repo_root: Path) -> list[Finding]:
+    """RUN-006: pool-routing and fast merge-queue administrative decision-maker
+    jobs must route through the `vars.FORGE_QUICK_LABELS` kill switch."""
+
+    findings: list[Finding] = []
+    for wf in load_workflows(repo_root):
+        if wf.status != LoadStatus.OK:
+            continue
+        try:
+            text = (repo_root / wf.path).read_text(encoding="utf-8")
+        except OSError:
+            text = ""
+        for job_id, job in jobs_of(as_dict(wf.document)).items():
+            finding = _check_run_006_job(wf.path, text, job_id, job)
+            if finding is not None:
+                findings.append(finding)
     return findings
