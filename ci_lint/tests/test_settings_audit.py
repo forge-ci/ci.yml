@@ -669,3 +669,64 @@ class Gen022LiveTest(unittest.TestCase):
         )
         f = next(f for f in report.findings if f.rule == "GEN-022")
         self.assertEqual(Status.NEEDS_REVIEW, f.status)
+
+    def _queue_with_build_depth(self, max_entries_to_build: int, max_entries_to_merge: int = 2):
+        table = _queued_table()
+        table[f"{API}/repos/{REPO_SLUG}/rulesets/900"] = (
+            200,
+            {
+                **_QUEUE_RULESET,
+                "name": "main merge queue",
+                "rules": [
+                    {
+                        "type": "merge_queue",
+                        "parameters": {
+                            "max_entries_to_build": max_entries_to_build,
+                            "max_entries_to_merge": max_entries_to_merge,
+                        },
+                    }
+                ],
+            },
+        )
+        return table
+
+    def test_max_entries_to_build_within_cap_is_clean(self) -> None:
+        for depth in (1, 2):
+            with self.subTest(depth=depth):
+                report = run_audit(
+                    load_ci_toml(REPO).ci,
+                    fetch_status=_fetch_status_from(self._queue_with_build_depth(depth, depth)),
+                    token=TOKEN,
+                    repo=REPO_SLUG,
+                )
+                gen_022 = [f for f in report.findings if f.rule == "GEN-022"]
+                self.assertEqual([], gen_022, [f.render() for f in gen_022])
+
+    def test_max_entries_to_build_above_two_is_violation(self) -> None:
+        for depth in (3, 5):
+            with self.subTest(depth=depth):
+                report = run_audit(
+                    load_ci_toml(REPO).ci,
+                    fetch_status=_fetch_status_from(self._queue_with_build_depth(depth, depth)),
+                    token=TOKEN,
+                    repo=REPO_SLUG,
+                )
+                gen_022 = [f for f in report.findings if f.rule == "GEN-022"]
+                self.assertEqual(1, len(gen_022), [f.render() for f in gen_022])
+                self.assertEqual(Status.VIOLATION, gen_022[0].status)
+                self.assertIn(f"max_entries_to_build = {depth}", gen_022[0].message)
+                self.assertIn("main merge queue", gen_022[0].message)
+                self.assertIn("max_entries_to_build <= 2", gen_022[0].fix)
+
+    def test_excessive_build_depth_reported_alongside_missing_required_checks(self) -> None:
+        table = self._queue_with_build_depth(5, 5)
+        table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (404, {"message": "Branch not protected"})
+        report = run_audit(
+            load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG
+        )
+        gen_022 = [f for f in report.findings if f.rule == "GEN-022"]
+        self.assertEqual(
+            {Status.NEEDS_REVIEW, Status.VIOLATION},
+            {f.status for f in gen_022},
+            [f.render() for f in gen_022],
+        )

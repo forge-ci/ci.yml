@@ -24,11 +24,13 @@ Rules implemented:
     with no merge queue configured (rulesets + classic branch protection;
     a 404 on either is treated as "none").
   - GEN-022 (live half, #432): no active merge-queue ruleset covers the
-    default branch (violation), or a queue is active with no required
-    status check (needs_review). Reuses the GEN-006 payloads; a missing
-    queue costs one GET of the repository payload, and a user-owned
-    repository (GitHub offers queues to organizations only) is
-    needs_review, not a violation.
+    default branch (violation), an active merge queue sets
+    `max_entries_to_build > 2` (violation; speculative merges capped at 2
+    deep to avoid shared-runner starvation and timeout ejection loops), or a
+    queue is active with no required status check (needs_review). Reuses the
+    GEN-006 payloads; a missing queue costs one GET of the repository payload,
+    and a user-owned repository (GitHub offers queues to organizations only)
+    is needs_review, not a violation.
   - GEN-011: the default branch's required status checks don't include the
     gate check name (default "CI OK"); reported `needs_review` (a policy
     decision, not a code defect) when branch protection itself is absent.
@@ -396,19 +398,56 @@ def _ruleset_payloads(rulesets: SettingsReply | None) -> list[dict[str, JsonValu
     return [entry for entry in rulesets.body if isinstance(entry, dict)]
 
 
-def _has_active_merge_queue(rulesets: list[dict[str, JsonValue]], default_branch: str) -> bool:
+MAX_MERGE_QUEUE_BUILD_ENTRIES = 2
+
+
+@dataclass(frozen=True)
+class MergeQueueRule:
+    """One active `merge_queue` rule covering the default branch."""
+
+    ruleset_name: str
+    max_entries_to_build: int | None
+    max_entries_to_merge: int | None
+
+
+def _optional_int(value: JsonValue) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _extract_merge_queue_rules(rs: dict[str, JsonValue]) -> list[MergeQueueRule]:
+    rules = rs.get("rules")
+    if not isinstance(rules, list):
+        return []
+    name = str(rs.get("name") or rs.get("id") or "merge_queue")
+    found: list[MergeQueueRule] = []
+    for rule in rules:
+        if not isinstance(rule, dict) or rule.get("type") != "merge_queue":
+            continue
+        params = rule.get("parameters")
+        if isinstance(params, dict):
+            max_build = _optional_int(params.get("max_entries_to_build"))
+            max_merge = _optional_int(params.get("max_entries_to_merge"))
+        else:
+            max_build = None
+            max_merge = None
+        found.append(MergeQueueRule(name, max_build, max_merge))
+    return found
+
+
+def _active_merge_queue_rules(
+    rulesets: list[dict[str, JsonValue]], default_branch: str
+) -> list[MergeQueueRule]:
+    found: list[MergeQueueRule] = []
     for rs in rulesets:
-        if rs.get("enforcement") != "active":
+        if rs.get("enforcement") != "active" or rs.get("target") not in ("branch", None):
             continue
-        if rs.get("target") not in ("branch", None):
-            continue
-        rules = rs.get("rules")
-        if not isinstance(rules, list):
-            continue
-        has_merge_queue = any(isinstance(r, dict) and r.get("type") == "merge_queue" for r in rules)
-        if has_merge_queue and _ruleset_covers_branch(rs, default_branch):
-            return True
-    return False
+        if _ruleset_covers_branch(rs, default_branch):
+            found.extend(_extract_merge_queue_rules(rs))
+    return found
+
+
+def _has_active_merge_queue(rulesets: list[dict[str, JsonValue]], default_branch: str) -> bool:
+    return bool(_active_merge_queue_rules(rulesets, default_branch))
 
 
 def check_gen_006(
@@ -499,6 +538,36 @@ def _required_contexts(
     return contexts
 
 
+def _merge_queue_depth_findings(queue_rules: list[MergeQueueRule], default_branch: str) -> list[Finding]:
+    """GEN-022 speculative-depth cap (owner directive 2026-12-03): never build
+    more than `MAX_MERGE_QUEUE_BUILD_ENTRIES` (2) speculative entries at once."""
+
+    path = f"branch:{default_branch}"
+    findings: list[Finding] = []
+    for mq in queue_rules:
+        if mq.max_entries_to_build is not None and mq.max_entries_to_build > MAX_MERGE_QUEUE_BUILD_ENTRIES:
+            findings.append(
+                Finding(
+                    rule="GEN-022",
+                    path=path,
+                    message=(
+                        f"merge queue ruleset '{mq.ruleset_name}' on '{default_branch}' sets "
+                        f"max_entries_to_build = {mq.max_entries_to_build} (policy maximum is "
+                        f"{MAX_MERGE_QUEUE_BUILD_ENTRIES}) -- deeper speculative merge stacks fan out "
+                        "concurrent merge_group runs that starve shared runners and trigger "
+                        "check_response_timeout_minutes ejection loops"
+                    ),
+                    fix=(
+                        f"update ruleset '{mq.ruleset_name}' to set max_entries_to_build <= "
+                        f"{MAX_MERGE_QUEUE_BUILD_ENTRIES} (recommended: max_entries_to_build = "
+                        f"{MAX_MERGE_QUEUE_BUILD_ENTRIES}, max_entries_to_merge = "
+                        f"{MAX_MERGE_QUEUE_BUILD_ENTRIES})"
+                    ),
+                )
+            )
+    return findings
+
+
 def check_gen_022_live(
     branch_protection: SettingsReply | None,
     rulesets: SettingsReply | None,
@@ -506,10 +575,12 @@ def check_gen_022_live(
     owner_type: str | None = None,
 ) -> list[Finding]:
     """GEN-022 live half (#405/#432 step 3): the default branch's ruleset
-    enables a merge queue, and the queue has required checks to wait on.
+    enables a merge queue, keeps speculative build depth bounded
+    (`max_entries_to_build <= 2`), and has required checks to wait on.
 
     Pure: reuses the rulesets/branch-protection payloads GEN-006
     already fetched. No active queue ruleset covering the default branch is a
+    violation; `max_entries_to_build > 2` on any covering active queue is a
     violation; a queue with no required status check anywhere (ruleset or
     classic protection) is `needs_review` -- the queue would merge without
     waiting on any `merge_group` run. Whether the required contexts are ones
@@ -530,8 +601,9 @@ def check_gen_022_live(
         return [_forbidden_finding("GEN-022", path, "rulesets")]
     if rulesets.status not in (200, 404):
         return [_unexpected_status_finding("GEN-022", path, "rulesets", rulesets.status)]
-    rs_list = rulesets.body if rulesets.status == 200 else []
-    if not _has_active_merge_queue(rs_list, default_branch):
+    rs_list = _ruleset_payloads(rulesets)
+    queue_rules = _active_merge_queue_rules(rs_list, default_branch)
+    if not queue_rules:
         if owner_type == "User":
             return [
                 Finding(
@@ -558,8 +630,9 @@ def check_gen_022_live(
         ]
     if branch_protection is not None and branch_protection.status == 403:
         return [_forbidden_finding("GEN-022", path, "branch protection")]
+    findings: list[Finding] = []
     if not _required_contexts(branch_protection, rs_list, default_branch):
-        return [
+        findings.append(
             Finding(
                 rule="GEN-022",
                 status=Status.NEEDS_REVIEW,
@@ -569,8 +642,9 @@ def check_gen_022_live(
                 fix="add the exact contexts a merge_group run reports (the CI OK aggregator or gate names) "
                 "as required checks -- GEN-022 transition step 3",
             )
-        ]
-    return []
+        )
+    findings.extend(_merge_queue_depth_findings(queue_rules, default_branch))
+    return findings
 
 
 def _fetch_owner_type(fetch_status: FetchStatusFn, token: str, repo: str) -> str | None:
