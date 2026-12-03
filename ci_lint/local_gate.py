@@ -1421,6 +1421,19 @@ class VerifyOutcome:
     message: str
 
 
+def _valid_ci_attestation_gates(repo: Path, sha: str, *, base: str | None,
+                                config: GateConfig) -> tuple[str, ...]:
+    att_loaded = load_attestation_definition(repo, rev=base, lanes=None)
+    if att_loaded is None or att_loaded.definition is None or att_loaded.findings:
+        return ()
+    ages: dict[str, float] = {entry.lane: entry.max_age_hours for entry in att_loaded.definition.lane_max_ages}
+    ages.update({lane.id: lane.max_age_hours for lane in config.lanes})
+    commit = verify_gate_attestations(repo, sha, att_loaded.definition, max_age_hours=ages)
+    if commit.malformed:
+        return ()
+    return tuple(status.gate for status in commit.statuses if status.state == VALID)
+
+
 def verify(
     repo: Path, config: GateConfig, *, sha: str, event: str, author: str | None,
     base: str | None = None,
@@ -1452,6 +1465,14 @@ def verify(
     result = check_commit(repo, sha)
     if result.ok:
         return VerifyOutcome(0, True, result.state, f"[GATE-003] {sha[:12]} {result.state}: {result.detail}")
+    ci_gates = _valid_ci_attestation_gates(repo, sha, base=base, config=config)
+    if ci_gates:
+        return VerifyOutcome(
+            0,
+            True,
+            "attested",
+            f"[GATE-003] {sha[:12]} attested: Ci-Attestation valid for {', '.join(ci_gates)}",
+        )
     if base is not None:
         inert_reason = inert_change(repo, base, sha, config)
         if inert_reason is not None:

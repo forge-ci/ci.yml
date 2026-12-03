@@ -75,7 +75,42 @@ Downstream `verify` jobs and `merge_group` runs verify signed CI attestations wi
 
 ## In CI
 
-1. **Base-owned `verify` job (`GATE-002` / `GATE-008`):** reads `ci-attestations.yml` (and `[gate.trust]` where declared) from the PR **base** (`base_sha`), evaluates head-level trust rules (same-repo PR or single-PR tree-identical `merge_group`, no `ci-full` label, no trust-surface edits, not in the 1-in-N audit sample), and checks valid `Ci-Attestation:` commit trailers or OIDC Sigstore signed CI attestations (`prooft verify-signed`).
+### Standalone `ci-attestations.yml` (zero `local-gate.toml` boilerplate)
+
+Repositories do **not** need `local-gate.toml`, `[gate.trust]`, or legacy `Local-Gate: v1` commit trailers to verify `Ci-Attestation:` trailers and skip attested lint jobs in CI ([#613](https://github.com/forge-ci/ci.yml/issues/613)). When `local-gate.toml` / `[local.gate]` is absent on the PR base, `ci-lint local-gate verify --trust --github-output` reads `ci-attestations.yml` directly from `base_sha`:
+
+- **Skippable jobs:** derived from `jobs:` in base `ci-attestations.yml` (`skip_<job>` outputs).
+- **Pure `Ci-Attestation:` acceptance:** any commit with valid, fresh, tree-and-parent-matching `Ci-Attestation:` trailer(s) (e.g. stamped by `./push` / `prooft --push`) is accepted as attested without a `Local-Gate: v1` trailer (both in standalone repos and in repos that still carry `local-gate.toml`).
+- **Built-in standalone trust defaults:** `mode = "enforce"` (skips validly attested jobs; **never** fails unattested heads), `audit-rate = 20` (1-in-20 deterministic remote audit), `full-labels = ["ci-full", "full-ci"]`, per-lane `max-age-hours` from `ci-attestations.yml` (default 24h), and automatic trust surfaces (`ci-attestations.yml`, `.github/workflows/**`, `Cargo.toml`, `ci.toml`, `local-gate.toml`, plus any workflow files referenced by `jobs:`).
+- **Fail-closed guarantees:** forks, untrusted authors, `ci-full`/`full-ci` labels, trust-surface edits, audit-sampled heads, `push` events, and `ACT=true` replays emit `skip_<job>=false` with exit `0`; malformed or bad-stamp `Ci-Attestation:` trailers exit `1` with `skip_<job>=false`.
+
+```yaml
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    outputs:
+      attested: ${{ steps.v.outputs.attested }}
+      trusted: ${{ steps.v.outputs.trusted }}
+      skip_lint: ${{ steps.v.outputs.skip_lint }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        run: ci-lint local-gate verify --repo . --trust --github-output
+
+  lint:
+    needs: [verify]
+    if: ${{ needs.verify.outputs.skip_lint != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: soldr lint
+```
+
+### Verification Lifecycle
+
+1. **Base-owned `verify` job (`GATE-002` / `GATE-008`):** reads `ci-attestations.yml` (and `[gate.trust]` where declared) from the PR **base** (`base_sha`), evaluates head-level trust rules (same-repo PR or single-PR tree-identical `merge_group`, no `ci-full`/`full-ci` label, no trust-surface edits, not in the 1-in-N audit sample), and checks valid `Ci-Attestation:` commit trailers or OIDC Sigstore signed CI attestations (`prooft verify-signed`).
    - Emits `skip_<job>=true` only when every lint gate mapped to `<job>` is validly attested.
    - When attestations are **missing or stale**, emits `attested=false` and `skip_<job>=false` and **exits `0`** (`GATE-003`, PR #609), dispatching the lint job cleanly to the warm CI attestation engine.
    - When a `Ci-Attestation:` trailer is **malformed, duplicate, or has an invalid stamp**, fails closed (non-zero exit).

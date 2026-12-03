@@ -30,6 +30,9 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from pathlib import Path
 
+from ci_lint.attestations import VALID, Definition
+from ci_lint.attestations import load_definition as load_attestation_definition
+from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.finding import Finding, Status
 from ci_lint.gate_python_surfaces import python_surfaces
 from ci_lint.toml_cursor import Cursor, TomlValue
@@ -42,6 +45,15 @@ TRUST_MODES: tuple[str, ...] = ("never", "shadow", "enforce")
 TRUSTED_ASSOCIATIONS: frozenset[str] = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 DEFAULT_FULL_LABELS: tuple[str, ...] = ("ci-full",)
 DEFAULT_AUDIT_RATE = 10
+STANDALONE_FULL_LABELS: tuple[str, ...] = ("ci-full", "full-ci")
+STANDALONE_AUDIT_RATE = 20
+STANDALONE_SURFACES: tuple[str, ...] = (
+    "ci-attestations.yml",
+    ".github/workflows/**",
+    "Cargo.toml",
+    "ci.toml",
+    "local-gate.toml",
+)
 TRUSTED_OUTPUT = "trusted"
 _JOB_REF = re.compile(r"^[^/:]+:[^:]+$")
 _LOCAL_USES = re.compile(r"""uses:\s*['"]?\./(?P<path>[^\s'"@]+)""")
@@ -204,14 +216,138 @@ def trust_surfaces(repo: Path, rev: str, base: GateConfig) -> tuple[str, ...]:
         repo, rev, base.source, base.run, tuple(lane.run for lane in base.lanes), workflows))
 
 
-def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
-    from ci_lint.local_gate import (  # noqa: PLC0415 -- local_gate imports this module
-        GitError,
-        _git,
-        check_commit,
-        load_gate_config_at,
-        parse_attestation,
+def standalone_trust(definition: Definition) -> TrustConfig:
+    """Synthesize a GATE-008 TrustConfig from a standalone ci-attestations.yml."""
+
+    return TrustConfig(
+        mode="enforce",
+        skip=tuple(entry.job for entry in definition.jobs),
+        covered_by=(),
+        surfaces=STANDALONE_SURFACES,
+        full_labels=STANDALONE_FULL_LABELS,
+        audit_rate=STANDALONE_AUDIT_RATE,
     )
+
+
+def standalone_trust_surfaces(repo: Path, rev: str, definition: Definition) -> tuple[str, ...]:
+    """Trust surfaces for a standalone ci-attestations.yml declaration."""
+
+    workflows = tuple(sorted({entry.job.split(":", 1)[0] for entry in definition.jobs}))
+    auto = automatic_surfaces(repo, rev, definition.source, (), (), workflows)
+    return tuple(dict.fromkeys((*STANDALONE_SURFACES, *auto)))
+
+
+@dataclass(frozen=True)
+class _BaseTrust:
+    base: GateConfig | None
+    trust: TrustConfig
+    definition: Definition | None
+    standalone: bool
+
+
+@dataclass(frozen=True)
+class _HeadProof:
+    ok: bool
+    reason: str
+    detail: str
+    valid_gates: tuple[str, ...] = ()
+    via_ci_attestation: bool = False
+
+
+def _resolve_base_trust(repo: Path, base_sha: str) -> _BaseTrust | None:
+    from ci_lint.local_gate import load_gate_config_at  # noqa: PLC0415 -- local_gate imports this module
+
+    loaded = load_gate_config_at(repo, base_sha)
+    if loaded.findings:
+        return None
+    base = loaded.config
+    att_loaded = load_attestation_definition(repo, rev=base_sha, lanes=None)
+    definition = att_loaded.definition if (att_loaded is not None and not att_loaded.findings) else None
+    if base is not None and base.trust is not None:
+        if base.trust.mode == "never":
+            return None
+        return _BaseTrust(base=base, trust=base.trust, definition=definition, standalone=False)
+    if definition is not None and definition.jobs:
+        return _BaseTrust(base=base, trust=standalone_trust(definition), definition=definition, standalone=True)
+    return None
+
+
+def _valid_ci_gates(repo: Path, head_sha: str, definition: Definition | None,
+                    base: GateConfig | None) -> tuple[str, ...]:
+    if definition is None:
+        return ()
+    ages: dict[str, float] = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
+    if base is not None:
+        ages.update({lane.id: lane.max_age_hours for lane in base.lanes})
+    commit = verify_attestations(repo, head_sha, definition, max_age_hours=ages)
+    if commit.malformed:
+        return ()
+    return tuple(status.gate for status in commit.statuses if status.state == VALID)
+
+
+def _missing_local_gate_lanes(repo: Path, head_sha: str, base: GateConfig) -> tuple[str, ...]:
+    from ci_lint.local_gate import _git, parse_attestation  # noqa: PLC0415
+
+    att = parse_attestation(_git(repo, "log", "-1", "--format=%B", head_sha))
+    items = [item.split(":", 1) for item in (att.lanes or "").split(",") if item] if att else []
+    provenance = {i[0] for i in items if len(i) == 2 and i[1] != "n/a"}
+    not_applicable = {i[0] for i in items if len(i) == 2 and i[1] == "n/a"}
+    # An `optional` lane that could not run on the author's host counts
+    # as present for the head-level check; its gates simply carry no
+    # attestation (GATE-010: omission = not run, so CI runs them).
+    return tuple(
+        lane.id for lane in base.lanes
+        if lane.id not in provenance and not (lane.optional and lane.id in not_applicable)
+    )
+
+
+def _check_head_proof(repo: Path, head_sha: str, resolved: _BaseTrust) -> _HeadProof:
+    from ci_lint.local_gate import check_commit, tampered_attestation_problems  # noqa: PLC0415
+
+    tampered = tampered_attestation_problems(repo, head_sha)
+    if tampered:
+        detail = "; ".join(tampered)
+        return _HeadProof(False, "head-not-attested",
+                          f"{head_sha[:12]} has tampered or malformed Ci-Attestation trailer(s): {detail}")
+    state = check_commit(repo, head_sha)
+    if state.state == "attested":
+        if resolved.base is not None and resolved.base.lanes:
+            missing = _missing_local_gate_lanes(repo, head_sha, resolved.base)
+            if missing:
+                valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
+                if valid_gates:
+                    return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
+                return _HeadProof(False, "lanes-missing",
+                                  f"the trailer lacks base-declared lane(s) {', '.join(missing)}")
+        return _HeadProof(True, "attested", "")
+    # `attested-parent` (GitHub's "Update branch" merge) is fine for GATE-003
+    # but not here: its tree includes base changes the local gate never saw.
+    # Pure `Ci-Attestation:` trailers (from `prooft --push`) bind directly to
+    # `head_sha`'s exact tree and parents, so they satisfy head attestation
+    # without requiring a `Local-Gate: v1` trailer.
+    valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
+    if valid_gates:
+        return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
+    return _HeadProof(False, "head-not-attested", f"{head_sha[:12]} is {state.state}: {state.detail}")
+
+
+def _surfaces_for(repo: Path, base_sha: str, resolved: _BaseTrust) -> tuple[str, ...]:
+    if not resolved.standalone:
+        assert resolved.base is not None
+        return trust_surfaces(repo, base_sha, resolved.base)
+    assert resolved.definition is not None
+    surfaces = standalone_trust_surfaces(repo, base_sha, resolved.definition)
+    if resolved.base is not None:
+        extra = automatic_surfaces(
+            repo, base_sha, resolved.base.source, resolved.base.run,
+            tuple(lane.run for lane in resolved.base.lanes), (),
+        )
+        return tuple(dict.fromkeys((*surfaces, *extra)))
+    return surfaces
+
+
+def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
+    from ci_lint.local_gate import GitError, _git  # noqa: PLC0415 -- local_gate imports this module
 
     if inp.event not in ("pull_request", "pull_request_target"):
         return _no("not-pull-request", f"event '{inp.event}' always runs the remote jobs (the post-merge catch)")
@@ -221,11 +357,10 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         merge_base = _git(repo, "merge-base", inp.base_sha, inp.head_sha).strip()
     except GitError as exc:
         return _no("base-unavailable", f"cannot relate base {inp.base_sha[:12]} to head (fetch full history): {exc}")
-    loaded = load_gate_config_at(repo, inp.base_sha)
-    base = loaded.config
-    if base is None or base.trust is None or base.trust.mode == "never":
-        return _no("not-opted-in", "the base commit's gate declaration does not enable [gate.trust]")
-    trust = base.trust
+    resolved = _resolve_base_trust(repo, inp.base_sha)
+    if resolved is None:
+        return _no("not-opted-in", "the base commit does not enable [gate.trust] or standalone ci-attestations.yml jobs")
+    trust = resolved.trust
     hit = sorted(set((*inp.labels, *inp.title_tags)) & set(trust.full_labels))
     if hit:
         return _no("full-label", f"selection {hit[0]!r} forces the full remote run")
@@ -233,25 +368,10 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         return _no("fork", f"head repository {inp.head_repo} is a fork of {inp.base_repo}")
     if (inp.author_association or "") not in TRUSTED_ASSOCIATIONS:
         return _no("author-not-trusted", f"author association {inp.author_association or 'unknown'!r} has no write access")
-    state = check_commit(repo, inp.head_sha)
-    if state.state != "attested":
-        # `attested-parent` (GitHub's "Update branch" merge) is fine for
-        # GATE-003 but not here: its tree includes base changes the local
-        # gate never saw together with this PR's.
-        return _no("head-not-attested", f"{inp.head_sha[:12]} is {state.state}: {state.detail}")
-    if base.lanes:
-        att = parse_attestation(_git(repo, "log", "-1", "--format=%B", inp.head_sha))
-        items = [item.split(":", 1) for item in (att.lanes or "").split(",") if item] if att else []
-        provenance = {i[0] for i in items if len(i) == 2 and i[1] != "n/a"}
-        not_applicable = {i[0] for i in items if len(i) == 2 and i[1] == "n/a"}
-        # An `optional` lane that could not run on the author's host counts
-        # as present for the head-level check; its gates simply carry no
-        # attestation (GATE-010: omission = not run, so CI runs them).
-        missing = [lane.id for lane in base.lanes
-                   if lane.id not in provenance and not (lane.optional and lane.id in not_applicable)]
-        if missing:
-            return _no("lanes-missing", f"the trailer lacks base-declared lane(s) {', '.join(missing)}")
-    surfaces = trust_surfaces(repo, inp.base_sha, base)
+    proof = _check_head_proof(repo, inp.head_sha, resolved)
+    if not proof.ok:
+        return _no(proof.reason, proof.detail)
+    surfaces = _surfaces_for(repo, inp.base_sha, resolved)
     try:
         changed = [p for p in _git(repo, "diff", "--name-only", merge_base, inp.head_sha).splitlines() if p]
     except GitError as exc:
@@ -262,8 +382,13 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
                 return _no("surface-changed", f"the PR changes {path} (surface {pattern}); only a remote run can validate it")
     if audit_sampled(inp.head_sha, trust.audit_rate):
         return _no("audit-sample", f"1-in-{trust.audit_rate} audit: this head runs remotely to measure attestation honesty")
-    lanes = f"; lanes {', '.join(lane.id for lane in base.lanes)}" if base.lanes else ""
-    detail = f"{inp.head_sha[:12]} attested for its tree, {len(changed)} changed path(s), no gate surface touched{lanes}"
+    if proof.via_ci_attestation:
+        suffix = f"; Ci-Attestation gates {', '.join(proof.valid_gates)}"
+    elif resolved.base is not None and resolved.base.lanes:
+        suffix = f"; lanes {', '.join(lane.id for lane in resolved.base.lanes)}"
+    else:
+        suffix = ""
+    detail = f"{inp.head_sha[:12]} attested for its tree, {len(changed)} changed path(s), no gate surface touched{suffix}"
     if trust.mode == "shadow":
         return TrustDecision(False, True, "shadow", detail + " (mode = shadow: reported, not applied)")
     return TrustDecision(True, True, "trusted", detail)

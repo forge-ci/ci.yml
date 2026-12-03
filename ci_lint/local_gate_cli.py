@@ -26,8 +26,10 @@ from pathlib import Path
 
 from ci_lint.python_attestation import require_python_attestation
 from ci_lint.hosted_attestations import job_decisions as _job_decisions, trust_input
+from ci_lint.attestations import DEFINITION_FILE, VALID, Definition
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import output_name as attestation_output_name
+from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Status
 from ci_lint.first_pass import DEFAULT_MIN_PRS, DEFAULT_TARGET, collect, render_text
@@ -62,6 +64,7 @@ from ci_lint.local_gate import (
     load_gate_config,
     load_gate_config_at,
     run_gate,
+    tampered_attestation_problems,
     verify,
 )
 
@@ -256,51 +259,163 @@ def _jobs_trusted(repo: Path, outcome: VerifyOutcome, inp: TrustInput, trusted: 
     return True
 
 
-def _cmd_verify(args: argparse.Namespace) -> int:
-    repo = Path(args.repo).resolve()
-    config = _config(repo, "verify")
-    if config is None:
-        return 2
-    payload = _event_payload()
+def _has_standalone_attestations(repo: Path, base_sha: str | None) -> bool:
+    if (repo / DEFINITION_FILE).is_file():
+        return True
+    if base_sha and re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        return load_attestation_definition(repo, rev=base_sha, lanes=None) is not None
+    return False
+
+
+def _validate_base_commit(repo: Path, base_sha: str | None) -> VerifyOutcome | None:
+    if base_sha is None or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
+        return VerifyOutcome(2, False, "base-unavailable", "[GATE-003] a valid PR base commit is required")
+    try:
+        _git(repo, "cat-file", "-e", f"{base_sha}^{{commit}}")
+    except GitError:
+        return VerifyOutcome(2, False, "base-unavailable",
+                             "[GATE-003] PR base commit is unavailable; fetch full history")
+    return None
+
+
+def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definition) -> VerifyOutcome:
+    assert inp.base_sha is not None
+    ages = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
+    commit = verify_attestations(repo, inp.head_sha, definition, max_age_hours=ages)
+    if commit.malformed:
+        return VerifyOutcome(1, False, "tampered",
+                             f"[GATE-003] {inp.head_sha[:12]} rejected: {'; '.join(commit.malformed)}")
+    valid_gates = tuple(status.gate for status in commit.statuses if status.state == VALID)
+    if valid_gates:
+        if inp.head_repo and inp.head_repo == inp.base_repo:
+            notice = _python_push_notice(repo, inp.base_sha, inp.head_sha)
+            if notice is not None:
+                return VerifyOutcome(0, False, "python-lint-unattested", notice)
+        return VerifyOutcome(
+            0, True, "attested",
+            f"[GATE-003] {inp.head_sha[:12]} attested: Ci-Attestation valid for {', '.join(valid_gates)}",
+        )
+    state = commit.errors[0].state if commit.errors else "missing"
+    return VerifyOutcome(
+        0, False, state,
+        f"[GATE-003] {inp.head_sha[:12]} not attested ({state}): no valid Ci-Attestation trailer; CI will run the checks",
+    )
+
+
+def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local_replay: bool) -> VerifyOutcome:
+    if local_replay:
+        return VerifyOutcome(0, False, "local-replay",
+                             "[GATE-003] local workflow replay: run checks before creating attestation")
+    if inp.event not in ("pull_request", "pull_request_target"):
+        return VerifyOutcome(0, False, "not-applicable",
+                             f"[GATE-003] event '{inp.event}' is not a pull request; nothing to verify")
+    tampered = tampered_attestation_problems(repo, inp.head_sha)
+    if tampered:
+        detail = "; ".join(tampered)
+        return VerifyOutcome(
+            1, False, "tampered",
+            f"[GATE-003] {inp.head_sha[:12]} rejected: malformed or tampered Ci-Attestation trailer ({detail})",
+        )
+    base_err = _validate_base_commit(repo, inp.base_sha)
+    if base_err is not None:
+        return base_err
+    assert inp.base_sha is not None
+    base_policy = load_gate_config_at(repo, inp.base_sha)
+    if base_policy.findings:
+        return VerifyOutcome(2, False, "invalid-base-policy",
+                             "\n".join(finding.render() for finding in base_policy.findings))
+    if base_policy.config is not None:
+        return _verify_policy(repo, base_policy.config, inp, author=author, local_replay=local_replay)
+    att_loaded = load_attestation_definition(repo, rev=inp.base_sha, lanes=None)
+    if att_loaded is None or att_loaded.definition is None:
+        return VerifyOutcome(
+            0, False, "missing",
+            f"[GATE-003] {inp.head_sha[:12]} not attested (no {DEFINITION_FILE} on base {inp.base_sha[:12]})",
+        )
+    if att_loaded.findings:
+        return VerifyOutcome(2, False, "invalid-base-policy",
+                             "\n".join(finding.render() for finding in att_loaded.findings))
+    return _verify_standalone_commit(repo, inp, att_loaded.definition)
+
+
+@dataclass(frozen=True)
+class _VerifyContext:
+    event: str
+    sha: str | None
+    author: str | None
+    candidate_base: str | None
+
+
+def _verify_context(args: argparse.Namespace, payload: dict[str, JsonValue]) -> _VerifyContext:
     pr = payload.get("pull_request")
     pr = pr if isinstance(pr, dict) else {}
     head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
     user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
+    base_obj = pr.get("base") if isinstance(pr.get("base"), dict) else {}
     event = args.event or os.environ.get("GITHUB_EVENT_NAME") or ""
     sha = args.sha or (head.get("sha") if isinstance(head.get("sha"), str) else None) or os.environ.get("GITHUB_SHA")
     author = args.author or (user.get("login") if isinstance(user.get("login"), str) else None)
-    if not sha:
+    candidate_base = args.base_sha or (base_obj.get("sha") if isinstance(base_obj.get("sha"), str) else None)
+    return _VerifyContext(event=event, sha=sha, author=author, candidate_base=candidate_base)
+
+
+def _append_trust_outputs(repo: Path, outcome: VerifyOutcome, event: str, payload: dict[str, JsonValue],
+                          policy_input: TrustInput, lines: list[str], *, local_replay: bool) -> None:
+    outcome_trust = _trust_decision(repo, event, payload, policy_input, local_replay=local_replay)
+    decision, trust_inp = outcome_trust.decision, outcome_trust.input
+    print(decision.render())
+    lines += [
+        f"trusted={'true' if decision.trusted else 'false'}",
+        f"would_trust={'true' if decision.would_trust else 'false'}",
+        f"trust_reason={decision.reason}",
+    ]
+    report = [decision.render()]
+    jobs_trusted = _jobs_trusted(repo, outcome, trust_inp, decision.trusted)
+    for job in _job_decisions(repo, trust_inp, jobs_trusted):
+        lines.append(f"{attestation_output_name(job.job)}={'true' if job.skip else 'false'}")
+        report.append(f"[GATE-010] {job.job}: {'skip' if job.skip else 'run'} ({job.reason})")
+    for line in report[1:]:
+        print(line)
+    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    if summary:
+        with open(summary, "a", encoding="utf-8") as fh:
+            fh.write("\n\n".join(report) + "\n")
+
+
+def _cmd_verify(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    loaded = load_gate_config(repo)
+    for finding in loaded.findings:
+        print(finding.render(), file=sys.stderr)
+    if loaded.findings:
+        return 2
+    config = loaded.config
+    payload = _event_payload()
+    ctx = _verify_context(args, payload)
+    if config is None and not _has_standalone_attestations(repo, ctx.candidate_base):
+        print(
+            "ci-lint local-gate verify: no local gate declared (ci.toml [local.gate] or local-gate.toml [gate])",
+            file=sys.stderr,
+        )
+        return 2
+    if not ctx.sha:
         print("ci-lint local-gate verify: --sha is required outside GitHub Actions", file=sys.stderr)
         return 2
     # ACT is the fleet's local-runner signal. A replay creates proof only
     # after its checks finish; a previous stamp must never skip those checks.
     local_replay = os.environ.get("ACT", "").strip().lower() == "true"
-    policy_input = _trust_input(args, payload, event, sha)
-    outcome = _verify_policy(repo, config, policy_input, author=author, local_replay=local_replay)
+    policy_input = _trust_input(args, payload, ctx.event, ctx.sha)
+    outcome = (
+        _verify_policy(repo, config, policy_input, author=ctx.author, local_replay=local_replay)
+        if config is not None
+        else _verify_standalone(repo, policy_input, author=ctx.author, local_replay=local_replay)
+    )
     print(outcome.message)
     if outcome.exit_code and os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::error title=GATE-003 local gate not run::{outcome.message.splitlines()[0]}")
     lines = [f"attested={'true' if outcome.attested else 'false'}", f"state={outcome.state}"]
     if args.trust:
-        outcome_trust = _trust_decision(repo, event, payload, policy_input, local_replay=local_replay)
-        decision, trust_input = outcome_trust.decision, outcome_trust.input
-        print(decision.render())
-        lines += [
-            f"trusted={'true' if decision.trusted else 'false'}",
-            f"would_trust={'true' if decision.would_trust else 'false'}",
-            f"trust_reason={decision.reason}",
-        ]
-        report = [decision.render()]
-        jobs_trusted = _jobs_trusted(repo, outcome, trust_input, decision.trusted)
-        for job in _job_decisions(repo, trust_input, jobs_trusted):
-            lines.append(f"{attestation_output_name(job.job)}={'true' if job.skip else 'false'}")
-            report.append(f"[GATE-010] {job.job}: {'skip' if job.skip else 'run'} ({job.reason})")
-        for line in report[1:]:
-            print(line)
-        summary = os.environ.get("GITHUB_STEP_SUMMARY")
-        if summary:
-            with open(summary, "a", encoding="utf-8") as fh:
-                fh.write("\n\n".join(report) + "\n")
+        _append_trust_outputs(repo, outcome, ctx.event, payload, policy_input, lines, local_replay=local_replay)
     if args.github_output:
         target = os.environ.get("GITHUB_OUTPUT")
         if target:

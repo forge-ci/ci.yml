@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import math
 import platform
 import re
 import time
@@ -89,11 +90,18 @@ class JobGates:
 
 
 @dataclass(frozen=True)
+class LaneMaxAge:
+    lane: str
+    max_age_hours: float
+
+
+@dataclass(frozen=True)
 class Definition:
     version: int
     gates: tuple[GateDef, ...]
     jobs: tuple[JobGates, ...]
     source: str
+    lane_max_ages: tuple[LaneMaxAge, ...] = ()
 
     def gate(self, path: str) -> GateDef | None:
         for gate in self.gates:
@@ -131,6 +139,25 @@ def validate_gate_path(path: str) -> str | None:
     if match.group("eco") == "cpp" and plat != "all" and not (_CPP_OS_ARCH.match(plat) or _TRIPLE.match(plat)):
         return f"C/C++ platform '{plat}' is not 'all', '<os>-<arch>' (e.g. linux-x64) or a target triple"
     return None
+
+
+def _parse_lane_max_ages(raw_lanes: object) -> tuple[LaneMaxAge, ...]:
+    if not isinstance(raw_lanes, dict):
+        return ()
+    out: list[LaneMaxAge] = []
+    for lane, spec in raw_lanes.items():
+        if not isinstance(lane, str) or not isinstance(spec, dict):
+            continue
+        raw_age = spec.get("max-age-hours")
+        if raw_age is None or isinstance(raw_age, bool):
+            continue
+        try:
+            age = float(raw_age)
+        except (TypeError, ValueError):
+            continue
+        if math.isfinite(age) and age > 0:
+            out.append(LaneMaxAge(lane, age))
+    return tuple(out)
 
 
 def parse_definition(text: str, *, source: str = DEFINITION_FILE, lanes: tuple[str, ...] | None = None) -> DefinitionLoad:  # noqa: C901
@@ -207,7 +234,8 @@ def parse_definition(text: str, *, source: str = DEFINITION_FILE, lanes: tuple[s
         if missing:
             bad(f"job '{job}' lists undeclared gate(s) {', '.join(missing)}", "declare them under `gates`")
         jobs.append(JobGates(job, tuple(str(x) for x in listed)))
-    return DefinitionLoad(Definition(VERSION, tuple(gates), tuple(jobs), source), findings)
+    lane_max_ages = _parse_lane_max_ages(doc.get("lanes"))
+    return DefinitionLoad(Definition(VERSION, tuple(gates), tuple(jobs), source, lane_max_ages), findings)
 
 
 def _git(repo: Path, *args: str) -> str | None:

@@ -180,7 +180,7 @@ class AttestedGateTest(unittest.TestCase):
         from ci_lint.cli import main
         text = (self.repo / "local-gate.toml").read_text().replace(
             "[gate]\n", '[gate]\nmode = "shadow"\n', 1)
-        fixtures._git(self.repo, "rm", "-q", "local-gate.toml")
+        fixtures._git(self.repo, "rm", "-q", "local-gate.toml", "ci-attestations.yml")
         base = self.fixture.commit("before enrollment", {}, lanes=None)
         head = self.fixture.commit("initial enrollment", {"local-gate.toml": text}, lanes=None)
         payload = self.payload()
