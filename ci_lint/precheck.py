@@ -39,6 +39,7 @@ from ci_lint.rules.layout import check_group6
 from ci_lint.rules.m2_22 import check_group_m2_22
 from ci_lint.rules.cook_cache import check_group_cook_cache
 from ci_lint.rules.packaging import NATIVE_WHEEL_PROFILES, check_group8
+from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
 from ci_lint.rules.wheel_soldr_only import check_pkg_010
 from ci_lint.rules.profile_required import check_group13
 from ci_lint.rules.py_benchmark import check_group14
@@ -49,6 +50,8 @@ from ci_lint.rules.macos_signing import check_rel_006
 from ci_lint.rules.release_recompute import check_rel_007
 from ci_lint.rules.release_symbols import check_rel_009
 from ci_lint.rules.release_channels import check_rel_010
+from ci_lint.rules.release_forge_cache import check_rel_012
+from ci_lint.rules.release_sdist_gate import check_rel_011
 from ci_lint.rules.host_sweeps import check_gen_030
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.script_tests import check_gate_018
@@ -158,7 +161,8 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "RUST-025", "RUST-027", "CACHE-001", "CACHE-002", "CACHE-007", "CACHE-009",
     "CACHE-010", "CACHE-013", "CACHE-018", "CACHE-024", "CACHE-025", "CACHE-033",
     "CACHE-037", "CACHE-038", "CACHE-039", "GATE-001", "GATE-002", "GATE-012",
-    "ACT-002", "ACT-003", "REL-006", "REL-007", "REL-009", "TEST-003", "CPP-001", "GHAPI-001",
+    "ACT-002", "ACT-003", "PKG-011", "REL-006", "REL-007", "REL-009", "REL-010", "REL-011", "REL-012",
+    "TEST-003", "CPP-001", "GHAPI-001",
 )
 YAML_TOOLING_RULE = "PRECHECK-YAML"
 
@@ -250,6 +254,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_group6(ci, repo_root))
         all_findings.extend(check_group7(ci, repo_root))
         all_findings.extend(check_group8(ci, repo_root))
+        all_findings.extend(check_pkg_011(repo_root))
         if ci.profile in NATIVE_WHEEL_PROFILES:
             all_findings.extend(check_pkg_010(repo_root))
         group9 = check_group9(ci, repo_root)
@@ -296,6 +301,8 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rel_008(repo_root))
         all_findings.extend(check_rel_009(repo_root))
         all_findings.extend(check_rel_010(repo_root))
+        all_findings.extend(check_rel_011(repo_root))
+        all_findings.extend(check_rel_012(repo_root))
         all_findings.extend(check_gen_023(repo_root))
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))
