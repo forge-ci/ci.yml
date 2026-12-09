@@ -113,6 +113,27 @@ class LeaseSelectionTest(unittest.TestCase):
         self.assertEqual(json.loads(result.runs_on), "ubuntu-latest")
         self.assertEqual(urls, [sp.LEDGER_URL, f"{sp.LEDGER_URL}/{lease_id}/release"])
 
+    def test_decline_includes_sanitized_ledger_reason(self) -> None:
+        for reason in ("no_free_slot", "lease_ended", "pull_request_not_allowed", "quota_exhausted"):
+            with self.subTest(reason=reason):
+                result, urls = self.reserve([{"grant": False, "reason": reason}])
+                self.assertFalse(result.pool)
+                self.assertEqual(json.loads(result.runs_on), "ubuntu-latest")
+                self.assertEqual(result.reason, f"ledger declined the reservation ({reason})")
+                self.assertEqual(urls, [sp.LEDGER_URL])
+
+    def test_decline_ignores_missing_or_unsanitized_reason(self) -> None:
+        for raw in (None, "", "Bad Reason", "token=secret\nnext", "NO_FREE_SLOT", 42):
+            with self.subTest(raw=raw):
+                payload: dict[str, object] = {"grant": False}
+                if raw is not None:
+                    payload["reason"] = raw
+                result, urls = self.reserve([payload])
+                self.assertFalse(result.pool)
+                self.assertEqual(json.loads(result.runs_on), "ubuntu-latest")
+                self.assertEqual(result.reason, "ledger declined the reservation")
+                self.assertEqual(urls, [sp.LEDGER_URL])
+
 
 def run(cfg: sp.Settings, api: FakeApi) -> tuple[sp.Decision, str]:
     out = io.StringIO()

@@ -639,6 +639,12 @@ def route_response(response: JsonValue) -> Decision:
     return Decision(compact(labels), target == "dell", reason)
 
 
+def _lease_decline_reason(reason: object) -> str:
+    if isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]+", reason):
+        return f"ledger declined the reservation ({reason})"
+    return "ledger declined the reservation"
+
+
 def reserve_runner(
     settings: Settings,
     fetch: Fetch,
@@ -674,8 +680,9 @@ def reserve_runner(
                     raise ProbeError("invalid reserved runner labels")
                 pending = None
                 return Decision(compact(labels), True, "reserved runner is online")
-            if response.get("reason") != "runner_starting":
-                return Decision(fallback, False, "ledger declined the reservation")
+            reason = response.get("reason")
+            if reason != "runner_starting":
+                return Decision(fallback, False, _lease_decline_reason(reason))
             delay(min(3, max(0, expires - clock())))
         return Decision(fallback, False, "reserved runner did not come online in time")
     finally:
