@@ -576,3 +576,22 @@ class JanitorRepoBudgetTest(unittest.TestCase):
             _entry(62, "setup-soldr-dylint-v2-2222222222222222-k62", "refs/heads/main", 90 * MB, old, _iso(-200)),
         ]
         self.assertEqual((), self._run(entries, enforce_budget=False).planned)
+
+    def test_forge_ci_uses_50gb_ceiling_while_hosted_keeps_budget(self) -> None:
+        gb = 1024**3
+        old = _iso(-7200)
+        entries = [
+            _entry(71, "setup-soldr-dylint-v2-1111111111111111-k71", "refs/heads/main", 15 * gb, old, _iso(-100)),
+            _entry(72, "setup-soldr-dylint-v2-2222222222222222-k72", "refs/heads/main", 15 * gb, old, _iso(-200)),
+        ]
+        # 30GB total: Forge CI (50GB default) plans zero budget evictions;
+        # hosted (100MB test budget) evicts the older entry.
+        self.assertEqual((), self._run(entries, forge_ci=True).planned)
+        self.assertEqual([72], [p.id for p in self._run(entries, forge_ci=False).planned])
+
+        # Over 50GB total on Forge CI still evicts oldest entry.
+        over_50 = [
+            _entry(81, "setup-soldr-dylint-v2-1111111111111111-k81", "refs/heads/main", 30 * gb, old, _iso(-100)),
+            _entry(82, "setup-soldr-dylint-v2-2222222222222222-k82", "refs/heads/main", 25 * gb, old, _iso(-200)),
+        ]
+        self.assertEqual([82], [p.id for p in self._run(over_50, forge_ci=True).planned])

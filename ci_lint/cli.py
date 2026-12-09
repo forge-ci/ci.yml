@@ -20,7 +20,7 @@ from ci_lint.attestations import JobDecision
 from ci_lint.cache.audit import AuditError, infer_default_branch, run_audit
 from ci_lint.cache.audit import render_text as render_cache_audit_text
 from ci_lint.cache.audit import to_json_dict as cache_audit_to_json_dict
-from ci_lint.cache.budget import run_budget as cache_run_budget
+from ci_lint.cache.budget import is_forge_ci_env, run_budget as cache_run_budget
 from ci_lint.cache.delta import (
     DeltaError,
     StaleBaseError,
@@ -1280,6 +1280,28 @@ def _cmd_cache_trim(args: argparse.Namespace) -> int:
     return 1 if result.errors else 0
 
 
+def _resolve_forge_ci_flag(args: argparse.Namespace) -> bool:
+    if getattr(args, "forge_ci", False):
+        return True
+    if getattr(args, "hosted", False):
+        return False
+    return is_forge_ci_env(os.environ)
+
+
+def _add_forge_budget_flags(parser: argparse.ArgumentParser) -> None:
+    group = parser.add_mutually_exclusive_group()
+    group.add_argument(
+        "--forge-ci",
+        action="store_true",
+        help="use the Forge CI cache budget ([cache].forge-budget or 50GB default per CACHE-042)",
+    )
+    group.add_argument(
+        "--hosted",
+        action="store_true",
+        help="force the GitHub-hosted [cache].budget (<= 10GB), ignoring Forge runner env markers",
+    )
+
+
 def _cmd_cache_janitor(args: argparse.Namespace) -> int:
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache janitor")
@@ -1294,6 +1316,7 @@ def _cmd_cache_janitor(args: argparse.Namespace) -> int:
         ci, fetch=default_fetch, graphql=default_graphql, delete=delete_fn, token=token, repo=repo_slug,
         max_deletes=args.max_deletes, dry_run=args.dry_run, stale_days=args.stale_days,
         default_branch=args.default_branch, enforce_budget=args.enforce_budget,
+        forge_ci=_resolve_forge_ci_flag(args),
     )
     result, table = janitor_report.result, janitor_report.text
     if args.json:
@@ -1326,7 +1349,7 @@ def _cmd_cache_budget(args: argparse.Namespace) -> int:
         return 1
     verdict = cache_run_budget(
         ci, fetch=default_fetch, token=token, repo=repo_slug, event_name=event_name, ref=ref,
-        pr_number=pr_number, default_branch=default_branch,
+        pr_number=pr_number, default_branch=default_branch, forge_ci=_resolve_forge_ci_flag(args),
     )
     # [cache.pr] mode "none": an ungated setup-uv saves a PR entry on every
     # push. Report the cause from the workflow files, not just the live
@@ -1377,7 +1400,7 @@ def _cmd_cache_preprune(args: argparse.Namespace) -> int:
     preprune_report = cache_preprune(
         ci, fetch=default_fetch, graphql=default_graphql, delete=delete_fn, token=token, repo=repo_slug,
         lockfile_changed=args.lockfile_changed, max_deletes=args.max_deletes, dry_run=args.dry_run,
-        default_branch=args.default_branch,
+        default_branch=args.default_branch, forge_ci=_resolve_forge_ci_flag(args),
     )
     result, summary = preprune_report.result, preprune_report.text
     if args.json:
@@ -1745,6 +1768,7 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cache_janitor.add_argument("--dry-run", action="store_true")
     p_cache_janitor.add_argument("--json", action="store_true")
+    _add_forge_budget_flags(p_cache_janitor)
     p_cache_janitor.set_defaults(func=_cmd_cache_janitor)
 
     p_cache_budget = cache_sub.add_parser(
@@ -1758,6 +1782,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_budget.add_argument("--event", default=None, help="event JSON (default: $GITHUB_EVENT_PATH)")
     p_cache_budget.add_argument("--pr", type=int, default=None, help="PR number (default: from the event)")
     p_cache_budget.add_argument("--json", action="store_true")
+    _add_forge_budget_flags(p_cache_budget)
     p_cache_budget.set_defaults(func=_cmd_cache_budget)
 
     p_cache_heal = cache_sub.add_parser("heal", help="delete exactly one cache key (a writer flow's self-heal)")
@@ -1775,6 +1800,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_preprune.add_argument("--max-deletes", type=int, default=50)
     p_cache_preprune.add_argument("--dry-run", action="store_true")
     p_cache_preprune.add_argument("--json", action="store_true")
+    _add_forge_budget_flags(p_cache_preprune)
     p_cache_preprune.set_defaults(func=_cmd_cache_preprune)
 
     p_cache_payload_check = cache_sub.add_parser(

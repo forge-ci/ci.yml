@@ -167,6 +167,42 @@ class CacheStaticFixtureTest(unittest.TestCase):
         findings, _ = _r.findings, _r.arithmetic
         self.assertIn("CACHE-004", [f.rule for f in findings])
 
+    def test_cache_004_forge_budget_50gb_is_allowed_while_budget_stays_capped(self) -> None:
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "repo"
+            shutil.copytree(fixture("CACHE-004", "green"), dst)
+            toml = dst / "ci.toml"
+            text = toml.read_text(encoding="utf-8")
+            toml.write_text(text.replace('budget   = "9GB"', 'budget   = "9GB"\nforge-budget = "50GB"'), encoding="utf-8")
+            loaded = load_ci_toml(dst)
+            self.assertEqual([], loaded.findings)
+            assert loaded.ci is not None
+            self.assertEqual("50GB", loaded.ci.cache.forge_budget)
+            res = check_cache_004(loaded.ci)
+            self.assertNotIn("CACHE-004", [f.rule for f in res.findings], msg=res.arithmetic)
+            self.assertIn("forge-budget", res.arithmetic)
+
+    def test_cache_004_invalid_forge_budget_is_ct_002_and_cache_004(self) -> None:
+        import shutil
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            dst = Path(tmp) / "repo"
+            shutil.copytree(fixture("CACHE-004", "green"), dst)
+            toml = dst / "ci.toml"
+            text = toml.read_text(encoding="utf-8")
+            toml.write_text(text.replace('budget   = "9GB"', 'budget   = "9GB"\nforge-budget = "bogus"'), encoding="utf-8")
+            loaded = load_ci_toml(dst)
+            self.assertTrue(any(f.rule == "CT-002" and "forge-budget" in f.message for f in loaded.findings))
+            assert loaded.ci is not None
+            res = check_cache_004(loaded.ci)
+            self.assertTrue(any(f.rule == "CACHE-004" and "forge-budget" in f.message for f in res.findings))
+
     def test_cache_004_full_pre_prune_removes_only_the_lockfile_peak_term(self) -> None:
         """Regression for round-2A defect 4: every writer flow setting
         `pre-prune = true` must remove only the lockfile-change-peak term

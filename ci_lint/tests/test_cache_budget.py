@@ -7,8 +7,15 @@ from __future__ import annotations
 import unittest
 from dataclasses import replace
 
+from ci_lint import cli
 from ci_lint.cache.audit import classify, pr_from_key, pr_from_ref
-from ci_lint.cache.budget import is_hard_context, run_budget
+from ci_lint.cache.budget import (
+    DEFAULT_FORGE_BUDGET_BYTES,
+    effective_budget,
+    is_forge_ci_env,
+    is_hard_context,
+    run_budget,
+)
 from ci_lint.cache.github_cache import CacheEntry
 from ci_lint.github_api import GitHubApiError
 from ci_lint.schema import load_ci_toml
@@ -188,6 +195,87 @@ class EvictSchemaTest(unittest.TestCase):
         _ci = _loaded.ci
         findings = _loaded.findings
         self.assertTrue(any(f.rule == "CT-002" and "evict" in f.message for f in findings))
+
+
+class ForgeBudgetTest(unittest.TestCase):
+    """CACHE-042: Forge CI assumes 50GB (or [cache].forge-budget), while
+    GitHub-hosted runners strictly enforce [cache].budget (<= 10GB)."""
+
+    def setUp(self) -> None:
+        ci = load_ci_toml(REPO).ci
+        assert ci is not None
+        self.ci = replace(ci, cache=replace(ci.cache, budget="9.5GB", forge_budget=None))
+
+    def test_is_forge_ci_env_hosted_always_false(self) -> None:
+        self.assertFalse(is_forge_ci_env({"RUNNER_ENVIRONMENT": "github-hosted", "FORGE_CI": "1"}))
+        self.assertFalse(is_forge_ci_env({"RUNNER_ENVIRONMENT": "github-hosted", "RUNNER_NAME": "dell-r640"}))
+        self.assertFalse(is_forge_ci_env({}))
+        self.assertFalse(is_forge_ci_env({"FORGE_CI": "0", "RUNNER_NAME": "dell-r640"}))
+
+    def test_is_forge_ci_env_markers(self) -> None:
+        self.assertTrue(is_forge_ci_env({"FORGE_CI": "1"}))
+        self.assertTrue(is_forge_ci_env({"FORGE_NODE_CACHE": "1"}))
+        self.assertTrue(is_forge_ci_env({"FORGE_LEASE_ID": "lease-abc"}))
+        self.assertTrue(is_forge_ci_env({"RUNNER_NAME": "dell-r640-01"}))
+        self.assertTrue(is_forge_ci_env({"RUNNER_NAME": "forge-quick-01"}))
+        self.assertTrue(is_forge_ci_env({"RUNNER_LABELS": "self-hosted,forge-pool"}))
+        self.assertTrue(is_forge_ci_env({"RUNNER_LABELS": '["self-hosted", "lease:abc"]'}))
+
+    def test_effective_budget_forge_vs_hosted(self) -> None:
+        gb = 1024**3
+        hosted = effective_budget(self.ci, forge_ci=False)
+        self.assertFalse(hosted.forge_ci)
+        self.assertEqual(int(9.5 * gb), hosted.budget_bytes)
+        self.assertEqual("[cache].budget", hosted.source)
+
+        forge_default = effective_budget(self.ci, forge_ci=True)
+        self.assertTrue(forge_default.forge_ci)
+        self.assertEqual(DEFAULT_FORGE_BUDGET_BYTES, forge_default.budget_bytes)
+        self.assertEqual(50 * gb, forge_default.budget_bytes)
+
+        custom_ci = replace(self.ci, cache=replace(self.ci.cache, forge_budget="80GB"))
+        forge_custom = effective_budget(custom_ci, forge_ci=True)
+        self.assertEqual(80 * gb, forge_custom.budget_bytes)
+        self.assertEqual("[cache].forge-budget", forge_custom.source)
+        # Hosted ignores [cache].forge-budget and still enforces [cache].budget.
+        self.assertEqual(int(9.5 * gb), effective_budget(custom_ci, forge_ci=False).budget_bytes)
+
+    def test_run_budget_forge_allows_20gb_and_fails_over_50gb(self) -> None:
+        gb = 1024**3
+        twenty_gb = [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 20 * gb)]
+        v_forge = run_budget(
+            self.ci, fetch=_fetch(twenty_gb), token="t", repo="o/r",
+            event_name="push", ref="refs/heads/main", pr_number=None, forge_ci=True,
+        )
+        self.assertEqual("ok", v_forge.verdict)
+        self.assertTrue(v_forge.forge_ci)
+        self.assertEqual(50 * gb, v_forge.budget_bytes)
+
+        v_hosted = run_budget(
+            self.ci, fetch=_fetch(twenty_gb), token="t", repo="o/r",
+            event_name="push", ref="refs/heads/main", pr_number=None, forge_ci=False,
+        )
+        self.assertEqual("fail", v_hosted.verdict)
+        self.assertFalse(v_hosted.forge_ci)
+
+        fifty_five_gb = [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 55 * gb)]
+        v_forge_over = run_budget(
+            self.ci, fetch=_fetch(fifty_five_gb), token="t", repo="o/r",
+            event_name="push", ref="refs/heads/main", pr_number=None, forge_ci=True,
+        )
+        self.assertEqual("fail", v_forge_over.verdict)
+
+    def test_cli_flags_override_env(self) -> None:
+        import os
+        from unittest import mock
+
+        parser = cli.build_parser()
+        with mock.patch.dict(os.environ, {"RUNNER_ENVIRONMENT": "github-hosted"}, clear=True):
+            self.assertFalse(cli._resolve_forge_ci_flag(parser.parse_args(["cache", "budget"])))
+            self.assertTrue(cli._resolve_forge_ci_flag(parser.parse_args(["cache", "budget", "--forge-ci"])))
+        with mock.patch.dict(os.environ, {"RUNNER_NAME": "dell-r640"}, clear=True):
+            self.assertTrue(cli._resolve_forge_ci_flag(parser.parse_args(["cache", "budget"])))
+            self.assertFalse(cli._resolve_forge_ci_flag(parser.parse_args(["cache", "budget", "--hosted"])))
 
 
 if __name__ == "__main__":

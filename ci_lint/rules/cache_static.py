@@ -399,6 +399,19 @@ def check_cache_004(ci: CiToml) -> CacheBudgetResult:  # noqa: C901
             )
         )
 
+    forge_budget_bytes: int | None = None
+    if ci.cache.forge_budget is not None:
+        forge_budget_bytes = parse_size(ci.cache.forge_budget)
+        if forge_budget_bytes is None or forge_budget_bytes <= 0:
+            findings.append(
+                Finding(
+                    rule="CACHE-004",
+                    path="ci.toml",
+                    message=f"[cache].forge-budget {ci.cache.forge_budget!r} is not a positive parseable size (e.g. '50GB')",
+                    fix="set [cache].forge-budget to a positive number + unit, e.g. '50GB'",
+                )
+            )
+
     lines: list[str] = []
     steady_total = 0
     lockfile_total = 0
@@ -471,6 +484,8 @@ def check_cache_004(ci: CiToml) -> CacheBudgetResult:  # noqa: C901
         + f"\n  = worst case            = {worst} B"
         + f"\n  budget ([cache].budget) = {budget} B"
     )
+    if forge_budget_bytes is not None:
+        arithmetic += f"\n  forge budget ([cache].forge-budget) = {forge_budget_bytes} B ({ci.cache.forge_budget})"
 
     if unparseable:
         return CacheBudgetResult(findings, arithmetic)

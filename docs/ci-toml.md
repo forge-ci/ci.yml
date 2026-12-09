@@ -255,7 +255,8 @@ rather than the retired `m<n>` first-parent ordinal.
 
 | Field | Type | Meaning |
 | --- | --- | --- |
-| `budget` | string (size) | The declared total cache footprint. `CACHE-004` fails if it exceeds 10GB (GitHub's default per-repo cap) regardless of anything else. |
+| `budget` | string (size) | The declared total GitHub Actions Cache footprint (used on GitHub-hosted and non-Forge runners). `CACHE-004` fails if it exceeds 10GB (GitHub's default per-repo cap) regardless of anything else. |
+| `forge-budget` | string (size, optional) | `CACHE-042`: optional Forge CI cache budget ceiling (defaults to `"50GB"` when unset on Forge CI runners). Not bounded by `CACHE-004`'s 10GB GitHub Actions Cache cap; used by `ci-lint cache budget`, `cache janitor`, and `cache preprune` when running on Forge CI or with `--forge-ci`. |
 | `write-on` | array of strings | Which flows may write base cache layers, e.g. `["main", "nightly"]`. Informational in round 1A (not yet cross-checked against `[flow.*].cache`). |
 | `never` | array of strings | Cache families that must never exist, e.g. `linked-tests`, `target-dir`. Informational in round 1A. |
 | `retired` | array of strings | Retired cache families. `CACHE-009` fails if any `zackees/setup-soldr` input enables one. |
@@ -607,9 +608,9 @@ function) never calls `DELETE` -- it only prints the plan.
 | Command | Deletes | Extra output |
 | --- | --- | --- |
 | `cache trim [--max-deletes N] [--dry-run]` | `CACHE-008` entries only (closed/merged + stale-base PR deltas) | -- |
-| `cache janitor [--dry-run] [--max-deletes N] [--stale-days D=5]` | (#23 §4) every entry of a closed/merged PR (by `pr-<N>` key component or `refs/pull/<N>/merge` ref; a failed PR lookup keeps them -- fail safe); `CACHE-001/003/005/006/009` entries (`CACHE-006` keeps the newest entry per key prefix); an `evict = "lru"` family's overflow beyond its footprint; anything not accessed in >= `D` days. **Safety:** never an entry created within `JANITOR_GRACE_SECONDS` (10 minutes), and never the newest base entry of a family/key shape that a required job restores (unless it is poisoned, `CACHE-005`, or retired, `CACHE-009`). | a before/after table (count, bytes per family label) |
+| `cache janitor [--dry-run] [--max-deletes N] [--stale-days D=5] [--forge-ci\|--hosted]` | (#23 §4) every entry of a closed/merged PR (by `pr-<N>` key component or `refs/pull/<N>/merge` ref; a failed PR lookup keeps them -- fail safe); `CACHE-001/003/005/006/009` entries (`CACHE-006` keeps the newest entry per key prefix); an `evict = "lru"` family's overflow beyond its footprint; repo-wide LRU down to the effective budget (`[cache].budget` on GitHub-hosted / `--hosted`, or `[cache].forge-budget` / `50GB` default on Forge CI / `--forge-ci` per `CACHE-042`); anything not accessed in >= `D` days. **Safety:** never an entry created within `JANITOR_GRACE_SECONDS` (10 minutes), and never the newest base entry of a family/key shape that a required job restores (unless it is poisoned, `CACHE-005`, or retired, `CACHE-009`). | a before/after table (count, bytes per family label) |
 | `cache heal --key K [--ref R] [--dry-run]` | exactly `key` (`DELETE .../actions/caches?key=<key>`, no id lookup) -- a writer flow's self-heal after an unusable restore | -- |
-| `cache preprune --lockfile-changed [--max-deletes N] [--dry-run]` | the superseded (`CACHE-006`) entries of `lockfile = true` families, but only when the forecast is over budget | the forecast (same steady + lockfile-peak + PR-budget arithmetic as `CACHE-004`, but using each family's live max observed size where one exists, else its declared `max`) |
+| `cache preprune --lockfile-changed [--max-deletes N] [--dry-run] [--forge-ci\|--hosted]` | the superseded (`CACHE-006`) entries of `lockfile = true` families, but only when the forecast is over the effective budget (`[cache].budget` on hosted, `[cache].forge-budget` / `50GB` on Forge CI) | the forecast (same steady + lockfile-peak + PR-budget arithmetic as `CACHE-004`, but using each family's live max observed size where one exists, else its declared `max`) |
 
 Under act2 (`ACT=true`), the same `cache heal --key K` command instead uses
 the local `ACTIONS_CACHE_URL` namespace's `cache-exact-delete-v1` API. It
@@ -630,7 +631,10 @@ cleanup qualification remain pending; this is not yet pilot completion.
 The `cache-budget` job of `ci-pre.yml` (#23 §6), evaluated independently
 of the janitor. `--event-name`/`--ref` default to `$GITHUB_EVENT_NAME`/
 `$GITHUB_REF`; `--pr` defaults to the event payload's
-`pull_request.number`.
+`pull_request.number`. Pass `--forge-ci` (or let runner env auto-detect a
+Forge CI runner when `RUNNER_ENVIRONMENT != "github-hosted"`) to evaluate
+against `[cache].forge-budget` (default `50GB`, `CACHE-042`), or `--hosted`
+to force `[cache].budget` (`<= 10GB`).
 
 | Context | Over `[cache].budget` | Exit |
 | --- | --- | --- |

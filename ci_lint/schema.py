@@ -302,6 +302,11 @@ class CacheConfig:
     # list, and the owner directive prefers a record sequence to a map even
     # when the map's values are dataclasses (PY-002).
     share: tuple[CacheShare, ...] = ()
+    # CACHE-042: optional Forge CI cache budget (e.g. "50GB"). When omitted on
+    # Forge CI runners, runtime budget/janitor commands default to 50GB. Not
+    # capped at GitHub's 10GB Actions Cache limit; `[cache].budget` remains
+    # strictly <= 10GB for GitHub-hosted runners.
+    forge_budget: str | None = None
 
 
 # ── Local (bosn -> act) ──────────────────────────────────────────────────
@@ -798,6 +803,20 @@ def _parse_family_shape(root: Cursor, fsub: Cursor, fam_id: str) -> FamilyShapeC
     return FamilyShapeClaim(via=via, prefix=literal)
 
 
+def _parse_forge_budget(root: Cursor, sub: Cursor) -> str | None:
+    forge_budget = sub.str_("forge-budget", required=False)
+    if forge_budget is not None and SIZE_RE.fullmatch(forge_budget) is None:
+        root.findings.append(
+            Finding(
+                rule="CT-002",
+                path=root.source,
+                message=f"'cache.forge-budget' is not a parseable size ({forge_budget!r})",
+                fix='set \'cache.forge-budget\' to a number + unit, e.g. "50GB"',
+            )
+        )
+    return forge_budget
+
+
 def _parse_cache(root: Cursor) -> CacheConfig:
     raw = root.table_("cache", required=True)
     if raw is None:
@@ -811,6 +830,7 @@ def _parse_cache(root: Cursor) -> CacheConfig:
         )
     sub = Cursor(raw, "cache", root.findings, root.source)
     budget = sub.str_("budget") or "0GB"
+    forge_budget = _parse_forge_budget(root, sub)
     write_on = sub.list_str("write-on", required=False)
     never = sub.list_str("never", required=False)
     retired = sub.list_str("retired", required=False)
@@ -929,7 +949,7 @@ def _parse_cache(root: Cursor) -> CacheConfig:
     sub.finish()
     return CacheConfig(
         budget=budget, write_on=write_on, never=never, retired=retired, pr=pr, family=family,
-        promote=promote, share=share,
+        promote=promote, share=share, forge_budget=forge_budget,
     )
 
 

@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from datetime import datetime
 
 from ci_lint.cache.audit import ClassifiedEntry, _shape, audit_classified, classify, infer_default_branch
+from ci_lint.cache.budget import effective_budget
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.cache.github_cache import CacheApiError, delete_cache_by_id, delete_cache_by_key, list_caches
 from ci_lint.github_api import DeleteFn, FetchFn, GraphQLFn
@@ -346,6 +347,7 @@ def janitor(  # noqa: C901
     now: float | None = None,
     grace_seconds: int = JANITOR_GRACE_SECONDS,
     enforce_budget: bool = True,
+    forge_ci: bool = False,
 ) -> OpsReport:
     """zackees/ci.yml#23 section 4. Deletes: every entry of a closed/merged
     PR (key `pr-<N>`/legacy delta, or ref `refs/pull/<N>/merge`; a failed
@@ -409,12 +411,13 @@ def janitor(  # noqa: C901
 
     budget = BudgetEvictions((), None)
     if enforce_budget:
-        budget = _budget_evictions(ci, list(classified), plan, grace_cutoff, protected.variants)
+        eff = effective_budget(ci, forge_ci=forge_ci)
+        budget = _budget_evictions(ci, list(classified), plan, grace_cutoff, protected.variants, forge_ci=forge_ci)
         for cache_id in budget.ids:
             c = by_id[cache_id]
             plan[cache_id] = DeletePlanEntry(
                 id=cache_id, key=c.entry.key, size_in_bytes=c.entry.size_in_bytes,
-                reason="budget: repo total over [cache].budget (LRU)",
+                reason=f"budget: repo total over {eff.source} (LRU)",
             )
     # Budget evictions keep their least-recently-accessed order, after every
     # provable reason, so a truncated sweep still evicts the oldest first.
@@ -465,13 +468,18 @@ def _budget_evictions(
     plan: dict[int, DeletePlanEntry],
     grace_cutoff: float,
     protected: frozenset[int] = frozenset(),
+    *,
+    forge_ci: bool = False,
 ) -> BudgetEvictions:
     """zackees/ci.yml#405: evict least recently accessed entries until the
-    repository total is within [cache].budget, so GitHub's own eviction never
-    picks. Keeps each family's newest base entry and every in-grace entry;
-    returns a warning when those alone exceed the budget."""
+    repository total is within the effective budget (`[cache].budget` on
+    GitHub-hosted runners, or `[cache].forge-budget` / 50GB on Forge CI per
+    CACHE-042), so GitHub's own eviction never picks. Keeps each family's
+    newest base entry and every in-grace entry; returns a warning when those
+    alone exceed the budget."""
 
-    budget = parse_size(ci.cache.budget) if ci.cache.budget else None
+    eff = effective_budget(ci, forge_ci=forge_ci)
+    budget = eff.budget_bytes
     if not budget:
         return BudgetEvictions((), None)
     remaining = sum(c.entry.size_in_bytes for c in classified if c.entry.id not in plan)
@@ -492,7 +500,10 @@ def _budget_evictions(
         out.append(c.entry.id)
         remaining -= c.entry.size_in_bytes
     if remaining > budget:
-        return BudgetEvictions(tuple(out), f"repo total {remaining}B still over [cache].budget {budget}B: only protected or in-grace entries remain")
+        return BudgetEvictions(
+            tuple(out),
+            f"repo total {remaining}B still over {eff.source} {budget}B: only protected or in-grace entries remain",
+        )
     return BudgetEvictions(tuple(out), None)
 
 
@@ -526,6 +537,7 @@ def preprune(
     max_deletes: int = 50,
     dry_run: bool = False,
     default_branch: str | None = "main",
+    forge_ci: bool = False,
 ) -> OpsReport:
     """The CACHE-004 arithmetic, using LIVE sizes where a family has a live
     base entry (else its declared `max`), forecasting whether writing a
@@ -566,7 +578,8 @@ def preprune(
     pr_budget = pr_budget_bytes(ci) or 0
     peak = lockfile_total if lockfile_changed else 0
     forecast = steady_total + peak + pr_budget
-    budget_bytes = parse_size(ci.cache.budget) or 0
+    eff = effective_budget(ci, forge_ci=forge_ci)
+    budget_bytes = eff.budget_bytes or 0
 
     summary = (
         "ci-lint cache preprune forecast (live sizes where known):\n"
@@ -575,7 +588,7 @@ def preprune(
         + f"\n  + lockfile peak       = {peak}B (lockfile-changed={lockfile_changed})"
         + f"\n  + [cache.pr].budget   = {pr_budget}B"
         + f"\n  = forecast            = {forecast}B"
-        + f"\n  budget ([cache].budget) = {budget_bytes}B"
+        + f"\n  budget ({eff.source}) = {budget_bytes}B"
     )
 
     if not lockfile_changed or forecast <= budget_bytes:
