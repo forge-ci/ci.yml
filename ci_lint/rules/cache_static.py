@@ -88,7 +88,7 @@ def pr_budget_bytes(ci: CiToml) -> int | None:
     if pr.mode == "none":
         return 0
     per = parse_size(pr.max_per_pr) if pr.max_per_pr else None
-    if per is not None and pr.expected_open_prs:
+    if per is not None and pr.expected_open_prs is not None and pr.expected_open_prs >= 0:
         return per * pr.expected_open_prs
     return None
 
