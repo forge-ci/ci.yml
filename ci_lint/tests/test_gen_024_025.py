@@ -35,6 +35,36 @@ class Gen024Test(unittest.TestCase):
         jobs = {"gate": GATE, "mac": _job("macos-latest", steps), "arm": _job("ubuntu-24.04-arm", steps)}
         self.assertEqual(check_gen_024(_wf(jobs)), [])
 
+    def test_to_json_of_whole_needs_consumes_every_dependency(self) -> None:
+        aggregate = _job(
+            "ubuntu-latest",
+            [{
+                "env": {"CI_OK_NEEDS_JSON": "${{ toJSON(needs) }}"},
+                "run": "echo '${{ needs.gate.outputs.mode }}'",
+            }],
+            needs=["gate", "tests"],
+        )
+        jobs = {"gate": GATE, "tests": GATE, "ci-ok": aggregate}
+        self.assertEqual(check_gen_024(_wf(jobs)), [])
+
+    def test_nested_to_json_of_needs_in_a_condition_is_consumption(self) -> None:
+        job = _job(
+            "ubuntu-latest",
+            [{"if": "contains(TOJSON(\n needs ), 'failure')", "run": "echo failure"}],
+        )
+        self.assertEqual(check_gen_024(_wf({"gate": GATE, "summary": job})), [])
+
+    def test_literal_to_json_text_does_not_consume_dependencies(self) -> None:
+        for run in (
+            "echo 'toJSON(needs)'",
+            "echo '${{ contains('toJSON(needs)', 'x') }}'",
+            "echo '${{ toJSON(needsOther) }}'",
+        ):
+            with self.subTest(run=run):
+                job = _job("ubuntu-latest", [{"run": run}])
+                findings = check_gen_024(_wf({"gate": GATE, "report": job}))
+                self.assertEqual([finding.status for finding in findings], [Status.NEEDS_REVIEW])
+
     def test_artifact_or_other_output_is_exempt(self) -> None:
         dl = _job("ubuntu-latest", [{"uses": "actions/download-artifact@v4"}, {"run": "echo ${{ needs.gate.outputs.mode }}"}])
         other = _job("ubuntu-latest", [{"run": "echo ${{ needs.gate.outputs.matrix }}"}])
