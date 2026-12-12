@@ -63,6 +63,7 @@ from ci_lint.rules.needs_graph import check_needs_graph
 from ci_lint.rules.rust_async_guards import check_rust_019
 from ci_lint.rules.rust_concurrency_hygiene import check_rust_037, check_rust_038
 from ci_lint.rules.rust_fs_sqlite_hygiene import check_rust_036
+from ci_lint.rules.rust_nightly_first import check_rust_039
 from ci_lint.rules.env_registry import check_gen_035
 from ci_lint.rules.cache_stats_summary import check_gen_023
 from ci_lint.rules.rust_doc_lane import check_rust_027
@@ -297,6 +298,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_036(repo_root))
         all_findings.extend(check_rust_037(repo_root))
         all_findings.extend(check_rust_038(repo_root))
+        all_findings.extend(check_rust_039(repo_root))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
         all_findings.extend(check_rel_006(repo_root))
