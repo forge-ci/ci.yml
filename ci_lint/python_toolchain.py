@@ -11,7 +11,7 @@ from pathlib import Path, PurePosixPath
 from ci_lint.yaml_io import YamlValue, load_yaml_file
 
 LEGACY_TOOLS = frozenset({"black", "flake8", "isort", "mypy", "pylint", "pyright"})
-LINT_TOOLS = LEGACY_TOOLS | {"basedpyright", "ruff"}
+LINT_TOOLS = LEGACY_TOOLS | {"basedpyright", "ruff", "shellcheck"}
 ENTRYPOINTS = frozenset({
     "ci-attestations.yml", "ci.py", "lint", "lint.py", "push", "Makefile", "justfile", "Justfile",
     "tox.ini", "noxfile.py", "package.json", "local-gate.toml",
