@@ -70,6 +70,8 @@ TRUSTED_EVENTS = frozenset({"push", "merge_group", "workflow_dispatch", "schedul
 PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 MODES = frozenset({"", "idle", "prefer"})
 SOURCES = frozenset({"", "auto", "signal", "github"})
+FORGE_POOL_LABELS = frozenset({"self-hosted", "forge-pool"})
+FORGE_MQ_LABEL = "forge-pool-mq"
 DEFAULT_STATUS_URL = "https://signal.forge-ci.com/v1/pool"
 SIGNAL_ORIGIN = "https://signal.forge-ci.com"
 LEDGER_URL = f"{SIGNAL_ORIGIN}/v1/lease"
@@ -542,13 +544,71 @@ def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_n
         warning(f"bypass expired, ignoring it: {shown}")
     reason = untrusted_reason(settings)
     if reason:
+        if source == "merge-queue" and "self-hosted" in fallback.casefold():
+            fallback = compact(DEFAULT_FALLBACK)
         return Decision(fallback, False, reason, note)
+    if source == "merge-queue":
+        return replace(select_merge_queue(settings, fetch, fallback), note=note)
     if house_default and (
         settings.lease_job.casefold() == "ci-full" or "macos" in fallback.casefold()
     ):
         return Decision(fallback, False, "hosted_lane", note)
     decision = route_runner(settings, fetch, fallback) if route else probe_decision(settings, fetch, fallback)
     return replace(decision, note=note)
+
+
+def merge_queue_reason(settings: Settings) -> str:
+    """Classify trusted events that need the priority runner."""
+    if settings.event == "merge_group":
+        return "merge group"
+    if settings.event == "push" and settings.git_ref == "refs/heads/main":
+        return "main push"
+    if settings.event == "pull_request":
+        try:
+            with Path(settings.event_path).open(encoding="utf-8") as handle:
+                auto_merge = json.load(handle)["pull_request"].get("auto_merge")
+        except (OSError, ValueError, KeyError, TypeError, AttributeError):
+            return ""
+        if isinstance(auto_merge, dict):
+            return "auto-merge PR"
+    return ""
+
+
+def merge_queue_host(host: JsonValue) -> bool:
+    if not isinstance(host, dict) or host.get("lane") != "forge-ci":
+        return False
+    age, maximum = host.get("age_s"), host.get("max")
+    if not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= DISPATCHER_MAX_AGE_S:
+        return False
+    if type(maximum) is not int or maximum <= 0:
+        return False
+    labels, hold = host.get("merge_queue_labels"), host.get("hold")
+    if isinstance(hold, dict) and hold.get("reason") in ("drain", "drained", "draining"):
+        return False
+    return isinstance(labels, list) and FORGE_MQ_LABEL in labels
+
+
+def select_merge_queue(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
+    if settings.owner.casefold() != "forge-ci":
+        return Decision(fallback, False, "priority lane is only enabled for forge-ci")
+    reason = merge_queue_reason(settings)
+    if not reason:
+        return Decision(fallback, False, "event uses normal routing")
+    try:
+        wanted = {label.casefold() for label in parse_labels(settings.labels)}
+        if wanted != FORGE_POOL_LABELS or not onboarded(settings, wanted):
+            return Decision(fallback, False, "repository is not onboarded for the priority pool")
+        entry = org_entry(fetch(status_url(settings), ""), settings.owner)
+        dispatcher = entry.get("dispatcher")
+        if isinstance(dispatcher, dict) and dispatcher.get("state") == "ok":
+            hosts = dispatcher.get("hosts")
+            if isinstance(hosts, list) and any(merge_queue_host(host) for host in hosts):
+                return Decision(compact(["self-hosted", FORGE_MQ_LABEL]), True, f"{reason} uses the priority lane")
+        return Decision(fallback, False, "Signal has no healthy dispatcher advertising the priority lane")
+    except (OSError, ValueError, ProbeError) as error:
+        reason = describe_error(error)
+        warning(f"{reason}; using the configured fallback")
+        return Decision(fallback, False, reason)
 
 
 def onboarded(settings: Settings, wanted: set[str]) -> bool:

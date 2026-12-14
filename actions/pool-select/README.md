@@ -42,6 +42,18 @@ Bump the action SHA in each consumer before adopting the default. For
 `forge-quick` selectors, coordinate the pin with the runner image and both
 copies of the action allowlist.
 
+## Merge-queue priority
+
+Onboarded forge-ci repositories can use `source: merge-queue` for jobs
+that would otherwise use the shared Dell labels. Pass the configured
+`vars.FORGE_POOL_LABELS` and the existing routing result as `fallback`.
+A merge group, a push to `main`, or a same-repository pull request with
+auto-merge enabled requests `["self-hosted","forge-pool-mq"]` when a fresh
+Signal dispatcher report advertises the lane. The dispatcher can start the
+priority runner even when regular capacity is full. Other events use the
+supplied fallback, and fork PRs stay hosted. The selector summary records
+the event that qualified for priority or the fallback reason.
+
 ## Legacy sources
 
 With `source: lease`, configure the requested labels in `vars.FORGE_POOL_LABELS`.
