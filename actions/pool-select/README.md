@@ -1,8 +1,8 @@
 # pool-select
 
-Sends a job to the shared Dell runner pool or to GitHub-hosted runners. Any repository
-in an organization the pool serves (obs-rust, FastLED, forge-ci, talos-hq) can
-use it. It generalizes obs-rust/obs-studio's `ci/select_mq_runner.py`.
+Sends a job to the shared Dell runner pool or to GitHub-hosted runners. A repository
+can use the pool after it is onboarded in an organization the pool serves
+(obs-rust, FastLED, forge-ci, talos-hq). It generalizes obs-rust/obs-studio's `ci/select_mq_runner.py`.
 
 A selector job runs the action and publishes `runs-on`, a JSON value. The
 real job reads it with `runs-on: ${{ fromJSON(needs.pool.outputs.runs-on) }}`.
@@ -16,7 +16,8 @@ hosted again.
 Omit `source` for Dell-first routing in FastLED, forge-ci, obs-rust and
 talos-hq. Use labels that identify one Signal lane and grant the selector
 job `id-token: write`. Set a distinct `lease-job` for each downstream job.
-Keep `ci-full` and hosted macOS on hosted runners. If a selector supplies
+The requested label set must match the repository's configured
+`vars.FORGE_POOL_LABELS`. Keep `ci-full` and hosted macOS on hosted runners. If a selector supplies
 their outputs, pass the actual downstream ID (`ci-full`) or the hosted
 macOS label as `fallback`. Fork PRs and `pull_request_target` stay hosted
 without calling Signal.
@@ -32,6 +33,7 @@ Each network call has a timeout of at most three seconds. If Signal reports
 two-minute selector job. If the runner is still starting, the selector
 releases the lease and reports `runner_start_timeout`. Missing credentials,
 request errors and invalid responses also select the configured hosted fallback.
+The selector requires a positive reservation TTL that outlasts the grant request.
 
 An explicit `source` wins. Use `route` to opt in elsewhere or `auto` to retain
 the previous capacity-probe behavior. Drop `min-idle`, `mode`, `count-room`
@@ -42,12 +44,13 @@ copies of the action allowlist.
 
 ## Legacy sources
 
-With `source: lease`, the selector authenticates to the DigitalOcean broker
+With `source: lease`, configure the requested labels in `vars.FORGE_POOL_LABELS`.
+The selector authenticates to the DigitalOcean broker
 using GitHub OIDC. Set `lease-class` for the build and grant the selector job
 `id-token: write`. The broker reserves capacity, then delegates the runner
 start to an eligible host. The selector returns the unique lease label after
 GitHub reports the runner online. It falls back immediately when capacity is
-unavailable. If the broker is starting a runner, the selector waits up to 114
+unavailable or the reservation TTL is stale. If the broker is starting a runner, the selector waits up to 114
 seconds, then releases the reservation and selects the hosted fallback.
 
 ### Legacy capacity decisions
@@ -95,8 +98,17 @@ The action picks the pool only when all of these hold. Otherwise it picks
      most 5 pages of 100, 3 s timeout each). With `source: github` and no
      token, the action warns and runs hosted.
 
-   The signal and GitHub sources read capacity without reserving it, so
-   concurrent jobs can select the same idle runner.
+4. For labels that include `forge-pool`, the requested set matches the existing
+   `vars.FORGE_POOL_LABELS` onboarding configuration. A GitHub App token with
+   organization **Self-hosted runners: read** must also confirm matching
+   capacity in runner groups visible to the repository and unrestricted by
+   workflow. Public repositories require a group that allows public access.
+   The tokenless status reports organization-wide capacity but cannot confirm
+   group access on its own. For tokenless Dell selection or a lane that needs
+   a runner to start from zero, use OIDC-backed Signal routing.
+
+Legacy probes do not reserve capacity, so concurrent jobs can select the
+same idle runner.
 
 Two inputs are policy and fail the step instead of falling back
 (forge-ci/ci.yml#575, ci-lint rule `GEN-034`):
