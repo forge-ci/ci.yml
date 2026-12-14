@@ -125,6 +125,8 @@ runs:
       shell: bash
       env:
         POOL_LABELS: ${{ inputs.labels }}
+        POOL_ONBOARDED_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+        POOL_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         POOL_FALLBACK: ${{ inputs.fallback }}
         POOL_TOKEN: ${{ inputs.token }}
         POOL_MIN_IDLE: ${{ inputs.min-idle }}

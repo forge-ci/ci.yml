@@ -32,6 +32,7 @@ existing fleet repositories can adopt incrementally without breaking overnight.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
@@ -352,7 +353,13 @@ def check_rust_037(repo_root: Path) -> list[Finding]:
     return findings
 
 
-def _file_lock_required_methods(uses_fs2: bool, uses_fs4: bool) -> tuple[list[str], str]:
+@dataclass(frozen=True)
+class FileLockRequirements:
+    methods: list[str]
+    crates: str
+
+
+def _file_lock_required_methods(uses_fs2: bool, uses_fs4: bool) -> FileLockRequirements:
     required: list[str] = ["std::fs::File::lock"]
     crates: list[str] = []
     if uses_fs2:
@@ -361,7 +368,7 @@ def _file_lock_required_methods(uses_fs2: bool, uses_fs4: bool) -> tuple[list[st
     if uses_fs4:
         required.append("fs4::fs_std::FileExt::lock_exclusive")
         crates.append("fs4")
-    return required, ", ".join(crates)
+    return FileLockRequirements(required, ", ".join(crates))
 
 
 def _file_lock_gap_reasons(
@@ -403,9 +410,9 @@ def check_rust_038(repo_root: Path) -> list[Finding]:
         ("ban_blocking_exclusive_file_lock", "BAN_BLOCKING_EXCLUSIVE_FILE_LOCK", "lock_exclusive"),
     ):
         return []
-    required, crates = _file_lock_required_methods(uses_fs2, uses_fs4)
+    requirements = _file_lock_required_methods(uses_fs2, uses_fs4)
     lints = _table(workspace, "lints", "clippy") if workspace else _table(root_doc, "lints", "clippy")
-    reasons = _file_lock_gap_reasons(repo_root, lints, required)
+    reasons = _file_lock_gap_reasons(repo_root, lints, requirements.methods)
     if not reasons:
         return []
     return [
@@ -414,7 +421,7 @@ def check_rust_038(repo_root: Path) -> list[Finding]:
             path="Cargo.toml",
             status=Status.NEEDS_REVIEW,
             message=(
-                f"workspace depends on `{crates}` without a blocking exclusive file-lock guard "
+                f"workspace depends on `{requirements.crates}` without a blocking exclusive file-lock guard "
                 f"({'; '.join(reasons)}, and no file-lock Dylint is configured): blocking exclusive "
                 "flock/fcntl locks starve under concurrent shared readers and form multi-hour convoys"
             ),

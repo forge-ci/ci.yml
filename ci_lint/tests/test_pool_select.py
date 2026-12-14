@@ -69,6 +69,7 @@ def settings(**overrides: str) -> sp.Settings:
         api_url="https://api.github.com",
         source="auto",
     )
+    overrides.setdefault("onboarded_labels", overrides.get("labels", POOL))
     return replace(base, **overrides)
 
 
@@ -100,7 +101,7 @@ class LeaseSelectionTest(unittest.TestCase):
         lease_id = "a" * 24
         labels = ["self-hosted", "lease-" + lease_id]
         result, urls = self.reserve([{"grant": False, "reason": "runner_starting", "lease_id": lease_id},
-                                     {"grant": True, "runs_on": labels, "lease_id": lease_id}], step=69)
+                                     {"grant": True, "runs_on": labels, "lease_id": lease_id, "ttl_s": 120}], step=69)
         self.assertTrue(result.pool)
         self.assertEqual(json.loads(result.runs_on), labels)
         self.assertEqual(urls, [sp.LEDGER_URL, sp.LEDGER_URL])
@@ -137,7 +138,7 @@ class LeaseSelectionTest(unittest.TestCase):
 
 def run(cfg: sp.Settings, api: FakeApi) -> tuple[sp.Decision, str]:
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    with contextlib.redirect_stdout(out), patch.object(sp, "check_pool_eligibility"):
         decision = sp.select(cfg, api)
     return decision, out.getvalue()
 
@@ -639,7 +640,7 @@ PAST = "2026-11-27T12:00:00Z"
 
 def run_at(cfg: sp.Settings, api: FakeApi) -> tuple[sp.Decision, str]:
     out = io.StringIO()
-    with contextlib.redirect_stdout(out):
+    with contextlib.redirect_stdout(out), patch.object(sp, "check_pool_eligibility"):
         decision = sp.select(cfg, api, now=lambda: NOW)
     return decision, out.getvalue()
 
@@ -770,6 +771,7 @@ class RouteSelection(unittest.TestCase):
         env = {
             "POOL_SOURCE": "route",
             "POOL_LABELS": json.dumps(case["labels"]),
+            "POOL_ONBOARDED_LABELS": json.dumps(case["labels"]),
             "POOL_MIN_IDLE": "99",
             "GITHUB_REPOSITORY": case["repo"],
             "GITHUB_REF": case["ref"],
@@ -843,7 +845,7 @@ class DellFirstDefaults(unittest.TestCase):
         lease_id = "a" * 24
         pending = {"target": "hosted", "reason": "runner_starting", "runs_on": ["ubuntu-latest"],
                    "lease_id": lease_id, "ttl_s": 0}
-        grant = dict(pending, target="dell", reason="granted", runs_on=["self-hosted", f"lease-{lease_id}"])
+        grant = dict(pending, target="dell", reason="granted", ttl_s=120, runs_on=["self-hosted", f"lease-{lease_id}"])
         now = [0.0]
 
         def post(url, token, body, timeout):
@@ -929,3 +931,89 @@ class DellFirstDefaults(unittest.TestCase):
                 fetch = FakeApi()
                 self.assertFalse(sp.select(config, fetch).pool)
                 self.assertEqual(fetch.urls, [])
+
+
+class PoolEligibility(unittest.TestCase):
+    def assert_hosted_summary(self, decision: sp.Decision, reason: str) -> None:
+        self.assertFalse(decision.pool)
+        self.assertEqual(decision.runs_on, '"ubuntu-latest"')
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / "summary"
+            sp.publish(decision, {"GITHUB_OUTPUT": str(Path(directory) / "output"), "GITHUB_STEP_SUMMARY": str(summary)})
+            self.assertIn(f'Selected **hosted** (`"ubuntu-latest"`): {reason}', summary.read_text(encoding="utf-8"))
+
+    def test_fork_stays_hosted_even_with_eligible_labels(self):
+        with tempfile.TemporaryDirectory() as directory:
+            event = Path(directory) / "event.json"
+            event.write_text('{"pull_request":{"head":{"repo":{"full_name":"fork/FastLED"}}}}', encoding="utf-8")
+            fetch = FakeApi()
+            config = settings(event="pull_request", event_path=str(event), trusted_only="false")
+            self.assert_hosted_summary(sp.select(config, fetch), "pull request from a fork")
+            self.assertEqual(fetch.urls, [])
+
+    def test_repo_not_onboarded_skips_capacity_probe(self):
+        for labels in ("", '["self-hosted","forge-pool","another-lane"]'):
+            for source in ("signal", "github", "route", "lease"):
+                with self.subTest(onboarded_labels=labels, source=source):
+                    fetch = FakeApi()
+                    config = settings(source=source, onboarded_labels=labels, oidc_token=TOKEN, lease_job="build")
+                    self.assert_hosted_summary(sp.select(config, fetch), "repository is not onboarded")
+                    self.assertEqual(fetch.urls, [])
+
+    def test_signal_outage_and_unavailable_pool_have_distinct_reasons(self):
+        config = settings(source="signal")
+        for fetch, reason in (
+            (FakeApi(error=TimeoutError()), "runner availability probe failed (TimeoutError)"),
+            (FakeApi(error=HTTPError(STATUS_URL, 503, "unavailable", {}, None)),
+             "runner availability probe failed (HTTPError 503)"),
+            (FakeApi(status()), "not enough pool capacity"),
+        ):
+            with self.subTest(reason=reason):
+                self.assert_hosted_summary(sp.select(config, fetch), reason)
+
+    def test_stale_or_missing_reservation_ttl_uses_hosted(self):
+        lease = "a" * 24
+        grant = {"target": "dell", "reason": "granted", "lease_id": lease, "runs_on": ["self-hosted", f"lease-{lease}"]}
+        for response in (grant, dict(grant, ttl_s=0), dict(grant, ttl_s=1), dict(grant, ttl_s=True)):
+            with (
+                self.subTest(response=response),
+                patch.object(sp, "lease_post", return_value=response),
+                patch.object(sp.time, "monotonic", side_effect=[0, 0, 0, 1.1]),
+            ):
+                self.assert_hosted_summary(sp.wait_for_route("identity", {}, '"ubuntu-latest"'), "stale_reservation")
+
+    def test_group_and_label_permissions_are_checked(self):
+        pool = page(runner(1))
+        eligible = {"id": 7, "restricted_to_workflows": False, "allows_public_repositories": True}
+        for group, runners in (
+            (dict(eligible, restricted_to_workflows=True), None),
+            (dict(eligible, allows_public_repositories=False), None),
+            (eligible, page(runner(2, labels=("self-hosted", "other-pool")))),
+            (eligible, page(runner(2, busy=True))),
+        ):
+            with self.subTest(group=group, runners=runners):
+                pages = [pool, {"runner_groups": [group]}]
+                if runners is not None:
+                    pages.append(runners)
+                self.assert_hosted_summary(
+                    sp.select(settings(), FakeApi(*pages)), "no eligible runner group has enough matching pool capacity"
+                )
+
+    def test_eligible_same_repo_pr_outputs_and_summary_remain_byte_identical(self):
+        pool = page(runner(1))
+        groups = {"runner_groups": [{"id": 7, "restricted_to_workflows": False, "allows_public_repositories": True}]}
+        with tempfile.TemporaryDirectory() as directory:
+            event, output, summary = (Path(directory) / name for name in ("event.json", "out", "summary"))
+            event.write_text('{"pull_request":{"head":{"repo":{"full_name":"FastLED/FastLED"}}}}', encoding="utf-8")
+            config = settings(event="pull_request", event_path=str(event))
+            fetch = FakeApi(pool, groups, pool)
+            decision = sp.select(config, fetch)
+            sp.publish(decision, {"GITHUB_OUTPUT": str(output), "GITHUB_STEP_SUMMARY": str(summary)})
+            self.assertEqual(output.read_bytes(), b'runs-on=["self-hosted","forge-pool"]\npool=true\n')
+            self.assertEqual(
+                summary.read_bytes(),
+                b'### Runner pool selection\n\nSelected **self-hosted pool** (`["self-hosted","forge-pool"]`): '
+                b'idle pool capacity (source=github, online=1, busy=0, idle=1, required=1, room=0).\n',
+            )
+            self.assertIn("/actions/runner-groups?visible_to_repository=FastLED&", fetch.urls[1])
+            self.assertIn("/actions/runner-groups/7/runners?", fetch.urls[2])

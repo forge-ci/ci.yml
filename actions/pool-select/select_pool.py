@@ -124,6 +124,8 @@ class Settings:
     bypass_reason: str = ""
     bypass_until: str = ""
     git_ref: str = ""
+    onboarded_labels: str = ""
+    private_repository: bool = False
 
 
 @dataclass(frozen=True)
@@ -327,9 +329,13 @@ def page_runners(page: JsonValue) -> RunnersPage:
 def count_capacity(fetch: Fetch, settings: Settings, wanted: set[str]) -> Capacity:
     """Count matching online runners and how many are busy, over bounded pages."""
     base = f"{settings.api_url.rstrip('/')}/orgs/{settings.owner}/actions/runners?per_page={PER_PAGE}"
+    return count_matching_runners(fetch, base, settings.token, wanted)
+
+
+def count_matching_runners(fetch: Fetch, base: str, token: str, wanted: set[str]) -> Capacity:
     matched: dict[int, bool] = {}
     for number in range(1, MAX_PAGES + 1):
-        page = page_runners(fetch(f"{base}&page={number}", settings.token))
+        page = page_runners(fetch(f"{base}&page={number}", token))
         for runner in page.runners:
             found = matching_runner(runner, wanted)
             if found is not None:
@@ -388,7 +394,7 @@ def org_entry(document: JsonValue, owner: str) -> dict[str, JsonValue]:
         raise ProbeError("pool status reports an error for this organization")
     age, server_max = entry.get("age_s"), document.get("max_age_s")
     limit = min(STATUS_MAX_AGE_S, server_max) if type(server_max) is int else STATUS_MAX_AGE_S
-    if not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= limit:
+    if entry.get("stale") is True or not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= limit:
         raise ProbeError("pool status is stale")
     return entry
 
@@ -444,6 +450,39 @@ def signal_capacity(fetch: Fetch, settings: Settings, wanted: set[str]) -> Capac
     return Capacity(online=sum(g.online for g in matched), busy=sum(g.busy for g in matched), room=room)
 
 
+def eligible_pool_groups(fetch: Fetch, settings: Settings) -> list[int]:
+    """IDs of runner groups GitHub exposes to this repository without workflow restrictions."""
+    owner, _, repo = settings.repository.partition("/")
+    if not repo or owner.casefold() != settings.owner.casefold() or not settings.token.strip():
+        raise ProbeError("runner-group eligibility could not be verified")
+    base = f"{settings.api_url.rstrip('/')}/orgs/{quote(owner, safe='')}/actions/runner-groups"
+    document = fetch(f"{base}?visible_to_repository={quote(repo, safe='')}&per_page={PER_PAGE}", settings.token)
+    groups = document.get("runner_groups") if isinstance(document, dict) else None
+    if not isinstance(groups, list):
+        raise ProbeError("malformed runner-group eligibility response")
+    return [
+        group["id"]
+        for group in groups
+        if isinstance(group, dict)
+        and type(group.get("id")) is int
+        and group.get("restricted_to_workflows") is False
+        and (settings.private_repository or group.get("allows_public_repositories") is True)
+    ]
+
+
+def check_pool_eligibility(fetch: Fetch, settings: Settings, wanted: set[str], required: int) -> None:
+    """Confirm the configured pool labels have capacity in groups available to this repo."""
+    groups = eligible_pool_groups(fetch, settings)
+    base = f"{settings.api_url.rstrip('/')}/orgs/{quote(settings.owner, safe='')}/actions/runner-groups"
+    available = 0
+    for group in groups[:MAX_PAGES]:
+        capacity = count_matching_runners(fetch, f"{base}/{group}/runners?per_page={PER_PAGE}", settings.token, wanted)
+        available += capacity.online if settings.mode == "prefer" else capacity.idle
+        if available >= required:
+            return
+    raise ProbeError("no eligible runner group has enough matching pool capacity")
+
+
 def describe_error(error: Exception) -> str:
     """Error class and HTTP status only: messages may carry server text or secrets."""
     if isinstance(error, ProbeError):
@@ -471,6 +510,8 @@ def probe(fetch: Fetch, settings: Settings, labels: list[str], fallback: str) ->
         f"required={required}, room={capacity.room}"
     )
     if available >= required:
+        if "forge-pool" in wanted:
+            check_pool_eligibility(fetch, settings, wanted, required)
         if settings.mode == "prefer":
             what = "matching online runner (prefer mode)"
         elif capacity.idle >= required:
@@ -510,12 +551,20 @@ def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_n
     return replace(decision, note=note)
 
 
+def onboarded(settings: Settings, wanted: set[str]) -> bool:
+    return wanted == {label.casefold() for label in parse_labels(settings.onboarded_labels)}
+
+
 def probe_decision(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
     try:
         labels = parse_labels(settings.labels)
         if not labels:
             return Decision(fallback, False, "no pool labels configured")
-        if settings.source.strip().casefold() == "lease":
+        lease = settings.source.strip().casefold() == "lease"
+        wanted = {label.casefold() for label in labels}
+        if (lease or "forge-pool" in wanted) and not onboarded(settings, wanted):
+            return Decision(fallback, False, "repository is not onboarded for the requested pool labels")
+        if lease:
             return reserve_runner(settings, fetch, fallback)
         return probe(fetch, settings, labels, fallback)
     except Exception as error:  # noqa: BLE001 -- every failure falls back to hosted
@@ -569,6 +618,8 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
         labels = parse_labels(settings.labels)
         if not labels:
             return Decision(fallback, False, "no pool labels configured")
+        if not onboarded(settings, {label.casefold() for label in labels}):
+            return Decision(fallback, False, "repository is not onboarded for the requested pool labels")
         body: dict[str, JsonValue] = {
             "repo": settings.repository,
             "ref": settings.git_ref,
@@ -594,14 +645,18 @@ def wait_for_route(token: str, body: dict[str, JsonValue], fallback: str) -> Dec
     pending = None
     try:
         while (remaining := expires - time.monotonic()) > 0:
+            started = time.monotonic()
             response = lease_post(ROUTE_URL, token, body, min(API_TIMEOUT, remaining))
             decision = route_response(response)
+            lease_id = response.get("lease_id") if isinstance(response, dict) else None
             if decision.pool:
+                if not reservation_is_fresh(response, time.monotonic() - started):
+                    pending = lease_id if isinstance(lease_id, str) else pending
+                    return Decision(fallback, False, "stale_reservation")
                 pending = None
                 return decision
             if decision.reason != "runner_starting":
                 return decision
-            lease_id = response.get("lease_id") if isinstance(response, dict) else None
             # Signal includes the ID on initial dispatch and may omit it on a repeat.
             if lease_id is not None:
                 if not isinstance(lease_id, str) or not LEASE_ID.fullmatch(lease_id):
@@ -639,6 +694,11 @@ def route_response(response: JsonValue) -> Decision:
     return Decision(compact(labels), target == "dell", reason)
 
 
+def reservation_is_fresh(response: JsonValue, elapsed: float) -> bool:
+    ttl = response.get("ttl_s") if isinstance(response, dict) else None
+    return type(ttl) is int and ttl > elapsed
+
+
 def _lease_decline_reason(reason: object) -> str:
     if isinstance(reason, str) and re.fullmatch(r"[a-z0-9_]+", reason):
         return f"ledger declined the reservation ({reason})"
@@ -668,6 +728,7 @@ def reserve_runner(
     pending = None
     try:
         while (remaining := expires - clock()) > 0:
+            started = clock()
             response = post(LEDGER_URL, token, body, min(API_TIMEOUT, remaining))
             if not isinstance(response, dict):
                 raise ProbeError("invalid lease response")
@@ -678,6 +739,8 @@ def reserve_runner(
                 labels = response.get("runs_on")
                 if not pending or labels != ["self-hosted", f"lease-{pending}"]:
                     raise ProbeError("invalid reserved runner labels")
+                if not reservation_is_fresh(response, clock() - started):
+                    return Decision(fallback, False, "stale_reservation")
                 pending = None
                 return Decision(compact(labels), True, "reserved runner is online")
             reason = response.get("reason")
@@ -693,6 +756,8 @@ def settings_from_env(env: dict[str, str]) -> Settings:
     repository = env.get("GITHUB_REPOSITORY", "")
     return Settings(
         labels=env.get("POOL_LABELS", ""),
+        onboarded_labels=env.get("POOL_ONBOARDED_LABELS", ""),
+        private_repository=env.get("POOL_PRIVATE_REPOSITORY", "") == "true",
         fallback=env.get("POOL_FALLBACK", ""),
         token=env.get("POOL_TOKEN", ""),
         min_idle=env.get("POOL_MIN_IDLE", ""),
