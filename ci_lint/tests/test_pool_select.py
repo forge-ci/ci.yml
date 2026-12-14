@@ -1072,3 +1072,9 @@ class MergeQueuePriority(unittest.TestCase):
         self.assertFalse(decision.pool)
         self.assertEqual(decision.runs_on, '"ubuntu-24.04"')
         self.assertIn("TimeoutError", decision.reason)
+
+    def test_action_accepts_onboarded_labels_from_the_calling_workflow(self):
+        action = SCRIPT.with_name("action.yml").read_text(encoding="utf-8")
+        self.assertIn("  onboarded-labels:", action)
+        self.assertIn("POOL_ONBOARDED_LABELS: ${{ inputs.onboarded-labels }}", action)
+        self.assertNotIn("${{ vars.", action)

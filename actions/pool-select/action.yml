@@ -15,6 +15,10 @@ inputs:
       Empty (or '[]') means hosted.
     required: false
     default: ""
+  onboarded-labels:
+    description: Repository's configured Forge pool labels, supplied by the calling workflow.
+    required: false
+    default: ""
   fallback:
     description: Hosted runs-on value, a label string or a JSON array of labels.
     required: false
@@ -127,7 +131,7 @@ runs:
       shell: bash
       env:
         POOL_LABELS: ${{ inputs.labels }}
-        POOL_ONBOARDED_LABELS: ${{ vars.FORGE_POOL_LABELS }}
+        POOL_ONBOARDED_LABELS: ${{ inputs.onboarded-labels }}
         POOL_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
         POOL_FALLBACK: ${{ inputs.fallback }}
         POOL_TOKEN: ${{ inputs.token }}

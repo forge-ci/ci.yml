@@ -16,9 +16,9 @@ hosted again.
 Omit `source` for Dell-first routing in FastLED, forge-ci, obs-rust and
 talos-hq. Use labels that identify one Signal lane and grant the selector
 job `id-token: write`. Set a distinct `lease-job` for each downstream job.
-The requested label set must match the repository's configured
-`vars.FORGE_POOL_LABELS`. Keep `ci-full` and hosted macOS on hosted runners. If a selector supplies
-their outputs, pass the actual downstream ID (`ci-full`) or the hosted
+Pass the repository's configured `vars.FORGE_POOL_LABELS` as
+`onboarded-labels`. The requested label set must match it. Keep `ci-full` and
+hosted macOS on hosted runners. If a selector supplies their outputs, pass the actual downstream ID (`ci-full`) or the hosted
 macOS label as `fallback`. Fork PRs and `pull_request_target` stay hosted
 without calling Signal.
 
@@ -46,7 +46,8 @@ copies of the action allowlist.
 
 Onboarded forge-ci repositories can use `source: merge-queue` for jobs
 that would otherwise use the shared Dell labels. Pass the configured
-`vars.FORGE_POOL_LABELS` and the existing routing result as `fallback`.
+`vars.FORGE_POOL_LABELS` as both `labels` and `onboarded-labels`. Pass the
+existing routing result as `fallback`.
 A merge group, a push to `main`, or a same-repository pull request with
 auto-merge enabled requests `["self-hosted","forge-pool-mq"]` when a fresh
 Signal dispatcher report advertises the lane. The dispatcher can start the
@@ -198,6 +199,7 @@ jobs:
         uses: forge-ci/ci.yml/actions/pool-select@<40-hex sha>
         with:
           labels: ${{ vars.FORGE_POOL_LABELS }}   # labels that resolve to one Signal lane
+          onboarded-labels: ${{ vars.FORGE_POOL_LABELS }}
           lease-job: build
           fallback: ubuntu-latest
 
