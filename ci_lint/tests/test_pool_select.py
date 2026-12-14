@@ -1017,3 +1017,58 @@ class PoolEligibility(unittest.TestCase):
             )
             self.assertIn("/actions/runner-groups?visible_to_repository=FastLED&", fetch.urls[1])
             self.assertIn("/actions/runner-groups/7/runners?", fetch.urls[2])
+
+
+class MergeQueuePriority(unittest.TestCase):
+    labels = '["self-hosted","forge-pool"]'
+
+    def test_priority_routing_and_summary(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "event.json"
+            summary = Path(directory) / "summary"
+            for event, ref, head, auto_merge, priority_reason in (
+                ("merge_group", "refs/heads/gh-readonly-queue/main/pr-1", "", None, "merge group"),
+                ("push", "refs/heads/main", "", None, "main push"),
+                ("push", "refs/heads/feature", "", None, ""),
+                ("pull_request", "refs/pull/1/merge", "forge-ci/example", {"merge_method": "squash"}, "auto-merge PR"),
+                ("pull_request", "refs/pull/1/merge", "forge-ci/example", None, ""),
+                ("pull_request", "refs/pull/1/merge", "fork/example", {"merge_method": "squash"}, ""),
+            ):
+                with self.subTest(event=event, ref=ref, head=head, auto_merge=auto_merge):
+                    path.write_text(json.dumps({"pull_request": {
+                        "head": {"repo": {"full_name": head}}, "auto_merge": auto_merge,
+                    }}), encoding="utf-8")
+                    config = settings(source="merge-queue", event=event, git_ref=ref, event_path=str(path),
+                                      owner="forge-ci", repository="forge-ci/example", labels=self.labels,
+                                      fallback=self.labels)
+                    fetch = FakeApi(self.pool_status())
+                    decision = sp.select(config, fetch)
+                    if priority_reason:
+                        self.assertTrue(decision.pool)
+                        self.assertEqual(json.loads(decision.runs_on), ["self-hosted", "forge-pool-mq"])
+                        self.assertIn(priority_reason, decision.reason)
+                        sp.publish(decision, {"GITHUB_STEP_SUMMARY": str(summary),
+                                              "GITHUB_OUTPUT": str(Path(directory) / "output")})
+                        self.assertIn(priority_reason, summary.read_text(encoding="utf-8"))
+                    else:
+                        expected = '"ubuntu-latest"' if head == "fork/example" else self.labels
+                        self.assertEqual(decision.runs_on, expected)
+                        self.assertEqual(fetch.urls, [])
+
+    @staticmethod
+    def pool_status():
+        return {
+            "schema": "forge-ci.pool-status", "version": 1, "max_age_s": 30,
+            "orgs": {"forge-ci": {"state": "ok", "age_s": 1, "dispatcher": {"state": "ok", "hosts": [
+                {"lane": "forge-ci", "age_s": 1, "max": 8, "spare": 0,
+                 "merge_queue_labels": ["forge-pool-mq"]},
+            ]}}},
+        }
+
+    def test_signal_outage_keeps_existing_fallback(self):
+        config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
+                          repository="forge-ci/example", labels=self.labels, fallback="ubuntu-24.04")
+        decision = sp.select(config, FakeApi(error=TimeoutError()))
+        self.assertFalse(decision.pool)
+        self.assertEqual(decision.runs_on, '"ubuntu-24.04"')
+        self.assertIn("TimeoutError", decision.reason)

@@ -35,6 +35,8 @@ inputs:
       token. 'github': list the org's runners with token (no token: hosted).
       'route': use Signal's routing decision with GitHub OIDC.
       'lease': reserve a runner with GitHub OIDC before committing to it.
+      'merge-queue': select the advertised forge-ci priority lane for eligible
+      events, using the supplied fallback for normal routing.
     required: false
     default: ""
   lease-class:
