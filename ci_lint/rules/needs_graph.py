@@ -26,8 +26,9 @@ by job name:
   `ci-lint cache janitor`, which GEN-022 requires to wait on every job
   (see ci_lint/rules/merge_queue.py).
 
-Not a finding: any other `needs.<X>.` use (`result`, other outputs), a
-non-Linux or dynamic `runs-on`, or a job that downloads an artifact.
+Not a finding: any other `needs.<X>.` use (`result`, other outputs), an
+expression that serializes every dependency with `toJSON(needs)`, a non-Linux
+or dynamic `runs-on`, or a job that downloads an artifact.
 
 GEN-025 (zackees/ci.yml#86): a trailing aggregate/sentinel job adds a
 runner-queue hop. A job is an aggregate when nothing `needs:` it, it `needs:`
@@ -54,6 +55,9 @@ from ci_lint.yaml_io import LoadStatus, YamlValue
 
 _NEEDS_REF = re.compile(r"needs\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_.-]+)")
 _DETERMINISTIC = re.compile(r"outputs\.(mode|sha|ref)$")
+_EXPRESSION_STRING = r"'(?:[^']|'')*'"
+_INTERPOLATION = re.compile(r"\$\{\{((?:" + _EXPRESSION_STRING + r"|[^'}]|}(?!}))*?)\}\}")
+_NEEDS_JSON_TOKEN = re.compile(_EXPRESSION_STRING + r"|(?P<call>\btoJSON\s*\(\s*needs\s*\))", re.I)
 _AGG_NEEDS = re.compile(r"needs\.[A-Za-z0-9_*-]+\.result|toJSON\(\s*needs\s*\)|contains\(\s*needs\b", re.I)
 _GATE_CMD = re.compile(r"ci[-_]lint\s+gate\b")
 _CACHE_MAINT = re.compile(r"\bcache[\"',\s]+(?:preprune|janitor|trim)\b")
@@ -124,11 +128,32 @@ def _command_text(job: dict[str, YamlValue], repo_root: Path | None) -> str:
     return "\n".join(parts)
 
 
+def _serializes_needs(expression: str) -> bool:
+    # Match quoted literals as tokens so their contents cannot look like calls.
+    return any(token["call"] is not None for token in _NEEDS_JSON_TOKEN.finditer(expression))
+
+
+def _interpolates_needs(value: YamlValue) -> bool:
+    if isinstance(value, dict):
+        return any(_interpolates_needs(item) for item in value.values())
+    if isinstance(value, list):
+        return any(_interpolates_needs(item) for item in value)
+    return isinstance(value, str) and any(
+        _serializes_needs(expression[1]) for expression in _INTERPOLATION.finditer(value)
+    )
+
+
 def _exempt_job(job: dict[str, YamlValue], repo_root: Path | None) -> bool:
-    """Not Linux, downloads an artifact, or shape (b): GEN-022's end-of-queue janitor needs every job."""
+    """Exempt jobs that consume the whole needs context or match a job-wide exception."""
     if not _is_linux(job) or _downloads_artifact(job):
         return True
-    return _JANITOR.search(_command_text(job, repo_root)) is not None
+    # An if condition is evaluated as an expression even without the ${{ }} wrapper.
+    conditions = (job.get("if"), *(step.get("if") for step in steps_of(job)))
+    return (
+        any(isinstance(condition, str) and _serializes_needs(condition) for condition in conditions)
+        or _interpolates_needs(job)
+        or _JANITOR.search(_command_text(job, repo_root)) is not None
+    )
 
 
 def _prune_ordered(job: dict[str, YamlValue], upstream: dict[str, YamlValue] | None, repo_root: Path | None) -> bool:
