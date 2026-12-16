@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 
+import re
 import unittest
 import unittest.mock
 from dataclasses import replace
@@ -27,7 +28,7 @@ from ci_lint.rules.cache_static import (
     check_cache_038,
     parse_size,
 )
-from ci_lint.schema import CachePromote, load_ci_toml
+from ci_lint.schema import CachePromote, LoadResult, load_ci_toml
 from ci_lint.tests.helpers import fixture, requires_yaml_tooling
 
 
@@ -847,6 +848,42 @@ class SetupUvImpliedSaveGateTest(unittest.TestCase):
 
 
 class PrBudgetDerivedTest(unittest.TestCase):
+    def _load_pr_settings(self, settings: str) -> LoadResult:
+        example = (fixture("CACHE-003", "green") / "ci.toml").read_text(encoding="utf-8")
+        declaration = f'pr = {{ trim = "on-close", {settings} }}'
+        return load_ci_toml_text(re.sub(r"^pr\s*=.*$", declaration, example, flags=re.MULTILINE))
+
+    def test_parser_accepts_omitted_budgets_it_can_derive(self) -> None:
+        for settings, expected_bytes in (
+            ('mode = "none", max-per-pr = "0MB"', 0),
+            ('mode = "delta", max-per-pr = "10MB", expected-open-prs = 3', 30 * 1024**2),
+            ('mode = "delta", max-per-pr = "10MB", expected-open-prs = 0', 0),
+            ('mode = "delta", max-per-pr = "10MB", expected-open-prs = 3, budget = "15MB"', 15 * 1024**2),
+        ):
+            with self.subTest(settings=settings):
+                loaded = self._load_pr_settings(settings)
+                self.assertEqual([], loaded.findings)
+                assert loaded.ci is not None
+                self.assertEqual(expected_bytes, cache_static.pr_budget_bytes(loaded.ci))
+
+    def test_parser_requires_a_budget_when_it_cannot_derive_one(self) -> None:
+        for settings in (
+            'mode = "delta", max-per-pr = "10MB"',
+            'mode = "delta", max-per-pr = "10MB", expected-open-prs = -1',
+            'mode = "delta", max-per-pr = "unknown", expected-open-prs = 3',
+        ):
+            with self.subTest(settings=settings):
+                loaded = self._load_pr_settings(settings)
+                self.assertTrue(
+                    any(
+                        finding.rule == "CT-002" and "missing required key 'cache.pr.budget'" in finding.message
+                        for finding in loaded.findings
+                    ),
+                    loaded.findings,
+                )
+                assert loaded.ci is not None
+                self.assertIsNone(cache_static.pr_budget_bytes(loaded.ci))
+
     def _ci(self, **pr):
         repo = fixture("CACHE-003", "green")
         ci = load_ci_toml(repo).ci

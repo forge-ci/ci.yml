@@ -841,9 +841,12 @@ def _parse_cache(root: Cursor) -> CacheConfig:
         mode = psub.str_("mode") or ""
         families = psub.list_str("families", required=False)
         max_per_pr = psub.str_("max-per-pr") or ""
-        pr_budget = psub.str_("budget") or ""
-        trim = psub.str_("trim") or ""
         expected_open_prs = psub.int_("expected-open-prs", required=False, default=None)
+        has_budget_inputs = (
+            expected_open_prs is not None and expected_open_prs >= 0 and SIZE_RE.fullmatch(max_per_pr) is not None
+        )
+        pr_budget = psub.str_("budget", required=mode != "none" and not has_budget_inputs) or ""
+        trim = psub.str_("trim") or ""
         measured_largest_delta = psub.str_("measured-largest-delta", required=False, default=None)
         psub.finish()
         pr = PrCache(
