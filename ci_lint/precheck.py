@@ -51,6 +51,7 @@ from ci_lint.rules.release_recompute import check_rel_007
 from ci_lint.rules.release_symbols import check_rel_009
 from ci_lint.rules.release_channels import check_rel_010
 from ci_lint.rules.release_forge_cache import check_rel_012
+from ci_lint.rules.npm_publish import check_rel_013
 from ci_lint.rules.release_sdist_gate import check_rel_011
 from ci_lint.rules.host_sweeps import check_gen_030
 from ci_lint.rules.pool_select_policy import check_gen_034
@@ -162,7 +163,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "RUST-025", "RUST-027", "CACHE-001", "CACHE-002", "CACHE-007", "CACHE-009",
     "CACHE-010", "CACHE-013", "CACHE-018", "CACHE-024", "CACHE-025", "CACHE-033",
     "CACHE-037", "CACHE-038", "CACHE-039", "GATE-001", "GATE-002", "GATE-012",
-    "ACT-002", "ACT-003", "PKG-011", "REL-006", "REL-007", "REL-009", "REL-010", "REL-011", "REL-012",
+    "ACT-002", "ACT-003", "PKG-011", "REL-006", "REL-007", "REL-009", "REL-010", "REL-011", "REL-012", "REL-013",
     "TEST-003", "CPP-001", "GHAPI-001",
 )
 YAML_TOOLING_RULE = "PRECHECK-YAML"
@@ -306,6 +307,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rel_010(repo_root))
         all_findings.extend(check_rel_011(repo_root))
         all_findings.extend(check_rel_012(repo_root))
+        all_findings.extend(check_rel_013(repo_root))
         all_findings.extend(check_gen_023(repo_root))
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))

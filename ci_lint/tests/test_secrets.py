@@ -77,7 +77,9 @@ class SecretsFixtureTest(unittest.TestCase):
         """ci.yml#134: 'id-token: write' is allowed on the 'publish' job in
         [publish].pypi.environment (not a hard-coded 'pypi'), and on an
         [allow].permissions-listed job that exchanges it through
-        rust-lang/crates-io-auth-action (crates.io trusted publishing)."""
+        rust-lang/crates-io-auth-action (crates.io trusted publishing), and
+        (ci.yml#666, REL-013) on an npm trusted-publishing job under an
+        environment; the same npm job with no environment is still SEC-002."""
 
         repo = fixture("SEC-002", "green-oidc-publishers")
         ci = load_ci_toml(repo).ci
@@ -87,9 +89,10 @@ class SecretsFixtureTest(unittest.TestCase):
         repo = fixture("SEC-002", "red-oidc-publishers")
         ci = load_ci_toml(repo).ci
         messages = [f.message for f in check_sec_002(ci, repo) if f.rule == "SEC-002"]
-        self.assertEqual(2, len(messages), msg=messages)
+        self.assertEqual(3, len(messages), msg=messages)
         self.assertTrue(any("jobs.publish." in m for m in messages), msg=messages)
         self.assertTrue(any("jobs.publish-crates." in m for m in messages), msg=messages)
+        self.assertTrue(any("jobs.publish-npm." in m for m in messages), msg=messages)
 
     @requires_yaml_tooling
     def test_sec_002_actions_read_is_free_everywhere(self) -> None:
