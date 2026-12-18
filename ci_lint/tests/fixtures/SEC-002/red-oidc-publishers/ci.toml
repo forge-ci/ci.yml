@@ -90,7 +90,7 @@ tools             = ["soldr", "uv", "python3", "yq", "git"]
 secrets           = []
 platform-selector = "crates/private/demo-platform/src/lib.rs"
 platform-code     = ["crates/private/demo-platform/src/platforms/**"]
-permissions       = { "actions: write" = ["cache-maint"], "id-token: write" = ["publish", "publish-crates"] }
+permissions       = { "actions: write" = ["cache-maint"], "id-token: write" = ["publish", "publish-crates", "publish-npm"] }
 
 [publish]
 pypi = { auth = "oidc", environment = "release", mode = "mock" }

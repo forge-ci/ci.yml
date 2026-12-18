@@ -16,7 +16,8 @@ unless the job's id is listed for that exact grant in `ci.toml`'s new
 `[allow].permissions` table. `id-token: write` additionally must sit on an
 OIDC publisher -- the `publish` job in `[publish].pypi.environment`, or a
 crates.io trusted-publishing job running rust-lang/crates-io-auth-action
-under an `environment:` (ci.yml#134) -- being allowlisted in
+or an npm trusted-publishing job (REL-013, ci.yml#666) under an
+`environment:` (ci.yml#134) -- being allowlisted in
 `[allow].permissions` does not waive that second constraint.
 """
 
@@ -28,6 +29,7 @@ import re
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
+from ci_lint.rules.npm_publish import is_publishing_job
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import as_dict, jobs_of, load_composite_actions, load_workflows
 from ci_lint.yaml_io import LoadStatus, YamlValue
@@ -195,7 +197,9 @@ def _is_oidc_publisher(
     """ci.yml#134 / #597: `id-token: write` is allowed on:
     - the PyPI `publish` job in `[publish].pypi.environment`,
     - a crates.io trusted publisher running `rust-lang/crates-io-auth-action`
-      inside a deployment environment, or
+      inside a deployment environment,
+    - an npm trusted publisher (a REL-013 publishing job, `npm publish` or
+      `forge-ci/ci.yml/actions/npm-publish`) inside a deployment environment, or
     - a first-party OIDC Sigstore CI attestation job invoking `prooft` or
       `actions/attest*` (no release environment required).
     Either way the job must still be listed in `[allow].permissions`."""
@@ -203,6 +207,8 @@ def _is_oidc_publisher(
     if job_id == "publish" and env_name == _pypi_environment(ci):
         return True
     if isinstance(env_name, str) and bool(env_name) and _uses_action(job, CRATES_IO_AUTH_ACTION):
+        return True
+    if isinstance(env_name, str) and bool(env_name) and is_publishing_job(job):
         return True
     return _is_oidc_attestation_job(job)
 
@@ -261,11 +267,12 @@ def _job_permission_findings(
                     path=path,
                     message=f"{loc}.id-token = 'write' is only allowed on an OIDC publisher or CI attestation job: "
                     f"the 'publish' job with 'environment: {pypi_env}' ([publish].pypi.environment), a job that "
-                    f"exchanges the token via {CRATES_IO_AUTH_ACTION} inside a deployment environment, or a job "
+                    f"exchanges the token via {CRATES_IO_AUTH_ACTION} or publishes to npm (REL-013) inside a "
+                    "deployment environment, or a job "
                     f"invoking `prooft` / `actions/attest*` (job '{job_id}' has environment={env_name!r})",
                     fix="remove 'id-token: write' here; mint OIDC tokens only in 'publish' with "
                     f"'environment: {pypi_env}', a crates.io trusted-publishing job running {CRATES_IO_AUTH_ACTION} "
-                    "under an 'environment:', or a declared CI attestation job invoking `prooft` / `actions/attest*`",
+                    "or an npm trusted-publishing job under an 'environment:', or a declared CI attestation job invoking `prooft` / `actions/attest*`",
                 )
             )
     return findings

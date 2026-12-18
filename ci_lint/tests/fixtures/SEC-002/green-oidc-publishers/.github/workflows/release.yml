@@ -26,3 +26,14 @@ jobs:
       - uses: rust-lang/crates-io-auth-action@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # v1.0.1
         id: auth
       - run: soldr cargo publish --locked
+  publish-npm:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: forge-ci/ci.yml/actions/npm-publish@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        with:
+          package: dist/demo-1.0.0.tgz

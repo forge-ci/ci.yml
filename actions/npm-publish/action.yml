@@ -1,0 +1,52 @@
+name: npm publish (OIDC trusted publishing)
+description: >-
+  Publish one npm package from a GitHub-hosted runner with OIDC trusted
+  publishing and provenance (REL-013). Pins the public registry on every npm
+  call, skips a version that is already published, fails fast on a
+  self-hosted runner or a job without id-token: write, prints the
+  trusted-publisher identity when the OIDC exchange fails, and waits until
+  the registry serves the new version. The calling job needs
+  `permissions: id-token: write` and a literal GitHub-hosted `runs-on`.
+inputs:
+  package:
+    description: Package directory (containing package.json) or a prebuilt .tgz from `npm pack`.
+    required: true
+  dist-tag:
+    description: npm dist-tag to publish under.
+    required: false
+    default: latest
+  access:
+    description: npm access level (`public` or `restricted`).
+    required: false
+    default: public
+  npm-version:
+    description: npm version to install before publishing; trusted publishing needs >= 11.5.1.
+    required: false
+    default: "11.12.1"
+  environment:
+    description: >-
+      The calling job's deployment environment name, if any. Only used to
+      print the trusted-publisher identity when the OIDC exchange fails.
+    required: false
+    default: ""
+runs:
+  using: composite
+  steps:
+    # No registry-url: setup-node would write a placeholder NODE_AUTH_TOKEN that npm sends instead of OIDC.
+    - name: Set up Node.js
+      uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      with:
+        node-version: "24"
+    - name: Install pinned npm
+      shell: bash
+      env:
+        NPM_PUBLISH_NPM_VERSION: ${{ inputs.npm-version }}
+      run: npm install --global "npm@${NPM_PUBLISH_NPM_VERSION}" --registry https://registry.npmjs.org/
+    - name: Publish to npm
+      shell: bash
+      env:
+        NPM_PUBLISH_PACKAGE: ${{ inputs.package }}
+        NPM_PUBLISH_DIST_TAG: ${{ inputs.dist-tag }}
+        NPM_PUBLISH_ACCESS: ${{ inputs.access }}
+        NPM_PUBLISH_ENVIRONMENT: ${{ inputs.environment }}
+      run: python3 "${GITHUB_ACTION_PATH}/npm_publish.py"
