@@ -545,6 +545,36 @@ class SignalSource(unittest.TestCase):
                 self.assertIn("room=0", decision.reason)
                 self.assertNotIn("::warning::", out, "a bad dispatcher entry is no room, not an error")
 
+    def test_drain_overrides_positive_spare_and_retiring_idle(self) -> None:
+        labels = '["self-hosted","forge-pool","obs-ubuntu-2604"]'
+        for reason in ("drain", "draining", "drained"):
+            lane = {**self._lane(4), "hold": {"reason": reason}}
+            for count_room in ("true", "false"):
+                with self.subTest(reason=reason, count_room=count_room):
+                    idle = group([name.upper() for name in lane["labels"]], 1, 0)
+                    doc = self._with_dispatcher(lane, groups=(idle,))
+                    cfg = signal(owner="obs-rust", labels=labels, count_room=count_room)
+                    self.assertFalse(run(cfg, FakeApi(doc))[0].pool)
+
+    def test_drain_does_not_remove_peer_room_or_ambiguous_idle(self) -> None:
+        labels = '["self-hosted","forge-pool","obs-ubuntu-2604"]'
+        drained = {**self._lane(4), "hold": {"reason": "drain"}}
+        peer = self._lane(1, host="dell-jw22zc3")
+        groups = (group(peer["labels"], 1, 0), group(json.loads(labels), 1, 0))
+        doc = self._with_dispatcher(drained, peer, groups=groups)
+        for minimum, expected in ((3, True), (4, False)):
+            cfg = signal(owner="obs-rust", labels=labels, min_idle=str(minimum))
+            self.assertEqual(run(cfg, FakeApi(doc))[0].pool, expected)
+
+    def test_drain_requires_unambiguous_fresh_match_to_ignore_idle(self) -> None:
+        lane = self._lane(0)
+        drained = {**lane, "hold": {"reason": "drain"}}
+        idle = group(lane["labels"], 1, 0)
+        cfg = signal(owner="obs-rust", labels='["self-hosted","forge-pool","obs-ubuntu-2604"]')
+        for reports in ((drained, lane), ({**drained, "age_s": 181},), ({**drained, "host": None},)):
+            doc = self._with_dispatcher(*reports, groups=(idle,))
+            self.assertTrue(run(cfg, FakeApi(doc))[0].pool)
+
     def test_room_and_idle_add_up_for_min_idle(self) -> None:
         labels = '["self-hosted","forge-pool","obs-ubuntu-2604"]'
         idle = group(["self-hosted", "forge-pool", "dell-fsx3mn2", "obs-ubuntu-2604"], 1, 0)

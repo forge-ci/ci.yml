@@ -409,17 +409,26 @@ def org_status(document: JsonValue, owner: str) -> list[StatusGroup]:
     return [status_group(group) for group in groups]
 
 
-def dispatcher_room(entry: dict[str, JsonValue], wanted: set[str]) -> int:
-    """`spare` of every fresh dispatcher lane carrying all wanted labels.
+def is_drained(host: dict[str, JsonValue]) -> bool:
+    hold = host.get("hold")
+    return isinstance(hold, dict) and hold.get("reason") in ("drain", "drained", "draining")
 
-    Lenient: a missing, null or malformed `dispatcher` (or host entry) adds no
-    room, it never fails the selection; idle runners still count.
-    """
+
+@dataclass(frozen=True)
+class DispatcherLane:
+    host: str
+    labels: frozenset[str]
+    spare: int
+    drained: bool
+
+
+def dispatcher_lanes(entry: dict[str, JsonValue]) -> list[DispatcherLane]:
+    """Ignore missing, malformed or stale reports without failing the probe."""
     disp = entry.get("dispatcher")
     hosts = disp.get("hosts") if isinstance(disp, dict) else None
     if not isinstance(hosts, list):
-        return 0
-    room = 0
+        return []
+    lanes: list[DispatcherLane] = []
     for host in hosts:
         if not isinstance(host, dict):
             continue
@@ -430,9 +439,23 @@ def dispatcher_room(entry: dict[str, JsonValue], wanted: set[str]) -> int:
             continue
         if not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= DISPATCHER_MAX_AGE_S:
             continue
-        if wanted.issubset({str(label).casefold() for label in labels}):
-            room += spare
-    return room
+        name = host.get("host")
+        lanes.append(
+            DispatcherLane(
+                name.casefold() if isinstance(name, str) else "",
+                frozenset(str(label).casefold() for label in labels),
+                spare,
+                is_drained(host),
+            )
+        )
+    return lanes
+
+
+def retiring(group: StatusGroup, lanes: list[DispatcherLane]) -> bool:
+    # Runner counts are grouped by labels, not linked to a dispatcher. Require
+    # the host label and full lane signature; never veto a shared eligible match.
+    matches = [lane for lane in lanes if lane.host and lane.host in group.labels and lane.labels <= group.labels]
+    return bool(matches) and all(lane.drained for lane in matches)
 
 
 def counts_room(raw: str) -> bool:
@@ -447,8 +470,13 @@ def signal_capacity(fetch: Fetch, settings: Settings, wanted: set[str]) -> Capac
     groups = entry.get("runners")
     if not isinstance(groups, list):
         raise ProbeError("malformed pool status")
-    matched = [g for g in (status_group(group) for group in groups) if wanted.issubset(g.labels)]
-    room = dispatcher_room(entry, wanted) if counts_room(settings.count_room) else 0
+    lanes = [lane for lane in dispatcher_lanes(entry) if wanted <= lane.labels]
+    matched = [
+        g for g in (status_group(group) for group in groups) if wanted.issubset(g.labels) and not retiring(g, lanes)
+    ]
+    room = 0
+    if counts_room(settings.count_room):
+        room = sum(lane.spare for lane in lanes if not lane.drained)
     return Capacity(online=sum(g.online for g in matched), busy=sum(g.busy for g in matched), room=room)
 
 
@@ -582,8 +610,8 @@ def merge_queue_host(host: JsonValue) -> bool:
         return False
     if type(maximum) is not int or maximum <= 0:
         return False
-    labels, hold = host.get("merge_queue_labels"), host.get("hold")
-    if isinstance(hold, dict) and hold.get("reason") in ("drain", "drained", "draining"):
+    labels = host.get("merge_queue_labels")
+    if is_drained(host):
         return False
     return isinstance(labels, list) and FORGE_MQ_LABEL in labels
 
