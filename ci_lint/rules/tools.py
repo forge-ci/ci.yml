@@ -1062,7 +1062,7 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
 # repo that actually builds Rust: a `pyproject.toml` with a `[build-system]`
 # table, or a `Cargo.toml` with a `[workspace]` table.
 
-ACCEPTED_UV_FLAGS: frozenset[str] = frozenset({"--no-project", "--no-sync", "--script"})
+ACCEPTED_UV_FLAGS: frozenset[str] = frozenset({"--no-project", "--no-sync", "--no-install-project", "--script"})
 UV_SHEBANG_RE = re.compile(r"^#!\s*/usr/bin/env\s+-S\s+uv\s+(run|sync)\b(.*)$")
 
 
@@ -1105,7 +1105,8 @@ def _tool_003_finding(kind: str, path: str | None, line: int | None, loc: str) -
         message=f"{loc}: bare 'uv {kind}' syncs the project first -- in a Rust repo that is a hidden "
         "PEP 517 rebuild of the Rust package running inside this step (ci.yml#16/#50)",
         fix=f"add '--no-project' (pure tooling, no project sync), '--no-sync' (venv already synced by "
-        f"an earlier step), or '--script' to this 'uv {kind}' at {loc}; or set job-level "
+        f"an earlier step), '--no-install-project' (sync dependencies without building the project), "
+        f"or '--script' to this 'uv {kind}' at {loc}; or set job-level "
         "'env: UV_NO_SYNC: \"1\"' so every step's uv invocation skips the sync",
     )
 
@@ -1210,8 +1211,8 @@ def check_tool_003_shebangs(repo_root: Path) -> list[Finding]:
                 line=1,
                 message=f"{rel}:1: shebang '#!/usr/bin/env -S uv {kind}' syncs the project first -- in "
                 "a Rust repo that is a hidden PEP 517 rebuild of the Rust package (ci.yml#16/#50)",
-                fix=f"add '--no-project', '--no-sync', or '--script' to the shebang's 'uv {kind}' in "
-                f"{rel}",
+                fix=f"add '--no-project', '--no-sync', '--no-install-project', or '--script' to the "
+                f"shebang's 'uv {kind}' in {rel}",
             )
         )
     return findings

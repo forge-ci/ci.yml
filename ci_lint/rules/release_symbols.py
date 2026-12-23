@@ -26,7 +26,11 @@ _ARCHIVE = re.compile(r"\.(?:tar\.(?:zst|gz|xz)|tgz|zip|deb|rpm)$", re.I)
 _SYMBOLS = re.compile(
     r"(?:[-_.](?:debug-)?symbols\.(?:tar\.(?:zst|gz|xz)|tgz|zip)|\.debug|\.pdb|\.dsym\.(?:zip|tar\.zst))$", re.I
 )
-_NON_RELEASE_ASSET = re.compile(r"(?:^|[/_.-])(?:tests|docs|nextest)\.(?:tar\.|zip|tgz)")
+_NON_RELEASE_ASSET = re.compile(
+    r"(?:(?:^|[/_.-])(?:tests|docs|nextest)\.(?:tar\.|zip|tgz)"
+    r"|(?:^|/)(?:logs|bundle-archive|(?:[\w-]+-)?debuginfo)(?:/|$))",
+    re.I,
+)
 _EXPR = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
 _SCRIPT = re.compile(r"(?<![\w/.-])((?:\./)?(?:ci|\.github/scripts)/[\w./-]+\.py)\b")
 _MATRIX_GUARD = re.compile(

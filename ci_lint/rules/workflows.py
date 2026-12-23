@@ -1156,6 +1156,21 @@ def _is_conditionally_skipped(job: dict[str, YamlValue]) -> bool:
 
 
 _STATUS_FUNCTION = re.compile(r"\b(?:always|cancelled|failure)\s*\(\s*\)")
+_STATUS_ONLY_RE = re.compile(r"!?\s*\b(?:always|cancelled|failure|success)\s*\(\s*\)")
+
+
+@dataclass(frozen=True)
+class _Wf004Job:
+    needs: tuple[str, ...]
+    overrides_success: bool
+    event_restricted: bool
+    gated: bool
+
+
+@dataclass(frozen=True)
+class _Wf004Blocking:
+    event_restricted: tuple[str, ...]
+    transitive_gated: tuple[str, ...]
 
 
 def _overrides_implicit_success(condition: YamlValue) -> bool:
@@ -1168,39 +1183,120 @@ def _overrides_implicit_success(condition: YamlValue) -> bool:
     return isinstance(condition, str) and _STATUS_FUNCTION.search(condition) is not None
 
 
+def _is_gated_job(job: dict[str, YamlValue]) -> bool:
+    """True when this job carries a conditional `if:` that can skip it."""
+
+    condition = job.get("if")
+    if condition is False:
+        return True
+    if not isinstance(condition, str):
+        return False
+    expr = condition.strip().removeprefix("${{").removesuffix("}}").strip()
+    if not expr or expr.lower() == "true":
+        return False
+    reduced = _STATUS_ONLY_RE.sub("", expr)
+    reduced = re.sub(r"[\s()&|]+", "", reduced)
+    return bool(reduced)
+
+
+def _ancestors_of(jobs: dict[str, _Wf004Job], start: tuple[str, ...]) -> set[str]:
+    visited: set[str] = set()
+    stack = list(start)
+    while stack:
+        cur = stack.pop()
+        if cur in visited:
+            continue
+        visited.add(cur)
+        parent = jobs.get(cur)
+        if parent is not None:
+            stack.extend(parent.needs)
+    return visited
+
+
+def _wf_004_blocking(jobs: dict[str, _Wf004Job], jid: str, job: _Wf004Job) -> _Wf004Blocking:
+    direct = job.needs
+    direct_set = set(direct)
+    all_ancestors = _ancestors_of(jobs, direct) - {jid}
+    event_blocking = tuple(sorted(a for a in all_ancestors if a in jobs and jobs[a].event_restricted))
+    # A direct need with a status function can succeed even when one of its own
+    # gated ancestors skipped; without a status function here, GitHub's implicit
+    # `success()` still skips `jid` (forge-ci/ci.yml#669).
+    bridged_needs = tuple(d for d in direct if d in jobs and jobs[d].overrides_success)
+    bridged_ancestors = _ancestors_of(jobs, bridged_needs) - direct_set - {jid}
+    event_set = set(event_blocking)
+    transitive_gated = tuple(
+        sorted(a for a in bridged_ancestors if a in jobs and jobs[a].gated and a not in event_set)
+    )
+    return _Wf004Blocking(event_restricted=event_blocking, transitive_gated=transitive_gated)
+
+
+def _format_job_list(names: tuple[str, ...], limit: int = 5) -> str:
+    shown = ", ".join(repr(n) for n in names[:limit])
+    if len(names) > limit:
+        shown += f", ... (+{len(names) - limit} more)"
+    return shown
+
+
+def _wf_004_finding(wf_path: str, jid: str, blocking: _Wf004Blocking) -> Finding:
+    if blocking.event_restricted:
+        return Finding(
+            rule="WF-004",
+            status=Status.NEEDS_REVIEW,
+            path=wf_path,
+            message=(
+                f"job '{jid}' needs {_format_job_list(blocking.event_restricted)}, which "
+                "is gated on the event, so it is SKIPPED on other events -- and a "
+                "skipped `needs:` skips this job too, whatever this job's own `if:` "
+                "says, unless that `if:` calls a status function (`always()`, "
+                "`!cancelled()`, `cancelled()` or `failure()`); this one has none."
+            ),
+            fix=(
+                "if this job must still run when the dependency is skipped, use "
+                "`if: !cancelled() && !failure() && <existing condition>`. If skipping "
+                "is intended, say so in a comment -- a skipped required check reads "
+                "as green-adjacent to anything that inspects only conclusions"
+            ),
+        )
+    return Finding(
+        rule="WF-004",
+        status=Status.NEEDS_REVIEW,
+        path=wf_path,
+        message=(
+            f"job '{jid}' has gated transitive ancestor(s) {_format_job_list(blocking.transitive_gated)} "
+            "behind a status-function dependency, so if an ancestor is SKIPPED, GitHub's implicit "
+            f"`success()` still skips '{jid}' even when its direct `needs:` succeed, unless its `if:` "
+            "calls a status function (`always()`, `!cancelled()`, `cancelled()` or `failure()`); "
+            "this one has none (forge-ci/ci.yml#669)."
+        ),
+        fix=(
+            "add an explicit guard such as `if: always() && !cancelled() && "
+            "needs.<direct>.result == 'success'` (plus any existing condition) so this job follows "
+            "its direct `needs:` without inheriting an unrelated ancestor skip"
+        ),
+    )
+
+
 def check_wf_004(workflows: list[ParsedYamlFile]) -> list[Finding]:
     findings: list[Finding] = []
     for wf in workflows:
         if wf.status != LoadStatus.OK:
             continue
-        jobs = jobs_of(as_dict(wf.document))
-        restricted = {jid for jid, job in jobs.items() if _is_conditionally_skipped(job)}
-        if not restricted:
-            continue
-        for jid, job in jobs.items():
-            blocking = [n for n in _needs_of(job) if n in restricted]
-            if not blocking:
-                continue
-            if _overrides_implicit_success(job.get("if")):
-                continue
-            findings.append(
-                Finding(
-                    rule="WF-004",
-                    status=Status.NEEDS_REVIEW,
-                    path=wf.path,
-                    message=(
-                        f"job '{jid}' needs {', '.join(repr(b) for b in blocking)}, which "
-                        "is gated on the event, so it is SKIPPED on other events -- and a "
-                        "skipped `needs:` skips this job too, whatever this job's own `if:` "
-                        "says, unless that `if:` calls a status function (`always()`, "
-                        "`!cancelled()`, `cancelled()` or `failure()`); this one has none."
-                    ),
-                    fix=(
-                        "if this job must still run when the dependency is skipped, use "
-                        "`if: !cancelled() && !failure() && <existing condition>`. If skipping "
-                        "is intended, say so in a comment -- a skipped required check reads "
-                        "as green-adjacent to anything that inspects only conclusions"
-                    ),
-                )
+        raw_jobs = jobs_of(as_dict(wf.document))
+        job_info = {
+            jid: _Wf004Job(
+                needs=_needs_of(job),
+                overrides_success=_overrides_implicit_success(job.get("if")),
+                event_restricted=_is_conditionally_skipped(job),
+                gated=_is_gated_job(job),
             )
+            for jid, job in raw_jobs.items()
+        }
+        if not any(info.event_restricted or info.gated for info in job_info.values()):
+            continue
+        for jid, info in job_info.items():
+            if info.overrides_success:
+                continue
+            blocking = _wf_004_blocking(job_info, jid, info)
+            if blocking.event_restricted or blocking.transitive_gated:
+                findings.append(_wf_004_finding(wf.path, jid, blocking))
     return findings

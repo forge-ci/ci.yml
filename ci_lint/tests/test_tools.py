@@ -103,6 +103,56 @@ class ToolFixtureTest(unittest.TestCase):
         self.assertEqual([], check_tool_003(fixture("TOOL-003", "green-python")))
         self.assertEqual([], check_tool_003(fixture("TOOL-003", "green-shebang")))
 
+    def test_tool_003_no_install_project_is_accepted(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(
+                "on: [pull_request]\n"
+                "jobs:\n"
+                "  check:\n"
+                "    runs-on: ubuntu-24.04\n"
+                "    steps:\n"
+                "      - run: uv sync --no-install-project --locked\n"
+                "      - run: uv run --no-install-project pytest\n",
+                encoding="utf-8",
+            )
+            ci_dir = root / "ci"
+            ci_dir.mkdir()
+            (ci_dir / "prep.py").write_text(
+                "import subprocess\n"
+                "subprocess.run(['uv', 'sync', '--no-install-project'])\n"
+                "subprocess.run(['uv', 'run', '--no-install-project', 'pytest'])\n",
+                encoding="utf-8",
+            )
+            (ci_dir / "helper.py").write_text(
+                "#!/usr/bin/env -S uv run --no-install-project\n"
+                "print('ok')\n",
+                encoding="utf-8",
+            )
+            self.assertEqual([], check_tool_003(root))
+
+    def test_tool_003_fix_message_mentions_no_install_project(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(
+                "on: [pull_request]\n"
+                "jobs:\n"
+                "  check:\n"
+                "    runs-on: ubuntu-24.04\n"
+                "    steps:\n"
+                "      - run: uv sync\n",
+                encoding="utf-8",
+            )
+            findings = check_tool_003(root)
+            self.assertEqual(["TOOL-003"], [f.rule for f in findings])
+            self.assertIn("--no-install-project", findings[0].fix)
+
     def test_cache_009_wrapper_misconfigured(self) -> None:
         repo = fixture("CACHE-009", "red")
         ci = load_ci_toml(repo).ci
