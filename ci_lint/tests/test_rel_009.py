@@ -136,6 +136,57 @@ jobs:
 """
         self.assertEqual(self.check(workflow, None), [])
 
+    def test_internal_non_release_globs_excluded_while_release_uploads_still_checked(self):
+        internal_only = """on:
+  workflow_dispatch:
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - run: soldr cargo build --release --target x86_64-unknown-linux-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: failure-logs
+          path: logs/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: test-bundle
+          path: bundle-archive/*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: debuginfo
+          path: dist-debuginfo/*
+"""
+        self.assertEqual(self.check(internal_only), [])
+
+        for release_path in (
+            "candidate/*",
+            "dist/*",
+            "dist/pkg-1.0.0-cp310-abi3-manylinux_2_17_x86_64.whl",
+            "dist/tool-v1-x86_64-unknown-linux-gnu.tar.zst",
+        ):
+            with self.subTest(release_path=release_path):
+                with_release = (
+                    internal_only
+                    + "      - uses: actions/upload-artifact@v4\n"
+                    + "        with:\n"
+                    + "          name: release-asset\n"
+                    + f"          path: {release_path}\n"
+                )
+                findings = self.check(with_release)
+                self.assertTrue(
+                    any(f.rule == "REL-009" and release_path in (f.artifact or "") for f in findings),
+                    msg=findings,
+                )
+                self.assertFalse(
+                    any(
+                        bad in (f.artifact or "")
+                        for f in findings
+                        for bad in ("logs/", "bundle-archive/", "dist-debuginfo/")
+                    ),
+                    msg=findings,
+                )
+
     def test_precheck_and_artifact_exception(self):
         workflow = RELEASE.removesuffix("            tool-v1-x86_64-unknown-linux-gnu-symbols.tar.zst\n")
         finding, = self.check(workflow)
