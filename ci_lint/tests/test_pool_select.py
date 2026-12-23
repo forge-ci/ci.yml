@@ -1108,3 +1108,135 @@ class MergeQueuePriority(unittest.TestCase):
         self.assertIn("  onboarded-labels:", action)
         self.assertIn("POOL_ONBOARDED_LABELS: ${{ inputs.onboarded-labels }}", action)
         self.assertNotIn("${{ vars.", action)
+
+
+class PrivilegedDarlingAndKvmLanes(unittest.TestCase):
+    def _cfg(self, labels: str, **overrides: str) -> sp.Settings:
+        base = settings(
+            source="",
+            owner="talos-hq",
+            repository="talos-hq/clud",
+            labels=labels,
+            onboarded_labels=labels,
+            fallback="ubuntu-latest",
+            event="push",
+            git_ref="refs/heads/main",
+            lease_job="macos-unit",
+            oidc_token=TOKEN,
+            oidc_url="https://runner.actions.githubusercontent.com/token",
+        )
+        return replace(base, **overrides)
+
+    def test_trusted_events_route_darling_and_kvm_to_dell(self) -> None:
+        lease_id = "c" * 24
+        grant = {
+            "target": "dell",
+            "reason": "granted",
+            "lease_id": lease_id,
+            "runs_on": ["self-hosted", f"lease-{lease_id}"],
+            "ttl_s": 120,
+        }
+        for labels, expected_wire in (
+            ('["forge-darling"]', ["forge-darling"]),
+            ('["self-hosted","forge-darling"]', ["forge-darling"]),
+            ('["forge-macos-darling"]', ["forge-macos-darling"]),
+            ('["forge-kvm"]', ["forge-kvm"]),
+            ('["self-hosted","forge-kvm"]', ["forge-kvm"]),
+        ):
+            for event in ("push", "merge_group", "workflow_dispatch", "schedule"):
+                with self.subTest(labels=labels, event=event):
+                    sent: list[dict[str, object]] = []
+
+                    def post(url, token, body, timeout):
+                        self.assertEqual(url, sp.ROUTE_URL)
+                        sent.append(body)
+                        return grant
+
+                    with patch.object(sp, "lease_post", side_effect=post):
+                        decision = sp.select(self._cfg(labels, event=event), FakeApi({"value": "signed-identity"}))
+                    self.assertTrue(decision.pool)
+                    self.assertEqual(json.loads(decision.runs_on), ["self-hosted", f"lease-{lease_id}"])
+                    self.assertEqual(sent[0]["labels"], expected_wire)
+
+    def test_untrusted_and_pr_events_fail_open_to_ubuntu_2404_without_calling_signal(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            same_repo_event = Path(directory) / "same.json"
+            same_repo_event.write_text(
+                json.dumps({"pull_request": {"head": {"repo": {"full_name": "talos-hq/clud"}}}}),
+                encoding="utf-8",
+            )
+            fork_event = Path(directory) / "fork.json"
+            fork_event.write_text(
+                json.dumps({"pull_request": {"head": {"repo": {"full_name": "external/clud"}}}}),
+                encoding="utf-8",
+            )
+            cases = (
+                ("pull_request", str(fork_event), "true"),
+                ("pull_request", str(same_repo_event), "true"),
+                ("pull_request", str(same_repo_event), "false"),
+                ("pull_request_target", str(same_repo_event), "false"),
+                ("workflow_run", "", "false"),
+                ("issue_comment", "", "true"),
+            )
+            for labels in ('["forge-darling"]', '["self-hosted","forge-kvm"]'):
+                for event, event_path, trusted_only in cases:
+                    with self.subTest(labels=labels, event=event, event_path=event_path, trusted_only=trusted_only):
+                        fetch = FakeApi()
+                        cfg = self._cfg(labels, event=event, event_path=event_path, trusted_only=trusted_only)
+                        decision = sp.select(cfg, fetch)
+                        self.assertFalse(decision.pool)
+                        self.assertEqual(json.loads(decision.runs_on), "ubuntu-24.04")
+                        self.assertEqual(fetch.urls, [])
+
+    def test_signal_unavailable_or_no_capacity_fails_open_to_ubuntu_2404(self) -> None:
+        for labels in ('["forge-darling"]', '["forge-kvm"]'):
+            for response in (
+                TimeoutError(),
+                {"target": "hosted", "reason": "no_free_slot", "runs_on": ["ubuntu-24.04"], "ttl_s": 0},
+                {"target": "hosted", "reason": "unsupported_labels", "runs_on": ["ubuntu-latest"], "ttl_s": 0},
+            ):
+                with self.subTest(labels=labels, response=response):
+                    side_effect = response if isinstance(response, Exception) else [response]
+                    with patch.object(sp, "lease_post", side_effect=side_effect):
+                        decision = sp.select(self._cfg(labels, fallback="ubuntu-latest"), FakeApi({"value": "id"}))
+                    self.assertFalse(decision.pool)
+                    self.assertEqual(json.loads(decision.runs_on), "ubuntu-24.04")
+
+    def test_signal_probe_mode_supports_darling_and_kvm_with_ubuntu_2404_fallback(self) -> None:
+        pool_doc = {
+            "schema": "forge-ci.pool-status",
+            "version": 1,
+            "max_age_s": 30,
+            "orgs": {
+                "talos-hq": {
+                    "state": "ok",
+                    "age_s": 1,
+                    "runners": [],
+                    "dispatcher": {
+                        "state": "ok",
+                        "hosts": [
+                            {
+                                "host": "dell-fsx3mn2",
+                                "age_s": 1,
+                                "labels": ["self-hosted", "nixos-host", "dell-fsx3mn2", "forge-darling"],
+                                "spare": 2,
+                            },
+                        ],
+                    },
+                }
+            },
+        }
+        darling_ok = sp.select(self._cfg('["self-hosted","forge-darling"]', source="signal"), FakeApi(pool_doc))
+        self.assertTrue(darling_ok.pool)
+        self.assertEqual(json.loads(darling_ok.runs_on), ["self-hosted", "forge-darling"])
+
+        kvm_empty = sp.select(self._cfg('["self-hosted","forge-kvm"]', source="signal"), FakeApi(pool_doc))
+        self.assertFalse(kvm_empty.pool)
+        self.assertEqual(json.loads(kvm_empty.runs_on), "ubuntu-24.04")
+
+        not_onboarded = sp.select(
+            self._cfg('["self-hosted","forge-darling"]', source="signal", onboarded_labels=""),
+            FakeApi(pool_doc),
+        )
+        self.assertFalse(not_onboarded.pool)
+        self.assertEqual(json.loads(not_onboarded.runs_on), "ubuntu-24.04")
