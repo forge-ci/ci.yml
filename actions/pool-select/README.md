@@ -42,6 +42,26 @@ Bump the action SHA in each consumer before adopting the default. For
 `forge-quick` selectors, coordinate the pin with the runner image and both
 copies of the action allowlist.
 
+## Darling and KVM capability lanes (`forge-darling`, `forge-kvm`)
+
+Tier 1 (`forge-darling` / `forge-macos-darling`: fast pure `x86_64-apple-darwin`
+unit tests under Darling with no Docker/VM overhead) and Tier 2 (`forge-kvm`:
+scoped `/dev/kvm` + disk-backed scratch for Darwin kernel-surface tests such as
+`zackees/docker-mac-x64`) are **trusted-ref-only** capability lanes on the
+Intel Xeon Dell fleet (`TEST-006`):
+
+- Only trusted ref events (`push`, `merge_group`, `workflow_dispatch`,
+  `schedule`) may route to `forge-darling` or `forge-kvm`. All `pull_request`
+  events (both fork and same-repository), `pull_request_target`, and untrusted
+  events skip Signal and fail open directly to hosted `ubuntu-24.04` (even if
+  `trusted-only: false` is set).
+- When Signal has no free capacity, rejects the class, or is unreachable, the
+  selector fails open to hosted `ubuntu-24.04` (normalizing default
+  `ubuntu-latest` or any `self-hosted` fallback to `ubuntu-24.04`).
+- Pass `labels: '["forge-darling"]'` (or `'["forge-kvm"]'`) alongside matching
+  `onboarded-labels` (for example a repo variable kill switch) and
+  `fallback: ubuntu-24.04`.
+
 ## Merge-queue priority
 
 Onboarded forge-ci repositories can use `source: merge-queue` for jobs

@@ -11,8 +11,10 @@ description: >-
 inputs:
   labels:
     description: >-
-      JSON array of pool runner labels, e.g. '["self-hosted","forge-pool"]'.
-      Empty (or '[]') means hosted.
+      JSON array of pool runner labels, e.g. '["self-hosted","forge-pool"]',
+      '["forge-darling"]', or '["forge-kvm"]'. Empty (or '[]') means hosted.
+      Privileged Darling/KVM lanes require a trusted ref event (push,
+      merge_group, workflow_dispatch, schedule) and fail open to ubuntu-24.04.
     required: false
     default: ""
   onboarded-labels:

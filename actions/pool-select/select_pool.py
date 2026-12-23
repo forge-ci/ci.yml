@@ -71,6 +71,10 @@ PR_EVENTS = frozenset({"pull_request", "pull_request_target"})
 MODES = frozenset({"", "idle", "prefer"})
 SOURCES = frozenset({"", "auto", "signal", "github"})
 FORGE_POOL_LABELS = frozenset({"self-hosted", "forge-pool"})
+FORGE_DARLING_LABELS = frozenset({"forge-darling", "forge-macos-darling"})
+FORGE_KVM_LABELS = frozenset({"forge-kvm"})
+PRIVILEGED_LANE_LABELS = FORGE_DARLING_LABELS | FORGE_KVM_LABELS
+PRIVILEGED_FALLBACK = "ubuntu-24.04"
 FORGE_MQ_LABEL = "forge-pool-mq"
 DEFAULT_STATUS_URL = "https://signal.forge-ci.com/v1/pool"
 SIGNAL_ORIGIN = "https://signal.forge-ci.com"
@@ -552,9 +556,31 @@ def probe(fetch: Fetch, settings: Settings, labels: list[str], fallback: str) ->
     return Decision(fallback, False, f"not enough pool capacity ({counts})")
 
 
+def privileged_lane_requested(settings: Settings) -> bool:
+    """True when the request targets a privileged Darling or KVM capability lane."""
+    if settings.lease_class.strip().casefold() in PRIVILEGED_LANE_LABELS:
+        return True
+    try:
+        wanted = {label.casefold() for label in parse_labels(settings.labels)}
+    except ProbeError:
+        return False
+    return bool(wanted & PRIVILEGED_LANE_LABELS)
+
+
+def privileged_fallback_json(settings: Settings, fallback: str) -> str:
+    """Privileged Darling/KVM lanes default to hosted ubuntu-24.04 on fail-open."""
+    if not privileged_lane_requested(settings):
+        return fallback
+    raw = settings.fallback.strip()
+    if raw in {"", DEFAULT_FALLBACK} or "self-hosted" in fallback.casefold():
+        return compact(PRIVILEGED_FALLBACK)
+    return fallback
+
+
 def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_now) -> Decision:
     """Return the runs-on decision. Only an invalid policy input raises (ConfigError)."""
-    fallback = fallback_json(settings.fallback)
+    privileged = privileged_lane_requested(settings)
+    fallback = privileged_fallback_json(settings, fallback_json(settings.fallback))
     source = settings.source.strip().casefold()
     house_default = not source and settings.owner.casefold() in HOUSE_OWNERS
     route = source == "route" or house_default
@@ -570,6 +596,8 @@ def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_n
             return Decision(fallback, False, f"bypass active: {shown}", note)
         note = f"Bypass expired and ignored: {shown}"
         warning(f"bypass expired, ignoring it: {shown}")
+    if privileged and settings.event not in TRUSTED_EVENTS:
+        return Decision(fallback, False, "privileged lane requires a trusted ref event", note)
     reason = untrusted_reason(settings)
     if reason:
         if source == "merge-queue" and "self-hosted" in fallback.casefold():
@@ -650,7 +678,9 @@ def probe_decision(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
             return Decision(fallback, False, "no pool labels configured")
         lease = settings.source.strip().casefold() == "lease"
         wanted = {label.casefold() for label in labels}
-        if (lease or "forge-pool" in wanted) and not onboarded(settings, wanted):
+        if (lease or "forge-pool" in wanted or bool(wanted & PRIVILEGED_LANE_LABELS)) and not onboarded(
+            settings, wanted
+        ):
             return Decision(fallback, False, "repository is not onboarded for the requested pool labels")
         if lease:
             return reserve_runner(settings, fetch, fallback)
@@ -706,17 +736,26 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
         labels = parse_labels(settings.labels)
         if not labels:
             return Decision(fallback, False, "no pool labels configured")
-        if not onboarded(settings, {label.casefold() for label in labels}):
+        wanted = {label.casefold() for label in labels}
+        if not onboarded(settings, wanted):
             return Decision(fallback, False, "repository is not onboarded for the requested pool labels")
+        privileged = bool(wanted & PRIVILEGED_LANE_LABELS)
+        wire_labels = (
+            [label for label in labels if label.casefold() != "self-hosted"] or labels
+            if privileged
+            else labels
+        )
         body: dict[str, JsonValue] = {
             "repo": settings.repository,
             "ref": settings.git_ref,
             "event": settings.event,
-            "labels": labels,
+            "labels": wire_labels,
             "job": settings.lease_job,
         }
         token = lease_identity(settings, fetch)
         decision = wait_for_route(token, body, fallback)
+        if privileged and not decision.pool:
+            decision = replace(decision, runs_on=fallback)
     except (OSError, ValueError, ProbeError) as error:
         timeout = isinstance(error, TimeoutError) or (
             isinstance(error, URLError) and isinstance(error.reason, TimeoutError)
