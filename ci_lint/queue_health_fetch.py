@@ -141,12 +141,21 @@ class CollectRequest:
     cache_dir: Path | None
 
 
-def intervals(end: datetime, config: HealthConfig) -> tuple[Interval, Interval, tuple[Interval, ...]]:
+@dataclass(frozen=True)
+class Plan:
+    """The time slices one evaluation reads."""
+
+    window: Interval
+    previous: Interval
+    baseline: tuple[Interval, ...]
+
+
+def intervals(end: datetime, config: HealthConfig) -> Plan:
     window = timedelta(seconds=config.window_s)
     step = timedelta(days=max(1, math.ceil(config.window_s / DAY_S)))
     count = max(1, int(timedelta(seconds=config.baseline_s) / step))
     baseline = tuple(Interval(end - step * k - window, end - step * k) for k in range(1, count + 1))
-    return Interval(end - window, end), Interval(end - window * 2, end - window), baseline
+    return Plan(Interval(end - window, end), Interval(end - window * 2, end - window), baseline)
 
 
 def _moment(value: JsonValue) -> datetime | None:
@@ -192,11 +201,17 @@ def _job_record(item: JsonValue) -> JobRecord | None:
     )
 
 
-def _rows(body: JsonValue, key: str) -> tuple[list[JsonValue], int]:
+@dataclass(frozen=True)
+class Page:
+    rows: list[JsonValue]
+    total: int
+
+
+def _rows(body: JsonValue, key: str) -> Page:
     if isinstance(body, dict):
         rows, total = body.get(key), body.get("total_count")
         if isinstance(rows, list) and isinstance(total, int):
-            return rows, total
+            return Page(rows, total)
     raise Unavailable(f"unexpected response: no '{key}' list")
 
 
@@ -205,7 +220,8 @@ def _list_runs(api: Api, path: str, interval: Interval, problems: list[str]) -> 
     found: list[RunRecord] = []
     seen = total = 0
     for page in range(1, MAX_PAGES + 1):
-        rows, total = _rows(api.get(f"{path}&created={created}&per_page={PAGE_SIZE}&page={page}"), "workflow_runs")
+        batch = _rows(api.get(f"{path}&created={created}&per_page={PAGE_SIZE}&page={page}"), "workflow_runs")
+        rows, total = batch.rows, batch.total
         seen += len(rows)
         found += [r for r in map(_run_record, rows) if r is not None]
         if not rows or seen >= total:
@@ -253,9 +269,9 @@ def _read_jobs(api: Api, request: CollectRequest, run: RunRecord) -> RunJobs:
         rows = []
         for page in range(1, MAX_PAGES + 1):
             url = f"/repos/{request.repo}/actions/runs/{run.run_id}/jobs?per_page={PAGE_SIZE}&page={page}"
-            batch, total = _rows(api.get(url), "jobs")
-            rows += batch
-            if not batch or len(rows) >= total:
+            batch = _rows(api.get(url), "jobs")
+            rows += batch.rows
+            if not batch.rows or len(rows) >= batch.total:
                 break
     jobs = tuple(j for j in map(_job_record, rows) if j is not None)
     if not cached:
@@ -318,7 +334,8 @@ def _with_jobs(
 
 
 def collect(api: Api, request: CollectRequest, config: HealthConfig) -> Collection:
-    window, previous, baseline = intervals(request.end, config)
+    plan = intervals(request.end, config)
+    window, previous, baseline = plan.window, plan.previous, plan.baseline
     wanted = [window, *baseline]
     if previous not in wanted:
         wanted.append(previous)

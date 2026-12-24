@@ -13,6 +13,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta
+from enum import StrEnum
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.github_api import GitHubApiError
@@ -45,9 +46,16 @@ class Tracked:
     error: str | None = None
 
 
+class Action(StrEnum):
+    NONE = "none"
+    CREATE = "create"
+    UPDATE = "update"
+    CLOSE = "close"
+
+
 @dataclass(frozen=True)
 class IssueAction:
-    kind: str  # "none" | "create" | "update" | "close"
+    kind: Action
     repo: str = ""
     label: str = ""
     number: int | None = None
@@ -133,13 +141,13 @@ def _recent(flagged: set[Interval], now: datetime) -> tuple[Interval, ...]:
 
 def _on_regression(report: Report, tracked: Tracked) -> IssueAction:
     if tracked.number is None and not report.confirmed:
-        return IssueAction("none")
+        return IssueAction(Action.NONE)
     flagged = set(tracked.state.flagged) | {report.interval}
     if report.previous_breached:
         flagged.add(report.previous)
     state = IssueState(_recent(flagged, report.interval.end))
     return IssueAction(
-        "create" if tracked.number is None else "update",
+        Action.CREATE if tracked.number is None else Action.UPDATE,
         repo=report.repo,
         label=tracked.label,
         number=tracked.number,
@@ -151,16 +159,16 @@ def _on_regression(report: Report, tracked: Tracked) -> IssueAction:
 
 def _on_healthy(report: Report, tracked: Tracked) -> IssueAction:
     if tracked.number is None:
-        return IssueAction("none")
+        return IssueAction(Action.NONE)
     last = tracked.state.last_healthy_end
     # Repeated calls over (nearly) the same window count once.
     if last is not None and report.interval.end - last < (report.interval.end - report.interval.start) * 0.75:
-        return IssueAction("none")
+        return IssueAction(Action.NONE)
     streak = tracked.state.healthy_streak + 1
     state = IssueState(tracked.state.flagged, streak, report.interval.end)
     close = streak >= HEALTHY_TO_CLOSE
     return IssueAction(
-        "close" if close else "update",
+        Action.CLOSE if close else Action.UPDATE,
         repo=report.repo,
         label=tracked.label,
         number=tracked.number,
@@ -173,12 +181,12 @@ def plan_issue(report: Report, tracked: Tracked) -> IssueAction:
     """Incomplete or insufficient data never creates, edits or closes."""
 
     if tracked.error or report.problems:
-        return IssueAction("none")
+        return IssueAction(Action.NONE)
     if report.verdict is Verdict.REGRESSED:
         return _on_regression(report, tracked)
     if report.verdict is Verdict.HEALTHY:
         return _on_healthy(report, tracked)
-    return IssueAction("none")
+    return IssueAction(Action.NONE)
 
 
 def _send(api: Api, path: str, method: str, payload: dict[str, JsonValue]) -> str | None:
@@ -193,16 +201,16 @@ def _send(api: Api, path: str, method: str, payload: dict[str, JsonValue]) -> st
 def apply_issue(api: Api, action: IssueAction) -> str | None:
     """Perform `action`; None on success, else what failed."""
 
-    if action.kind == "none":
+    if action.kind is Action.NONE:
         return None
     base = f"/repos/{action.repo}/issues"
-    if action.kind == "create":
+    if action.kind is Action.CREATE:
         return _send(api, base, "POST", {"title": action.title, "body": action.body, "labels": [action.label]})
     if action.comment:
         error = _send(api, f"{base}/{action.number}/comments", "POST", {"body": action.comment})
         if error:
             return error
     payload: dict[str, JsonValue] = {"body": action.body}
-    if action.kind == "close":
+    if action.kind is Action.CLOSE:
         payload["state"] = "closed"
     return _send(api, f"{base}/{action.number}", "PATCH", payload)
