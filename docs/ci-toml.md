@@ -958,6 +958,10 @@ This is a **separate** mechanism from `ci-lint gate --reuse`, which proves a lan
 
 Anything unverifiable (no `GITHUB_TOKEN`, unreachable API, a job with no id to re-fetch) is `needs_review`, never a silent pass; any mismatch is the pre-existing `TEST-001` "a skip is not a pass" failure. An accepted job is reported with its provenance -- `reused from PR #<n> run <id>` in the text and `reused_from_pr`/`reused_from_run` in `--json` -- so a green default-branch commit is never an unexplained skip.
 
+## `[health]`
+
+Optional thresholds for `ci-lint queue-health` (#668): `window`, `baseline`, `regress-pct`, `wait-p90-max`, `min-runs`, `slowest-jobs`, `push-cancelled-max-pct` and `[health.job-budgets]`. See [queue-health.md](queue-health.md#citoml).
+
 ## `[fleet]` (round M2-42, zackees/ci.yml#98)
 
 | Field | Type | Meaning |
