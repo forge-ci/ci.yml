@@ -341,28 +341,34 @@ class IssueTest(unittest.TestCase):
         self.assertEqual(github.writes, [])
 
 
+@dataclass(frozen=True)
+class CliResult:
+    code: int
+    text: str
+
+
 class CliTest(unittest.TestCase):
-    def _run(self, github: FakeGitHub, *extra: str) -> tuple[int, str]:
+    def _run(self, github: FakeGitHub, *extra: str) -> CliResult:
         with tempfile.TemporaryDirectory() as tmp:
             out = io.StringIO()
             argv = ["--repo", "o/r", "--event", "merge_group", "--now", _iso(NOW), "--config-root", tmp, "--no-cache"]
             with redirect_stdout(out):
                 code = run_queue_health([*argv, *extra], github)
-        return code, out.getvalue()
+        return CliResult(code, out.getvalue())
 
     def test_exit_zero_unless_strict_and_no_writes_by_default(self) -> None:
         github = FakeGitHub(history())
-        code, text = self._run(github)
-        self.assertEqual(code, 0)
-        self.assertIn("**regressed**", text)
+        result = self._run(github)
+        self.assertEqual(result.code, 0)
+        self.assertIn("**regressed**", result.text)
         self.assertEqual(github.writes, [])
         self.assertFalse([c for c in github.calls if "/issues" in c and "state=" not in c])
-        self.assertEqual(self._run(FakeGitHub(history()), "--strict")[0], 1)
+        self.assertEqual(self._run(FakeGitHub(history()), "--strict").code, 1)
 
     def test_json_output(self) -> None:
-        code, text = self._run(FakeGitHub(history()), "--json")
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(text)["verdict"], "regressed")
+        result = self._run(FakeGitHub(history()), "--json")
+        self.assertEqual(result.code, 0)
+        self.assertEqual(json.loads(result.text)["verdict"], "regressed")
         self.assertEqual(to_json_dict(_report(FakeGitHub([])))["verdict"], "insufficient-data")
 
 
