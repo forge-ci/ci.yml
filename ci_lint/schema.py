@@ -23,6 +23,7 @@ from pathlib import Path
 from ci_lint.cache.families import ALLOWED_VIA_VALUES
 from ci_lint.finding import Finding
 from ci_lint.local_gate import GateConfig, parse_gate_table
+from ci_lint.queue_health_config import HealthConfig, parse_health
 from ci_lint.toml_cursor import Cursor, StrMap, StrTupleMap, TomlValue
 
 LINTER_RE = re.compile(rf"^{repo_identity.CI_YML_RE}@([0-9a-fA-F]{{40}})$", re.IGNORECASE)
@@ -525,6 +526,8 @@ class CiToml:
     lint_job: str | None = None
     # `[env]` (GEN-035, forge-ci/ci.yml#558): declared env-key registry.
     env: EnvConfig | None = None
+    # `[health]` (#668): `ci-lint queue-health` thresholds.
+    health: HealthConfig = HealthConfig()
 
 
 def _parse_platforms(root: Cursor) -> PlatformIndex:
@@ -1436,6 +1439,7 @@ def load_ci_toml(repo_root: Path) -> LoadResult:
     fleet = _parse_fleet(root)
     reuse = _parse_reuse(root)
     env = _parse_env(root)
+    health = parse_health(root)
 
     root.finish()
 
@@ -1461,6 +1465,7 @@ def load_ci_toml(repo_root: Path) -> LoadResult:
         reuse=reuse,
         source_path=source,
         env=env,
+        health=health,
     )
 
     findings.extend(_validate_cross_refs(ci))

@@ -105,6 +105,7 @@ from ci_lint.release import (
 from ci_lint.release import render_text as render_release_verify_text
 from ci_lint.release import to_json_dict as release_verify_to_json_dict
 from ci_lint.release_resume import register as register_release_resume
+from ci_lint.queue_health_cli import register as register_queue_health
 from ci_lint.remote_only import register as register_remote_only
 from ci_lint.reuse import ReuseResult, compute_reuse, empty_result
 from ci_lint.reuse_cli import register as register_reuse
@@ -1973,6 +1974,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_remote_only(sub)
     register_complexity(sub)
     register_env_registry(sub)
+    register_queue_health(sub)
 
     return parser
 
