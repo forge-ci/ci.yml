@@ -18,7 +18,10 @@ OIDC publisher -- the `publish` job in `[publish].pypi.environment`, or a
 crates.io trusted-publishing job running rust-lang/crates-io-auth-action
 or an npm trusted-publishing job (REL-013, ci.yml#666) under an
 `environment:` (ci.yml#134) -- being allowlisted in
-`[allow].permissions` does not waive that second constraint.
+`[allow].permissions` does not waive that second constraint. The one other
+holder is the pool-select lease selector RUN-007 requires (ci.yml#634): a
+job whose every step is a SHA-pinned forge-ci/ci.yml/actions/pool-select
+with a literal `source: lease`.
 """
 
 from __future__ import annotations
@@ -28,6 +31,7 @@ from dataclasses import dataclass
 import re
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.npm_publish import is_publishing_job
 from ci_lint.schema import CiToml
@@ -150,6 +154,8 @@ def _top_level_permission_findings(perms: YamlValue, path: str) -> list[Finding]
 
 
 CRATES_IO_AUTH_ACTION = "rust-lang/crates-io-auth-action"
+POOL_SELECT_ACTION = f"{repo_identity.CI_YML_REPO}/actions/pool-select"
+_FULL_SHA_RE = re.compile(r"[0-9a-fA-F]{40}")
 _PROOFT_RE = re.compile(r"\bprooft\b")
 
 
@@ -191,6 +197,38 @@ def _is_oidc_attestation_job(job: dict[str, YamlValue]) -> bool:
     return False
 
 
+def _is_lease_selector_step(step: YamlValue) -> bool:
+    """A SHA-pinned pool-select step with a literal `source: lease` and
+    nothing that runs or injects other code (`run:`, `env:`)."""
+
+    if not isinstance(step, dict) or "run" in step or "env" in step:
+        return False
+    uses = step.get("uses")
+    inputs = step.get("with")
+    if not isinstance(uses, str) or not isinstance(inputs, dict):
+        return False
+    action, _, ref = uses.partition("@")
+    return (
+        action == POOL_SELECT_ACTION
+        and _FULL_SHA_RE.fullmatch(ref) is not None
+        and inputs.get("source") == "lease"
+    )
+
+
+def _is_pool_lease_selector_job(job: dict[str, YamlValue], workflow_env: YamlValue) -> bool:
+    """ci.yml#634: RUN-007's selector job, whose only possible id-token
+    consumer is pool-select's lease request. Any other step, a job container,
+    services, job `env:`, or a workflow `BASH_ENV` could reach the token, so
+    each of them voids the exception."""
+
+    if any(key in job for key in ("env", "container", "services")):
+        return False
+    if workflow_env is not None and (not isinstance(workflow_env, dict) or "BASH_ENV" in workflow_env):
+        return False
+    steps = job.get("steps")
+    return isinstance(steps, list) and bool(steps) and all(_is_lease_selector_step(s) for s in steps)
+
+
 def _is_oidc_publisher(
     ci: CiToml, job_id: str, job: dict[str, YamlValue], env_name: YamlValue
 ) -> bool:
@@ -214,7 +252,12 @@ def _is_oidc_publisher(
 
 
 def _job_permission_findings(
-    ci: CiToml, perms: YamlValue, path: str, job_id: str, job: dict[str, YamlValue]
+    ci: CiToml,
+    perms: YamlValue,
+    path: str,
+    job_id: str,
+    job: dict[str, YamlValue],
+    workflow_env: YamlValue,
 ) -> list[Finding]:
     loc = f"jobs.{job_id}.permissions"
     if isinstance(perms, str):
@@ -259,20 +302,28 @@ def _job_permission_findings(
                     f"{loc}.{key}",
                 )
             )
-        if key == "id-token" and val == "write" and not _is_oidc_publisher(ci, job_id, job, env_name):
+        if (
+            key == "id-token"
+            and val == "write"
+            and not _is_oidc_publisher(ci, job_id, job, env_name)
+            and not _is_pool_lease_selector_job(job, workflow_env)
+        ):
             pypi_env = _pypi_environment(ci)
             findings.append(
                 Finding(
                     rule="SEC-002",
                     path=path,
-                    message=f"{loc}.id-token = 'write' is only allowed on an OIDC publisher or CI attestation job: "
+                    message=f"{loc}.id-token = 'write' is only allowed on an OIDC publisher, a CI attestation job "
+                    f"or a lease-only {POOL_SELECT_ACTION} selector job: "
                     f"the 'publish' job with 'environment: {pypi_env}' ([publish].pypi.environment), a job that "
                     f"exchanges the token via {CRATES_IO_AUTH_ACTION} or publishes to npm (REL-013) inside a "
                     "deployment environment, or a job "
                     f"invoking `prooft` / `actions/attest*` (job '{job_id}' has environment={env_name!r})",
                     fix="remove 'id-token: write' here; mint OIDC tokens only in 'publish' with "
                     f"'environment: {pypi_env}', a crates.io trusted-publishing job running {CRATES_IO_AUTH_ACTION} "
-                    "or an npm trusted-publishing job under an 'environment:', or a declared CI attestation job invoking `prooft` / `actions/attest*`",
+                    "or an npm trusted-publishing job under an 'environment:', or a declared CI attestation job invoking `prooft` / `actions/attest*`. "
+                    "A pool selector job qualifies only when every step is a SHA-pinned pool-select with a literal "
+                    "'source: lease' (no other step, job/step 'env:', container, services or workflow BASH_ENV)",
                 )
             )
     return findings
@@ -316,7 +367,9 @@ def check_sec_002(ci: CiToml, repo_root: Path) -> list[Finding]:
             job_perms = job.get("permissions")
             if job_perms is None:
                 continue
-            findings.extend(_job_permission_findings(ci, job_perms, wf.path, job_id, job))
+            findings.extend(
+                _job_permission_findings(ci, job_perms, wf.path, job_id, job, doc.get("env"))
+            )
     return findings
 
 
