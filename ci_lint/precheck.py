@@ -40,6 +40,7 @@ from ci_lint.rules.m2_22 import check_group_m2_22
 from ci_lint.rules.cook_cache import check_group_cook_cache
 from ci_lint.rules.packaging import NATIVE_WHEEL_PROFILES, check_group8
 from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
+from ci_lint.rules.pkg_sdist_pax import check_pkg_012
 from ci_lint.rules.wheel_soldr_only import check_pkg_010
 from ci_lint.rules.profile_required import check_group13
 from ci_lint.rules.py_benchmark import check_group14
@@ -258,6 +259,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_group7(ci, repo_root))
         all_findings.extend(check_group8(ci, repo_root))
         all_findings.extend(check_pkg_011(repo_root))
+        all_findings.extend(check_pkg_012(repo_root))
         if ci.profile in NATIVE_WHEEL_PROFILES:
             all_findings.extend(check_pkg_010(repo_root))
         group9 = check_group9(ci, repo_root)

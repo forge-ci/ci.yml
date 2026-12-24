@@ -20,6 +20,7 @@ from pathlib import Path
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
 from ci_lint.proc import run_captured
+from ci_lint.rules.pkg_sdist_pax import check_sdist_pax_archive
 from ci_lint.schema import CiToml
 
 _SCRIPT_MEMBER_RE = re.compile(r"^([^/]+)\.data/scripts/(.+)$")
@@ -489,6 +490,7 @@ def check_wheel(  # noqa: C901
 
     if sdist_path is not None:
         findings.extend(_check_sdist_backend(sdist_path))
+        findings.extend(check_sdist_pax_archive(sdist_path))
 
     return WheelCheckReport(
         wheel_path=str(wheel_path),
