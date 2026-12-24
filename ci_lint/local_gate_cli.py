@@ -43,6 +43,7 @@ from ci_lint.act_static import check_act_002, check_act_003
 from ci_lint.rules.cpp_ctest import check_cpp_001
 from ci_lint.rules.host_sweeps import check_gen_030
 from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
+from ci_lint.rules.pkg_sdist_pax import check_pkg_012
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.release_forge_cache import check_rel_012
 from ci_lint.rules.release_sdist_gate import check_rel_011
@@ -561,6 +562,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = findings + check_gen_030(repo)
         findings = findings + check_gen_034(repo)
         findings = findings + check_pkg_011(repo)
+        findings = findings + check_pkg_012(repo)
         findings = findings + check_rel_011(repo)
         findings = findings + check_rel_012(repo)
         findings = findings + check_gate_018(repo, (config.run, *(lane.run for lane in config.lanes)), True)
