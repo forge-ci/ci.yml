@@ -9,31 +9,58 @@ a non-expired exception).
 from __future__ import annotations
 
 import os
+import shutil
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from ci_lint.finding import Status
 from ci_lint.precheck import LOCAL_SKIPPED_CHECKS, has_violations, render_text, run_precheck
+from ci_lint.proc import run_captured
 from ci_lint.tests.helpers import fixture, requires_yaml_tooling
 
+# What keeps precheck fast: it is local, and starts a fixed handful of `git`
+# listing commands however large the repository is. Wall-clock budgets failed on
+# loaded hosts (forge-ci/ci.yml#546, #701), so the causes are asserted instead.
+_GIT_LISTING = {"rev-parse", "ls-files"}
+_MAX_PROCESSES = 60  # 52 today; raise only for a command that cannot be shared
 
-def _load_factor() -> float:
-    """Scale a wall-clock budget by host oversubscription (forge-ci/ci.yml#546).
 
-    On an idle host or hosted CI this is 1.0, so the budget is unchanged; on a shared box
-    running more runnable work than it has CPUs, a slow precheck reflects the box, not ci_lint.
-    """
-    try:
-        load = os.getloadavg()[0]
-    except (AttributeError, OSError):  # Windows has no load average
-        return 1.0
-    return max(1.0, load / (os.cpu_count() or 1))
+def _spawned_by_precheck(extra_files: int) -> list[list[str]]:
+    """The argv of every process `run_precheck` starts on a copy of the green
+    fixture grown by `extra_files` source files; any network connect fails."""
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp) / "repo"
+        shutil.copytree(fixture("_e2e", "green"), root)
+        for index in range(extra_files):
+            (root / f"extra_{index}.py").write_text("X = 1\n", encoding="utf-8")
+        for args in (["init", "-q"], ["add", "-A"]):
+            assert run_captured(["git", "-C", str(root), *args]).ok
+        spawned: list[list[str]] = []
+
+        class Recorder(subprocess.Popen):  # type: ignore[type-arg]
+            def __init__(self, args, *rest, **kwargs) -> None:  # type: ignore[no-untyped-def]
+                spawned.append([str(item) for item in args])
+                super().__init__(args, *rest, **kwargs)
+
+        offline = AssertionError("precheck must not use the network")
+        with mock.patch("subprocess.Popen", Recorder), mock.patch("socket.socket.connect", side_effect=offline):
+            run_precheck(root, title="[ci-windows] x")
+        return spawned
 
 
 class EndToEndGreenFixtureTest(unittest.TestCase):
-    def test_precheck_is_fast_on_a_small_repo(self) -> None:
-        result = run_precheck(fixture("_e2e", "green"), title="[ci-windows] x")
-        self.assertLess(result.elapsed_seconds, 5.0 * _load_factor())
+    def test_precheck_starts_only_a_bounded_number_of_git_listings(self) -> None:
+        small = _spawned_by_precheck(0)
+        self.assertTrue(small, "the recorder saw no process")
+        for argv in small:
+            self.assertEqual(Path(argv[0]).stem, "git", argv)
+            self.assertTrue(_GIT_LISTING & set(argv), argv)
+        self.assertLessEqual(len(small), _MAX_PROCESSES)
+        # No per-file process: a repository with 40 more files starts no more.
+        self.assertEqual(len(_spawned_by_precheck(40)), len(small))
 
     @requires_yaml_tooling
     def test_e2e_green_fixture_has_no_violations(self) -> None:
