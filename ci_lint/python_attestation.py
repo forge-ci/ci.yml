@@ -12,12 +12,32 @@ from ci_lint.python_toolchain import (
     lint_surface,
     ruff_config,
     ruff_import_check,
+    selects_imports,
+    surface_pins_soldr_below,
+)
+from ci_lint.soldr_lint_steps import (
+    BASEDPYRIGHT,
+    PYTHON_SINCE,
+    RUFF_CHECK,
+    RUFF_FORMAT,
+    SOLDR_TOOLS,
+    active_checks,
+    surface_command,
 )
 
 RULE = "GATE-020"
+SOLDR_FIX = (
+    'run `soldr lint` with "python" in [workspace.metadata.soldr.lint] steps and the tool left on '
+    "(`--only`/`--skip` must not leave it out)"
+)
 PYTHON_LINT = tuple(
     GateDef(f"python/all/{check}", "py-static") for check in ("basedpyright", "ruff-check", "ruff-format")
 )
+SOLDR_CHECKS = {
+    BASEDPYRIGHT: "basedpyright",
+    RUFF_CHECK: "Ruff check with I",
+    RUFF_FORMAT: "Ruff format --check",
+}
 PYTHON_UNCHANGED = GateDef("python/all/unchanged", "py-static")
 CONFIG_NAMES = frozenset(
     {
@@ -60,6 +80,18 @@ def require_python_attestation(repo: Path, base: str, head: str) -> str | None:
     )
 
 
+def _soldr_checks(repo: Path, surface: list[str], ruff_options: dict) -> set[str]:
+    """The primary checks `soldr lint` runs itself (GEN-039's only lint entry point)."""
+    checks = {
+        SOLDR_CHECKS[label]
+        for path in surface
+        for command in commands(repo / path, SOLDR_TOOLS)
+        for label in active_checks(surface_command(command, path), repo, sorts_imports=selects_imports(ruff_options))
+        if label in SOLDR_CHECKS
+    }
+    return set() if checks and surface_pins_soldr_below(repo, surface, PYTHON_SINCE) else checks
+
+
 def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
     findings = []
     if not has_basedpyright_config(repo):
@@ -71,9 +103,10 @@ def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
                 fix="configure [tool.basedpyright] or pyrightconfig.json",
             )
         )
-    seen: set[str] = set()
     ruff_options = ruff_config(repo)
-    for path in sorted(filter(lint_surface, paths)):
+    surface = sorted(filter(lint_surface, paths))
+    seen = _soldr_checks(repo, surface, ruff_options)
+    for path in surface:
         for command in commands(repo / path):
             tool = command[0]
             if tool in LEGACY_TOOLS and tool not in seen:
@@ -97,7 +130,7 @@ def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
                     RULE,
                     f"missing primary lint command: {check}",
                     path="",
-                    fix="wire this check into the repository's lint entry point",
+                    fix=f"wire this check into the repository's lint entry point: {SOLDR_FIX}",
                 )
             )
     return findings

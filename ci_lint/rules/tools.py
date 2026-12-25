@@ -31,13 +31,27 @@ from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.python_toolchain import (
     LEGACY_TOOLS,
+    LINT_TOOLS,
     lint_command,
     ruff_config,
     ruff_import_check,
+    runner_commands,
+    selects_imports,
+    shell_commands,
     soldr_lint_extra_commands,
 )
 from ci_lint.repo_files import list_repo_files
 from ci_lint.schema import CiToml
+from ci_lint.soldr_lint_steps import (
+    BASEDPYRIGHT,
+    PYTHON_SINCE,
+    RUFF_CHECK,
+    RUFF_FORMAT,
+    SOLDR_TOOLS,
+    active_checks,
+    pins_soldr_below,
+    runs_extras,
+)
 from ci_lint.workflow_scan import (
     ParsedYamlFile,
     as_dict,
@@ -559,7 +573,7 @@ def _rust_002_findings_for_command(tokens: list[str], path: str | None, loc: str
                 rule="RUST-002",
                 path=path,
                 message=f"{loc}: '{rendered}' invokes cargo-dylint directly, bypassing soldr",
-                fix="use 'soldr dylint --all -- <cargo-dylint args>' (or 'soldr cargo dylint ...') so "
+                fix="use 'soldr lint' with \"dylint\" in its steps (GEN-039) so "
                 "the prebuilt driver/rust-std and Dylint's own cache are used instead of a per-run "
                 "cargo-dylint resolved from PATH",
             )
@@ -753,8 +767,7 @@ def check_rust_002(repo_root: Path) -> list[Finding]:  # noqa: C901
                     message=f"jobs.{job_id} invokes Dylint, but so does at least one other job ({names}) "
                     "-- Dylint must run from exactly ONE Linux job that checks every declared platform",
                     fix="consolidate every declared platform's Dylint check into a single Linux 'dylint' "
-                    "job (one 'soldr dylint prepare --target T' per cross target, then one multi-target "
-                    f"'soldr dylint --all -- --workspace --all-targets [--target T ...]' pass); remove "
+                    f"job (one 'soldr lint --check --cross-dylint' over [workspace.metadata.soldr].targets); remove "
                     f"the Dylint step(s) from the other job(s) ({names})",
                 )
             )
@@ -799,6 +812,13 @@ _LINT_KIND_LABEL: dict[str, str] = {
 }
 
 
+_SOLDR_LINT_KIND: dict[str, str] = {
+    RUFF_CHECK: "ruff-check",
+    RUFF_FORMAT: "ruff-format-check",
+    BASEDPYRIGHT: "basedpyright",
+}
+
+
 def _classify_lint_tokens(tokens: list[str], ruff_options: dict) -> str | None:
     command = lint_command(tokens)
     if not command:
@@ -810,6 +830,16 @@ def _classify_lint_tokens(tokens: list[str], ruff_options: dict) -> str | None:
     if command[0] != "ruff":
         return command[0]
     return None
+
+
+def _credit_command(command: tuple[str, ...], repo_root: Path, found: set[str], ruff_options: dict) -> None:
+    """Add the required checks `command` runs, directly or as `soldr lint`'s own steps."""
+
+    kind = _classify_lint_tokens(list(command), ruff_options)
+    if kind in _LINT_KIND_LABEL:
+        found.add(kind)
+    labels = active_checks(command, repo_root, sorts_imports=selects_imports(ruff_options))
+    found.update(kind for label, kind in _SOLDR_LINT_KIND.items() if label in labels)
 
 
 def _strip_leading_env(tokens: list[str]) -> list[str]:
@@ -838,7 +868,7 @@ def _scan_commands_for_gen_004(  # noqa: C901
         elif kind in LEGACY_TOOLS:
             legacy_hits.append(LintToolHit(kind, loc))
 
-        if follow_soldr and _is_soldr_lint_invocation(tokens):
+        if follow_soldr and _is_soldr_lint_invocation(tokens) and runs_extras(tokens):
             extra_cmds = [
                 stripped
                 for raw in soldr_lint_extra_commands(repo_root / "Cargo.toml")
@@ -877,6 +907,8 @@ def _scan_commands_for_gen_004(  # noqa: C901
                 remaining = _strip_leading_env(cmd.tokens)
                 if remaining:
                     sub_commands.append(remaining)
+            for argv in runner_commands(script_path):
+                _credit_command(lint_command(argv, LINT_TOOLS | SOLDR_TOOLS), repo_root, found, ruff_options)
             # "Follow one level": the script's own subprocess calls are
             # scanned, but a further ci/*.py reference found inside THAT
             # script is not resolved again.
@@ -930,6 +962,15 @@ def _gen_004_jobs(workflows: list[ParsedYamlFile], ids: tuple[str, ...]) -> list
     return out
 
 
+def _soldr_job_commands(job: dict[str, YamlValue]) -> list[tuple[str, ...]]:
+    """The job's `soldr` commands; none when it pins a soldr without the Python step."""
+
+    if pins_soldr_below(dict(job), PYTHON_SINCE):
+        return []
+    runs = [str(step["run"]) for step in steps_of(job) if isinstance(step.get("run"), str)]
+    return [command for run in runs for command in shell_commands(run, SOLDR_TOOLS)]
+
+
 def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  # noqa: C901
     if not any(f.endswith(".py") for f in list_repo_files(repo_root)):
         return []  # GEN-004 only applies when the repo has Python sources
@@ -958,7 +999,7 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
                 message="repository has Python sources but no job id 'fast' or 'lint' exists in any workflow",
                 fix="add a job id 'fast' or 'lint' that runs 'ruff check' with I, 'ruff format --check', and "
                 "'basedpyright' over the Python sources (directly, via a 'ci/*.py' script, or via "
-                "'soldr lint' with [workspace.metadata.soldr.lint].extra)",
+                "'soldr lint' with \"python\" in [workspace.metadata.soldr.lint] steps)",
             )
         ]
     fast_path = next((j.path for j in lint_jobs if j.job_id == "fast"), lint_jobs[0].path)
@@ -976,6 +1017,8 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
         for step in steps_of(lint_job.job):
             if isinstance(step.get("run"), str):
                 commands.extend(find_commands(str(step["run"])))
+        for command in _soldr_job_commands(lint_job.job):
+            _credit_command(command, repo_root, found, ruff_options)
         _scan_commands_for_gen_004(
             commands,
             repo_root,
@@ -1037,9 +1080,9 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
                     message=f"{names} does not invoke {missing_desc}"
                     if len(lint_jobs) == 1
                     else f"no job of {names} invokes {missing_desc}",
-                    fix=f"add {missing_desc} to the run: steps of {names} (directly, or via a 'ci/*.py' "
-                    "script it calls); a repo whose local gate replays jobs.fast under bosn runs them in "
-                    "its plan-required lint job (GATE-016)",
+                    fix=f"run {missing_desc} in {names}: 'soldr lint' with \"python\" in "
+                    "[workspace.metadata.soldr.lint] steps (GEN-039), or a 'ci/*.py' script it "
+                    "calls; a repo whose local gate replays jobs.fast under bosn runs them in its plan-required lint job (GATE-016)",
                 )
             )
     return findings
