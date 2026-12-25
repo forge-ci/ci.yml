@@ -330,6 +330,65 @@ class StandaloneAttestationTest(_StandaloneRepoMixin):
                 self.assertEqual(outputs["trust_reason"], "surface-changed")
                 self.assertEqual(outputs["skip_lint"], "false")
 
+    def _owner_base(self, owners: str = '["Dev"]') -> str:
+        _git(self.repo, "checkout", "-q", "main")
+        return self._commit("name owners", {"ci.toml": f"schema = 3\n[lint]\ntrusted-owners = {owners}\n"})
+
+    def _workflow_edit(self, base: str, rel: str = ".github/workflows/ci.yml", *, audit: bool = False) -> str:
+        _git(self.repo, "checkout", "-q", "-B", "pr", base)
+        body = (self.repo / rel).read_text(encoding="utf-8") if (self.repo / rel).exists() else ""
+        gate = '[gate]\nrun = ["echo", "hi"]\n' if rel == "local-gate.toml" else "# edit\n"
+        self._commit(f"edit {rel}", {rel: body + gate})
+        return self._stamp_ci_attestation(want_audit_sample=audit)
+
+    @requires_yaml_tooling
+    def test_trusted_owner_keeps_the_skip_on_a_workflow_edit(self) -> None:
+        base = self._owner_base()
+        head = self._workflow_edit(base)
+        code, out, err, outputs = self._run_verify(base, head)
+        self.assertEqual(code, 0, err)
+        self.assertEqual(outputs["trust_reason"], "trusted")
+        self.assertEqual(outputs["skip_lint"], "true")
+        self.assertIn("trusted owner dev", out)
+        payload: dict[str, object] = {"pull_request": {
+            "head": {"sha": head, "repo": {"full_name": "o/r"}}, "base": {"sha": base, "repo": {"full_name": "o/r"}},
+            "author_association": "OWNER", "user": {"login": "dev"}, "labels": []}}
+        needs = {"verify": {"result": "success", "outputs": {"skip_lint": "true"}}, "lint": {"result": "skipped"}}
+        jobs = verified_jobs(self.repo, "ci.yml", payload, event="pull_request", needs=needs)  # type: ignore[arg-type]
+        self.assertEqual([job.job for job in jobs], ["lint"])
+
+    @requires_yaml_tooling
+    def test_trusted_owner_does_not_widen_anything_else(self) -> None:
+        base = self._owner_base()
+        head = self._workflow_edit(base)
+        for name, kwargs, reason in (
+            ("fork", {"head_repo": "external/demo"}, "fork"),
+            ("no-write-access", {"author_association": "CONTRIBUTOR"}, "author-not-trusted"),
+            ("ci-full", {"labels": ("ci-full",)}, "full-label"),
+        ):
+            with self.subTest(case=name):
+                *_rest, outputs = self._run_verify(base, head, **kwargs)  # type: ignore[arg-type]
+                self.assertEqual((outputs["trust_reason"], outputs["skip_lint"]), (reason, "false"))
+        workflow = ".github/workflows/ci.yml"
+        for name, rel, audit, reason in (
+            ("audit-sample", workflow, True, "audit-sample"),
+            ("definition-edit", "ci-attestations.yml", False, "surface-changed"),
+            ("local-gate-edit", "local-gate.toml", False, "surface-changed"),
+        ):
+            with self.subTest(case=name):
+                *_rest, outputs = self._run_verify(base, self._workflow_edit(base, rel, audit=audit))
+                self.assertEqual((outputs["trust_reason"], outputs["skip_lint"]), (reason, "false"))
+        for owners in ('["someone-else"]', "[]", '"Dev"', "[1]"):
+            with self.subTest(owners=owners):
+                other = self._owner_base(owners)
+                *_rest, outputs = self._run_verify(other, self._workflow_edit(other))
+                self.assertEqual((outputs["trust_reason"], outputs["skip_lint"]), ("surface-changed", "false"))
+
+    def test_owner_named_only_by_the_head_is_not_trusted(self) -> None:
+        self._commit("self-enrol", {"ci.toml": 'schema = 3\n[lint]\ntrusted-owners = ["dev"]\n'})
+        *_rest, outputs = self._run_verify(self.base, self._stamp_ci_attestation())
+        self.assertEqual((outputs["trust_reason"], outputs["skip_lint"]), ("surface-changed", "false"))
+
     def test_standalone_audit_sample_forces_remote_run(self) -> None:
         self._commit("feature", {"src/lib.rs": "pub fn f() -> u32 { 2 }\n"})
         head = self._stamp_ci_attestation(want_audit_sample=True)

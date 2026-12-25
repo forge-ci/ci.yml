@@ -247,6 +247,7 @@ def decide_merge_group(repo: Path, event_name: str, event: MergeGroupEvent | Non
         head_repo=_text(pull, "head", "repo", "full_name"),
         base_repo=_text(pull, "base", "repo", "full_name"),
         labels=labels,
+        author_login=_text(pull, "user", "login"),
     )
     inner = decide(repo, pr_input)
     relation = "== queue tree" if not credit else "inputs == queue inputs"

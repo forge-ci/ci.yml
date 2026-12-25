@@ -16,6 +16,12 @@ schedule or dispatch run: the default-branch push after a merge always runs
 the jobs for real, which is the post-merge catch for a bad attestation or a
 merge skew, ahead of the release gate's exact-SHA full run.
 
+A repository may name owners in its base `ci.toml` (`[lint] trusted-owners`).
+A pull request opened by one of them keeps its attested skips when it edits a
+trust surface such as a workflow file. Editing the declarations that say what
+an attestation proves (`OWNER_FIXED_SURFACES`) still forces the remote run, and
+so do every other row and the audit sample.
+
 Reason codes (`trust_reason` output): `trusted`, `shadow` (would trust;
 mode = shadow), `not-pull-request`, `not-opted-in`, `base-unavailable`,
 `full-label`, `fork`, `author-not-trusted`, `head-not-attested`,
@@ -26,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+import tomllib
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from pathlib import Path
@@ -54,6 +61,9 @@ STANDALONE_SURFACES: tuple[str, ...] = (
     "ci.toml",
     "local-gate.toml",
 )
+# What an attestation means is declared here, so not even an owner's PR may
+# change one of these and be judged by receipts alone.
+OWNER_FIXED_SURFACES: frozenset[str] = frozenset({"ci-attestations.yml", "local-gate.toml"})
 TRUSTED_OUTPUT = "trusted"
 _JOB_REF = re.compile(r"^[^/:]+:[^:]+$")
 _LOCAL_USES = re.compile(r"""uses:\s*['"]?\./(?P<path>[^\s'"@]+)""")
@@ -131,6 +141,7 @@ class TrustInput:
     base_repo: str | None
     labels: tuple[str, ...]
     title_tags: tuple[str, ...] = ()
+    author_login: str | None = None
 
 
 @dataclass(frozen=True)
@@ -346,6 +357,36 @@ def _surfaces_for(repo: Path, base_sha: str, resolved: _BaseTrust) -> tuple[str,
     return surfaces
 
 
+def trusted_owners(repo: Path, base_sha: str) -> frozenset[str]:
+    """`[lint] trusted-owners` of the base commit's ci.toml; empty on any doubt."""
+
+    from ci_lint.local_gate import GitError, _git  # noqa: PLC0415 -- local_gate imports this module
+
+    try:
+        lint = tomllib.loads(_git(repo, "show", f"{base_sha}:ci.toml")).get("lint")
+    except (GitError, tomllib.TOMLDecodeError):
+        return frozenset()
+    owners = lint.get("trusted-owners") if isinstance(lint, dict) else None
+    if not isinstance(owners, list) or not all(isinstance(name, str) and name for name in owners):
+        return frozenset()
+    return frozenset(name.casefold() for name in owners)
+
+
+@dataclass(frozen=True)
+class _SurfaceHit:
+    path: str
+    pattern: str
+
+
+def _surface_hits(changed: list[str], surfaces: tuple[str, ...]) -> tuple[_SurfaceHit, ...]:
+    hits: list[_SurfaceHit] = []
+    for path in changed:
+        pattern = next((p for p in surfaces if path == p or glob_matches(p, path)), None)
+        if pattern is not None:
+            hits.append(_SurfaceHit(path, pattern))
+    return tuple(hits)
+
+
 def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
     from ci_lint.local_gate import GitError, _git  # noqa: PLC0415 -- local_gate imports this module
 
@@ -376,10 +417,12 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         changed = [p for p in _git(repo, "diff", "--name-only", merge_base, inp.head_sha).splitlines() if p]
     except GitError as exc:
         return _no("base-unavailable", f"cannot diff the PR: {exc}")
-    for path in changed:
-        for pattern in surfaces:
-            if path == pattern or glob_matches(pattern, path):
-                return _no("surface-changed", f"the PR changes {path} (surface {pattern}); only a remote run can validate it")
+    hits = _surface_hits(changed, surfaces)
+    by_owner = bool(hits) and (inp.author_login or "").casefold() in trusted_owners(repo, inp.base_sha)
+    blocking = next((hit for hit in hits if not by_owner or hit.path in OWNER_FIXED_SURFACES), None)
+    if blocking is not None:
+        return _no("surface-changed",
+                   f"the PR changes {blocking.path} (surface {blocking.pattern}); only a remote run can validate it")
     if audit_sampled(inp.head_sha, trust.audit_rate):
         return _no("audit-sample", f"1-in-{trust.audit_rate} audit: this head runs remotely to measure attestation honesty")
     if proof.via_ci_attestation:
@@ -388,7 +431,8 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         suffix = f"; lanes {', '.join(lane.id for lane in resolved.base.lanes)}"
     else:
         suffix = ""
-    detail = f"{inp.head_sha[:12]} attested for its tree, {len(changed)} changed path(s), no gate surface touched{suffix}"
+    touched = f"{len(hits)} gate surface(s) touched by trusted owner {inp.author_login}" if hits else "no gate surface touched"
+    detail = f"{inp.head_sha[:12]} attested for its tree, {len(changed)} changed path(s), {touched}{suffix}"
     if trust.mode == "shadow":
         return TrustDecision(False, True, "shadow", detail + " (mode = shadow: reported, not applied)")
     return TrustDecision(True, True, "trusted", detail)
