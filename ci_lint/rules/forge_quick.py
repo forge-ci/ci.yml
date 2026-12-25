@@ -179,7 +179,17 @@ def _quick_producers(doc: YamlValue) -> frozenset[str]:
     return frozenset(out)
 
 
-def _kill_switch_ok(runs_on: YamlValue) -> bool:
+def _private_route_ok(runs_on: YamlValue) -> bool:
+    """RUN-008: a private repository has no hosted fallback to switch to, so
+    a self-hosted forge-quick route (literal or through the variable) passes."""
+
+    text = _flat(runs_on)
+    return _names_quick(text) and not _HOSTED_FALLBACK_RE.search(text) and "ubuntu-latest" not in text.lower()
+
+
+def _kill_switch_ok(runs_on: YamlValue, private: bool = False) -> bool:
+    if private:
+        return _private_route_ok(runs_on)
     if not isinstance(runs_on, str):
         return False
     expr = runs_on.strip()
@@ -240,7 +250,9 @@ def _uses_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowl
     return findings
 
 
-def _job_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowlist) -> list[Finding]:
+def _job_findings(
+    ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowlist, private: bool
+) -> list[Finding]:
     findings: list[Finding] = []
     if not _timeout_ok(job.get("timeout-minutes")):
         findings.append(
@@ -260,18 +272,22 @@ def _job_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowli
                     f"drop `{key}:`; forge-quick runners have no docker, so container work runs elsewhere",
                 )
             )
-    if not _kill_switch_ok(job.get("runs-on")):
+    if not _kill_switch_ok(job.get("runs-on"), private):
         findings.append(
             _finding(
                 ctx,
                 "its `runs-on` does not go through the kill switch",
-                f"use `runs-on: {_KILL_SWITCH_EXAMPLE}`: an unset vars.{VAR} sends the job to hosted runners",
+                f"use `runs-on: [self-hosted, {LABEL}]` (private repositories never use hosted runners, RUN-008)"
+                if private
+                else f"use `runs-on: {_KILL_SWITCH_EXAMPLE}`: an unset vars.{VAR} sends the job to hosted runners",
             )
         )
     return findings
 
 
-def check_run_004(repo_root: Path, allowlist: Allowlist | None = None) -> list[Finding]:
+def check_run_004(
+    repo_root: Path, allowlist: Allowlist | None = None, *, private: bool = False
+) -> list[Finding]:
     allowed = load_allowlist() if allowlist is None else allowlist
     findings: list[Finding] = []
     for wf in load_workflows(repo_root):
@@ -286,7 +302,7 @@ def check_run_004(repo_root: Path, allowlist: Allowlist | None = None) -> list[F
             reach = _reach(job, producers)
             ctx = JobContext(wf.path, job_id, _job_line(text, job_id), reach.why)
             if reach.direct:
-                findings.extend(_job_findings(ctx, job, allowed))
+                findings.extend(_job_findings(ctx, job, allowed, private))
             elif reach.via_needs:
                 findings.append(
                     Finding(
@@ -394,9 +410,11 @@ def _decision_maker_reason(job: dict[str, YamlValue]) -> str | None:
     return None
 
 
-def _check_run_006_job(wf_path: str, text: str, job_id: str, job: dict[str, YamlValue]) -> Finding | None:
+def _check_run_006_job(
+    wf_path: str, text: str, job_id: str, job: dict[str, YamlValue], private: bool
+) -> Finding | None:
     reason = _decision_maker_reason(job)
-    if reason is None or _kill_switch_ok(job.get("runs-on")):
+    if reason is None or _kill_switch_ok(job.get("runs-on"), private):
         return None
     loc = _job_lines(text, job_id)
     if allowed(loc.header_raw, RULE_006) or allowed(loc.runs_on_raw, RULE_006):
@@ -420,7 +438,7 @@ def _check_run_006_job(wf_path: str, text: str, job_id: str, job: dict[str, Yaml
     )
 
 
-def check_run_006(repo_root: Path) -> list[Finding]:
+def check_run_006(repo_root: Path, *, private: bool = False) -> list[Finding]:
     """RUN-006: pool-routing and fast merge-queue administrative decision-maker
     jobs must route through the `vars.FORGE_QUICK_LABELS` kill switch."""
 
@@ -433,7 +451,7 @@ def check_run_006(repo_root: Path) -> list[Finding]:
         except OSError:
             text = ""
         for job_id, job in jobs_of(as_dict(wf.document)).items():
-            finding = _check_run_006_job(wf.path, text, job_id, job)
+            finding = _check_run_006_job(wf.path, text, job_id, job, private)
             if finding is not None:
                 findings.append(finding)
     return findings

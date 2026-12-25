@@ -104,6 +104,14 @@ dataclasses. Loading is **strict**:
 
 `github-action` ships no crate, no PyPI/npm distribution, no native binary and no CMake tree: an action is consumed by ref from its `dist/` bundle. Precheck drops every `RUST-`/`PKG-`/`BIN-`/`CPP-` finding for it before `[[exceptions]]` are applied, including Rust that its own smoke workflows build only to exercise the action. Everything else applies: `CT`, `TAG`, `WF`, `GEN`, `SEC`, `RUN`, `TOOL`, `CACHE`, `TEST`, `GATE`, `ACT`, `GHAPI`, `PY` (for its Python helper scripts), `PERF`, `REL`, `LAYOUT`, and the live/fleet families.
 
+## `[repo]`
+
+| Key | Type | Meaning |
+| --- | --- | --- |
+| `visibility` | `"private"` or `"public"` (optional) | The repository's GitHub visibility, the offline input to `RUN-008`: a private repository never uses GitHub-hosted runners. In Actions the event payload also says so, and `private` from either source wins. Undeclared and unknown means `RUN-008` is not checked. |
+
+Linter pins older than `RUN-008` reject this table with `CT-001`, so bump `linter` in the same change.
+
 ## `[platforms.<id>]`
 
 One entry per platform id (`linux-x64`, `windows-arm64`, ...). Each id
@@ -1061,6 +1069,7 @@ when neither PyYAML nor `yq` is available).
 | `SEC-004` | A `uses:` action not in `[allow].actions`, or not pinned to a 40-hex commit SHA. | Allowlist it and/or pin it by SHA. |
 | `RUN-001` | A `runs-on` label outside the fleet list, or any `-latest` label. A `runs-on: ${{ matrix.<var>.runs_on }}` job whose `strategy.matrix.<var>` is built from a precheck plan platform-lanes output (`platform_lanes_json`/`platform_lanes_todo_json` -- these enumerate `[platforms]`) is resolved statically the same way: every `[platforms].*.runs-on` is checked, reported against `ci.toml` if bad. A `${{ matrix.<k> }}`/`${{ matrix.<k>.<f> }}` whose values are all literal entries of the job's own `strategy.matrix` (list or `include`) is checked value by value against the fleet list. Any other dynamic `runs-on` expression is `needs_review`, not a violation. | Use a fleet label: `ubuntu-24.04`, `ubuntu-24.04-arm`, `windows-2025`, `windows-11-arm`, `macos-15`, `macos-15-intel`. |
 | `RUN-002` | ci.yml#12: a cross-compiled job's display name must show where it builds and where it runs. Detected on the same platform-lanes matrix signal as `RUN-001`'s matrix case. A leg whose `runs-on` is a STATIC label (it always builds there, e.g. soldr cross-compiling on `ubuntu-24.04` for a Windows/macOS target) but whose `name:` has no `(on <host>...)` annotation is a violation; a leg whose `runs-on` is the dynamic `${{ matrix.<var>.runs_on }}` expression (it executes natively, compiling assumed impossible) but whose `name:` has no `(native...)` annotation is a violation. | Add a `(on <build-host>, <tool>)` annotation to the build leg's `name:` (e.g. `(on ubuntu-24.04, soldr)`) and a `(native...)` annotation to the exec leg's `name:`, so the Checks tab shows both sides of the split without opening the job. |
+| `RUN-008` | A private repository can select a GitHub-hosted runner (literal, expression fallback, matrix, input, `needs` output, `pool-select` `fallback`, or `[platforms.*].runs-on`). Silent when public; "not checked" when visibility is unknown. | Route to a self-hosted runner and give `pool-select` a self-hosted `fallback:`; cross-build macOS, Windows and Linux arm64. |
 | `WF-001` | A job has no `timeout-minutes`. | Add one. |
 | `WF-002` | A workflow has no top-level `concurrency` (except `ci-pre.yml`, where it is `GEN-015`). | Add one. |
 | `WF-003` | `continue-on-error` anywhere. | Remove it; fix or gate the step instead. |
