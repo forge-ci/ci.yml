@@ -37,8 +37,9 @@ decision history (operator access).
 
 Each network call has a timeout of at most three seconds. If Signal reports
 `runner_starting` with a pending reservation, the selector retries for up to
-114 seconds, leaving room for OIDC and a best-effort release within the
-two-minute selector job. If the runner is still starting, the selector
+75 seconds, shared by every pool-select step of the job, so a two-minute job
+limit is enough (forge-ci/ci.yml#707). A cancelled step releases its pending
+reservation. If the runner is still starting, the selector
 releases the lease and reports `runner_start_timeout`. Missing credentials,
 request errors and invalid responses also select the configured hosted fallback.
 The selector requires a positive reservation TTL that outlasts the grant request.
@@ -94,7 +95,7 @@ using GitHub OIDC. Set `lease-class` for the build and grant the selector job
 `id-token: write`. The broker reserves capacity, then delegates the runner
 start to an eligible host. The selector returns the unique lease label after
 GitHub reports the runner online. It falls back immediately when capacity is
-unavailable or the reservation TTL is stale. If the broker is starting a runner, the selector waits up to 114
+unavailable or the reservation TTL is stale. If the broker is starting a runner, the selector waits up to 75
 seconds, then releases the reservation and selects the hosted fallback.
 
 ### Legacy capacity decisions
