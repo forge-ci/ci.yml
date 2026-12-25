@@ -16,6 +16,7 @@ from ci_lint.tests.helpers import requires_yaml_tooling
 KILL = "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
 POOL_SELECT = "forge-ci/ci.yml/actions/pool-select@837ae7f3ed55d1aaa74044601a62842845400d67"
 POOL_SELECT_PREV = "forge-ci/ci.yml/actions/pool-select@52f6ada3ed0cb8622e31f1a16d506fb853b731b0"
+POOL_SELECT_707 = "forge-ci/ci.yml/actions/pool-select@dbe7551a381fc67dc0bbbf6c01d13574fc32a9f8"
 APP_TOKEN = "actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc"
 README = Path(__file__).resolve().parents[2] / "actions" / "pool-select" / "README.md"
 
@@ -41,6 +42,10 @@ class Run004Test(unittest.TestCase):
             f"      - uses: {APP_TOKEN} # v3.4.0\n        id: t\n      - uses: {POOL_SELECT}\n      - run: echo ok\n"
         )
         self.assertEqual([], _check(_job(steps=steps)))
+
+    def test_green_pool_select_with_the_shared_wait_budget_is_allowlisted(self) -> None:
+        """forge-ci/ci.yml#707: the selector sha callers move to."""
+        self.assertEqual([], _check(_job(steps=f"      - uses: {POOL_SELECT_707}\n")))
 
     def test_green_trusted_event_guard_in_kill_switch(self) -> None:
         runs_on = (
@@ -83,7 +88,7 @@ class Run004Test(unittest.TestCase):
         steps = "      - uses: forge-ci/ci.yml/actions/pool-select@30bb7510000000000000000000000000000000aa\n"
         findings = _check(_job(steps=steps))
         self.assertEqual(1, len(findings))
-        self.assertIn(POOL_SELECT, findings[0].fix)
+        self.assertIn(POOL_SELECT_707, findings[0].fix)  # the newest entry is the one suggested
 
     def test_red_local_and_docker_actions(self) -> None:
         steps = "      - uses: ./.github/actions/x\n      - uses: docker://alpine:3\n"
