@@ -912,6 +912,26 @@ packages `ci_lint` (still stdlib-only; `ci-lint[yaml]` adds PyYAML):
 | `pypi.environment` | string | e.g. `"pypi"`. The PyPI job allowed `id-token: write` must be named `publish` and set this as its `environment` (a crates.io trusted-publishing job is the other accepted `id-token: write` holder -- see `SEC-002`). `SEC-002`. |
 | `pypi.mode` | string | `"mock"` in the template: proves the OIDC identity, never uploads. The planner maps a flow's `publish = "pypi"` through this value. |
 
+### `[publish.release]`
+
+`REL-014`: where the version on `main` must exist. Optional table; without it a repository that names a version gets one `needs_review`.
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `channels` | array of strings (required) | Any of `"github-release"`, `"crates-io"`, `"pypi"`, `"npm"`. `[]` declares that the repository does not publish. |
+| `mode` | string | `"report"` (default: `needs_review`) or `"enforce"` (violations). |
+| `max-pending-days` | int | Lifetime of `version-pending.toml`, 1-30, default 7. |
+| `version-from` | string | `"cargo"`, `"pyproject"` or `"package-json"`: the manifest that names the `github-release` version. Default: the first of those that has one. |
+| `crate`, `pypi-name`, `npm-name` | string | Registry package name when the root manifest's name is not it (required for `crates-io` in a virtual workspace). |
+
+The pending marker is a repo-root `version-pending.toml`:
+
+```toml
+version = "1.2.3"
+owner = "who publishes it"
+date = 2026-12-24
+```
+
 ## `[[exceptions]]`
 
 An array of tables, one per declared exception.
@@ -1082,6 +1102,7 @@ when neither PyYAML nor `yq` is available).
 | `PKG-006` | (round-5, `ci-lint release verify`) The staged release artifact set is missing/duplicates/has an extra wheel for a declared platform, is missing/duplicates the sdist, disagrees on version across artifacts, or (with `--smoke`) is missing/has a failing native-install smoke result for a staged wheel. | Stage exactly one wheel per declared platform plus one sdist, all at the same version, each passing its native install smoke. |
 | `PKG-012` | (static precheck + `local-gate lint`, `ci_lint.rules.pkg_sdist_pax.check_pkg_012`; runtime via `ci-lint wheel check --sdist` and `ci-lint release verify`) PyPI sdist `.tar.gz` uses GNU-style (`b"ustar  \x00"` / `@LongLink`), V7, sparse, or `CONTTYPE` tar headers instead of POSIX.1-2001 `pax` (`b"ustar\x0000"`), or `uv.lock`/`pyproject.toml` pins `maturin < 1.14.0`, or a CI script/workflow packs sdists with `GNU_FORMAT`/`USTAR_FORMAT` or `tar` without `--format=pax` (`pypi/warehouse#21012`/`#21139`). | Upgrade `maturin` to `>=1.15,<2` (`uv lock --upgrade-package maturin`), use `tarfile.PAX_FORMAT` or `tar --format=pax`, and verify the built `.tar.gz` with `ci-lint wheel check --sdist` / `ci-lint release verify`. |
 | `REL-009` | (Mandatory static precheck, #573) A native release's Cargo profile has insufficient debug info, strips it during build, or uses the wrong split setting for Linux/macOS. A native upload lacks a matching symbols asset or symbol collection before packaging. | Preserve line tables and collect and upload the per-target sidecar. See [Release debug-symbol sidecars](policy-general.md#release-debug-symbol-sidecars). |
+| `REL-014` | The version a manifest names is not published on a declared `[publish.release]` channel and has no matching unexpired `version-pending.toml`; or the marker names another version or has expired. `needs_review` unless `mode = "enforce"`; an unreachable source is always `needs_review`. | Publish the version, or add the marker with version, owner and date. |
 | `PKG-001` | (round M2-20, static) The PR-push flow (`[flow.pr]`, or its `extends` chain, or the first declared flow) has no `required = true` suite whose `run` command performs a wheel install smoke. | Add a suite (e.g. `suites.smoke = { run = "ci/wheel.py smoke", required = true }`) that builds+installs the wheel into a clean venv and smoke-tests it, and select it in the PR flow. |
 | `PKG-002` | (round M2-20, static; applies only when `package.json` exists at the repo root) No workflow step runs both `npm pack` and `npm ci`/`npm install`. | Add a quick-gate step that packs the tarball, installs it into a clean directory, and smoke-tests the installed package. |
 | `CACHE-007` | (round M2-20) Static: a sanctioned `actions/cache*` step's declared `path:` input names a linked test binary, a nextest archive, `incremental/`, a whole `target/` directory, or a CMake build tree (`build/`, `build-*/`, `build_*/`, `cmake-build-*/`, `out/build/*`, `CMakeFiles/`, `CMakeCache.txt`; #393). Runtime (`ci-lint cache payload-check --manifest <file>`): same classification against a save's actual path manifest. | Remove the forbidden path from the cache payload; publish it as a short-retention artifact instead ([cache].never; zackees/zccache#1525, soldr#2931-#2938). |

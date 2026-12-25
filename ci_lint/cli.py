@@ -119,6 +119,7 @@ from ci_lint.rules.cache_static import parse_size as cache_parse_size
 from ci_lint.rules.complexity import register as register_complexity
 from ci_lint.rules.env_registry import register as register_env_registry
 from ci_lint.rules.contract import extract_bracket_tokens
+from ci_lint.rules.version_published import Sources, check_rel_014_published
 from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage
 from ci_lint.runtime.dylint import render_text as render_dylint_coverage_text
 from ci_lint.runtime.dylint import to_json_dict as dylint_coverage_to_json_dict
@@ -157,6 +158,7 @@ from ci_lint.runtime.wheel import (
     soldr_requires_floor,
     wheel_check_to_json_dict,
 )
+from ci_lint.exceptions import apply_exceptions
 from ci_lint.schema import CiToml, load_ci_toml
 from ci_lint.selftest import run_selftest
 from ci_lint.settings_audit import DEFAULT_GATE_CHECK_NAME
@@ -405,6 +407,23 @@ def _live_cache_findings(ci: CiToml | None, *, default_branch: str | None) -> li
     return out
 
 
+def _live_release_findings(repo_root: Path, ci: CiToml | None) -> list[Finding]:
+    """REL-014's publication lookup, for `precheck --live` and `audit`."""
+
+    if ci is None:
+        return []
+    sources = Sources(
+        github=default_fetch_status,
+        public=default_fetch_status,
+        repo_slug=os.environ.get("GITHUB_REPOSITORY"),
+        token=os.environ.get("GITHUB_TOKEN"),
+    )
+    found = check_rel_014_published(repo_root, ci.publish.release, sources)
+    # `apply_exceptions` also re-reports ci.toml's own exception problems,
+    # which precheck already printed: keep this rule's findings only.
+    return [f for f in apply_exceptions(ci, found).findings if f.rule == "REL-014"]
+
+
 def _warn_yaml_skipped(findings: tuple[Finding, ...]) -> None:
     if any(f.rule == YAML_TOOLING_RULE for f in findings):
         print(
@@ -422,6 +441,7 @@ def _cmd_precheck(args: argparse.Namespace) -> int:
     result = run_precheck(repo_root, title=title, local=args.local, live=args.live)
     if args.live:
         extra = _live_cache_findings(result.ci, default_branch=args.default_branch)
+        extra += _live_release_findings(repo_root, result.ci)
         result = replace(result, findings=result.findings + tuple(extra))
 
     _warn_yaml_skipped(result.findings)
@@ -853,6 +873,7 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         gate_check_name=args.gate_check_name,
         repo_root=repo_root,
     )
+    report = replace(report, findings=report.findings + tuple(_live_release_findings(repo_root, ci)))
     print(json.dumps(settings_audit_to_json_dict(report), indent=2) if args.json else render_settings_audit_text(report))
     return 1 if any(f.status == Status.VIOLATION for f in report.findings) else 0
 

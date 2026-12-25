@@ -479,9 +479,31 @@ class PypiPublish:
     mode: str
 
 
+RELEASE_CHANNELS: tuple[str, ...] = ("github-release", "crates-io", "pypi", "npm")
+RELEASE_VERSION_SOURCES: tuple[str, ...] = ("cargo", "pyproject", "package-json")
+RELEASE_MODES: tuple[str, ...] = ("report", "enforce")
+DEFAULT_MAX_PENDING_DAYS = 7
+MAX_PENDING_DAYS_CEILING = 30
+
+
+@dataclass(frozen=True)
+class ReleaseDecl:
+    """`[publish.release]` (REL-014, forge-ci/ci.yml#632). Empty `channels`
+    declares that the repository does not publish."""
+
+    channels: tuple[str, ...]
+    mode: str = "report"
+    max_pending_days: int = DEFAULT_MAX_PENDING_DAYS
+    version_from: str | None = None
+    crate: str | None = None
+    pypi_name: str | None = None
+    npm_name: str | None = None
+
+
 @dataclass(frozen=True)
 class PublishConfig:
     pypi: PypiPublish | None
+    release: ReleaseDecl | None = None
 
 
 # ── Exceptions ────────────────────────────────────────────────────────────
@@ -1298,6 +1320,43 @@ def _parse_env(root: Cursor) -> EnvConfig | None:
     )
 
 
+def _parse_release(root: Cursor, publish: Cursor) -> ReleaseDecl | None:
+    raw = publish.table_("release", required=False)
+    if raw is None:
+        return None
+    sub = Cursor(raw, "publish.release", root.findings, root.source)
+    channels = sub.list_str("channels", required=True)
+    mode = sub.str_("mode", required=False, default="report") or "report"
+    version_from = sub.str_("version-from", required=False)
+    days = sub.int_("max-pending-days", required=False, default=DEFAULT_MAX_PENDING_DAYS)
+    crate = sub.str_("crate", required=False)
+    pypi_name = sub.str_("pypi-name", required=False)
+    npm_name = sub.str_("npm-name", required=False)
+
+    unknown = [c for c in channels if c not in RELEASE_CHANNELS]
+    if unknown:
+        _reuse_finding(
+            root, sub, "channels", f"unknown channel(s) {unknown!r}", f"use only {', '.join(RELEASE_CHANNELS)}"
+        )
+        channels = tuple(c for c in channels if c in RELEASE_CHANNELS)
+    if mode not in RELEASE_MODES:
+        _reuse_finding(root, sub, "mode", f"got {mode!r}", f"set it to one of {', '.join(RELEASE_MODES)}")
+        mode = "report"
+    if version_from is not None and version_from not in RELEASE_VERSION_SOURCES:
+        _reuse_finding(
+            root, sub, "version-from", f"got {version_from!r}",
+            f"set it to one of {', '.join(RELEASE_VERSION_SOURCES)}",
+        )
+        version_from = None
+    if days is None or not 1 <= days <= MAX_PENDING_DAYS_CEILING:
+        _reuse_finding(
+            root, sub, "max-pending-days", f"got {days!r}", f"use a value from 1 to {MAX_PENDING_DAYS_CEILING}"
+        )
+        days = DEFAULT_MAX_PENDING_DAYS
+    sub.finish()
+    return ReleaseDecl(channels, mode, days, version_from, crate, pypi_name, npm_name)
+
+
 def _parse_publish(root: Cursor) -> PublishConfig:
     raw = root.table_("publish", required=True)
     if raw is None:
@@ -1312,8 +1371,9 @@ def _parse_publish(root: Cursor) -> PublishConfig:
         mode = psub.str_("mode") or ""
         psub.finish()
         pypi = PypiPublish(auth=auth, environment=environment, mode=mode)
+    release = _parse_release(root, sub)
     sub.finish()
-    return PublishConfig(pypi=pypi)
+    return PublishConfig(pypi=pypi, release=release)
 
 
 def _parse_exceptions(root: Cursor) -> tuple[ExceptionEntry, ...]:

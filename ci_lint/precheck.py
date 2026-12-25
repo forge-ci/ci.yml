@@ -54,6 +54,7 @@ from ci_lint.rules.release_channels import check_rel_010
 from ci_lint.rules.release_forge_cache import check_rel_012
 from ci_lint.rules.npm_publish import check_rel_013
 from ci_lint.rules.release_sdist_gate import check_rel_011
+from ci_lint.rules.version_published import check_rel_014
 from ci_lint.rules.host_sweeps import check_gen_030
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.script_tests import check_gate_018
@@ -312,6 +313,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rel_011(repo_root))
         all_findings.extend(check_rel_012(repo_root))
         all_findings.extend(check_rel_013(repo_root))
+        all_findings.extend(check_rel_014(repo_root, ci.publish.release))
         all_findings.extend(check_gen_023(repo_root))
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))
