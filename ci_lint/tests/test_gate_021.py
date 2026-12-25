@@ -60,3 +60,58 @@ class ShellLintGateTests(TestCase):
     def test_workflow_invocation_counts(self) -> None:
         workflow = "jobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: shellcheck -S style a.sh\n"
         self.assertEqual([], self.findings({"a.sh": "echo\n", ".github/workflows/ci.yml": workflow}))
+
+
+class SoldrLintShellStepTests(TestCase):
+    """#656: `soldr lint` runs pinned shellcheck (`-S info`) since soldr 0.9.69."""
+
+    def findings(self, files: dict[str, str]) -> list[str]:
+        tmp = _repo({"a.sh": "echo a\n", "Cargo.toml": "[package]\n", **files})
+        self.addCleanup(tmp.cleanup)
+        return [finding.message for finding in check_gate_021(Path(tmp.name))]
+
+    def workflow(self, run: str, version: str = "") -> dict[str, str]:
+        pin = f"      - uses: forge-ci/setup-soldr@v0\n        with:\n          version: '{version}'\n" if version else ""
+        return {".github/workflows/ci.yml": f"jobs:\n  lint:\n    steps:\n{pin}      - run: {run}\n"}
+
+    def test_soldr_lint_suites_with_the_shell_step_pass(self) -> None:
+        for run in ("soldr lint", "soldr lint --check", "soldr lint rust", "soldr --no-cache lint all"):
+            self.assertEqual([], self.findings(self.workflow(run)), run)
+
+    def test_prooft_soldr_lane_passes(self) -> None:
+        definition = "version: 1\nlanes:\n  rust: {run: soldr}\ngates:\n  rust/all/lint: {lane: rust}\n"
+        self.assertEqual([], self.findings({"ci-attestations.yml": definition}))
+        block = "version: 1\nlanes:\n  rust:\n    run: soldr\ngates:\n  rust/all/lint: {lane: rust}\n"
+        self.assertEqual([], self.findings({"ci-attestations.yml": block}))
+
+    def test_suites_without_the_shell_step_are_flagged(self) -> None:
+        for run in ("soldr lint python", "soldr lint deps", "soldr lint ci", "soldr lint plan", "soldr cargo clippy"):
+            self.assertEqual(1, len(self.findings(self.workflow(run))), run)
+
+    def test_disabled_shell_step_is_flagged(self) -> None:
+        for table in ("shell = false\n", 'steps = ["fmt", "clippy"]\n'):
+            manifest = f"[workspace.metadata.soldr.lint]\n{table}"
+            self.assertEqual(1, len(self.findings({**self.workflow("soldr lint"), "Cargo.toml": manifest})), table)
+
+    def test_weak_soldr_severity_is_flagged(self) -> None:
+        manifest = '[workspace.metadata.soldr.lint]\nshell = { severity = "warning" }\n'
+        messages = self.findings({**self.workflow("soldr lint"), "Cargo.toml": manifest})
+        self.assertIn("severity warning", messages[0])
+
+    def test_direct_shellcheck_still_passes_when_the_soldr_step_is_off(self) -> None:
+        self.assertEqual([], self.findings({"lint": SHELLCHECK, "Cargo.toml": "[workspace.metadata.soldr.lint]\nshell = false\n"}))
+
+    def test_soldr_older_than_the_shell_step_is_flagged(self) -> None:
+        self.assertEqual(1, len(self.findings(self.workflow("soldr lint", version="0.9.68"))))
+        self.assertEqual([], self.findings(self.workflow("soldr lint", version="0.9.69")))
+
+    def test_old_pin_in_a_job_without_lint_is_ignored(self) -> None:
+        experiment = (
+            "jobs:\n  bench:\n    steps:\n      - uses: forge-ci/setup-soldr@v0\n        with:\n"
+            "          version: '0.9.60'\n      - run: soldr cargo build\n"
+        )
+        files = {**self.workflow("soldr lint"), ".github/workflows/experiment.yml": experiment}
+        self.assertEqual([], self.findings(files))
+        indirect = experiment.replace("soldr cargo build", "./lint")
+        files[".github/workflows/experiment.yml"] = indirect
+        self.assertEqual(1, len(self.findings(files)))

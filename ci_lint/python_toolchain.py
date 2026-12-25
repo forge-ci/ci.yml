@@ -66,7 +66,7 @@ def ruff_config(repo: Path) -> dict:
     return {}
 
 
-def lint_command(tokens: list[str]) -> tuple[str, ...]:
+def lint_command(tokens: list[str], tools: frozenset[str] = LINT_TOOLS) -> tuple[str, ...]:
     """Recognize literal invocations, excluding tool dependency arguments."""
     words = iter(tokens)
     for token in words:
@@ -82,7 +82,7 @@ def lint_command(tokens: list[str]) -> tuple[str, ...]:
             if next(words, None) != "-m":
                 return ()
             name = next(words, "")
-        if name in LINT_TOOLS:
+        if name in tools:
             return (name, *words)
         return ()
     return ()
@@ -105,9 +105,9 @@ def _split_shell_tokens(text: str) -> Iterator[list[str]]:
                 start = end + 1
 
 
-def _shell(text: str) -> Iterator[tuple[str, ...]]:
+def _shell(text: str, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[str, ...]]:
     for segment in _split_shell_tokens(text):
-        command = lint_command(segment)
+        command = lint_command(segment, tools)
         if command:
             yield command
 
@@ -145,7 +145,7 @@ def soldr_lint_extra_commands(cargo_toml: Path) -> list[list[str]]:
     return out
 
 
-def _python(text: str) -> Iterator[tuple[str, ...]]:
+def _python(text: str, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -156,27 +156,27 @@ def _python(text: str) -> Iterator[tuple[str, ...]]:
                 item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else ""
                 for item in node.elts
             ]
-            command = lint_command(tokens)
+            command = lint_command(tokens, tools)
             if command:
                 yield command
 
 
-def _structured(node: YamlValue) -> Iterator[tuple[str, ...]]:
+def _structured(node: YamlValue, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
     if isinstance(node, dict):
         for key, value in node.items():
             if key in {"run", "entry"} and isinstance(value, str):
-                yield from _shell(value)
+                yield from _shell(value, tools)
             elif key in {"run", "command"} and isinstance(value, list) and all(isinstance(word, str) for word in value):
-                command = lint_command([str(word) for word in value])
+                command = lint_command([str(word) for word in value], tools)
                 if command:
                     yield command
-            elif key == "id" and isinstance(value, str) and value in LINT_TOOLS:
+            elif key == "id" and isinstance(value, str) and value in tools:
                 yield (value,)
             else:
-                yield from _structured(value)
+                yield from _structured(value, tools)
     elif isinstance(node, list):
         for value in node:
-            yield from _structured(value)
+            yield from _structured(value, tools)
 
 
 def lint_surface(path: str) -> bool:
@@ -192,7 +192,7 @@ def lint_surface(path: str) -> bool:
     )
 
 
-def _package_json_commands(text: str) -> Iterator[tuple[str, ...]]:
+def _package_json_commands(text: str, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
     try:
         scripts = json.loads(text).get("scripts", {})
     except (ValueError, AttributeError):
@@ -200,35 +200,35 @@ def _package_json_commands(text: str) -> Iterator[tuple[str, ...]]:
     if isinstance(scripts, dict):
         for value in scripts.values():
             if isinstance(value, str):
-                yield from _shell(value)
+                yield from _shell(value, tools)
 
 
-def _cargo_commands(path: Path) -> Iterator[tuple[str, ...]]:
+def _cargo_commands(path: Path, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
     for argv in soldr_lint_extra_commands(path):
-        command = lint_command(argv)
+        command = lint_command(argv, tools)
         if command:
             yield command
 
 
-def commands(path: Path) -> Iterator[tuple[str, ...]]:
+def commands(path: Path, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[str, ...]]:
     if not path.is_file() or path.is_symlink():
         return
     if path.suffix in {".yml", ".yaml"}:
-        yield from _structured(load_yaml_file(path).document)
+        yield from _structured(load_yaml_file(path).document, tools)
         return
     if path.name == "local-gate.toml":
-        yield from _structured(_toml(path))
+        yield from _structured(_toml(path), tools)
         return
     if path.name == "Cargo.toml":
-        yield from _cargo_commands(path)
+        yield from _cargo_commands(path, tools)
         return
     text = path.read_text(encoding="utf-8", errors="replace")
     if path.name == "package.json":
-        yield from _package_json_commands(text)
+        yield from _package_json_commands(text, tools)
     elif path.suffix == ".py" or text.startswith("#!") and "python" in text.splitlines()[0]:
-        yield from _python(text)
+        yield from _python(text, tools)
     else:
-        yield from _shell(text)
+        yield from _shell(text, tools)
 
 
 def ruff_import_check(command: tuple[str, ...], config: dict) -> bool:
