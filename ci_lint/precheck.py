@@ -43,7 +43,7 @@ from ci_lint.rules.cpp_ctest import check_cpp_001
 from ci_lint.rules.default_branch_skip import check_gen_021
 from ci_lint.rules.doc_claims import check_gen_010_static
 from ci_lint.rules.env_registry import check_gen_035
-from ci_lint.rules.fleet_build_config import check_fleet_build_config
+from ci_lint.rules.fleet_build_config import OptOut, check_fleet_build_config, evaluate_rust_042
 from ci_lint.rules.forge_first import check_run_007
 from ci_lint.rules.forge_quick import check_run_004, check_run_006
 from ci_lint.rules.full_label import check_gen_031
@@ -302,6 +302,9 @@ class PrecheckResult:
     cache_arithmetic: str | None
     local: bool = False
     visibility_note: str | None = None
+    # Same-line `# ci-lint: allow <RULE> <reason>` opt-outs a rule reports
+    # instead of a finding (RUST-042, forge-ci/soldr#5346).
+    opt_outs: tuple[OptOut, ...] = ()
 
 
 def is_local_run(local_flag: bool) -> bool:
@@ -318,6 +321,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
     findings = _loaded.findings
     all_findings: list[Finding] = list(findings)
     cache_arithmetic: str | None = None
+    opt_outs: tuple[OptOut, ...] = ()
     visibility_note: str | None = None
     local_run = is_local_run(local)
 
@@ -384,6 +388,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_040(repo_root))
         scan = scan_repo(repo_root)
         all_findings.extend(check_fleet_build_config(repo_root, scan))
+        opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
         all_findings.extend(check_gen_039(repo_root, scan))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
@@ -454,6 +459,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         cache_arithmetic=cache_arithmetic,
         visibility_note=visibility_note,
         local=local_run,
+        opt_outs=opt_outs,
     )
 
 
@@ -472,6 +478,11 @@ def render_text(result: PrecheckResult) -> str:
         lines.append(f"== {rule} ({len(by_rule[rule])}) ==")
         for f in by_rule[rule]:
             lines.append(f.render())
+        lines.append("")
+
+    if result.opt_outs:
+        lines.append(f"== opt-outs ({len(result.opt_outs)}) ==")
+        lines.extend(o.render() for o in result.opt_outs)
         lines.append("")
 
     if result.cache_arithmetic:
@@ -507,6 +518,10 @@ def render_markdown_summary(result: PrecheckResult) -> str:
         for f in by_rule[rule]:
             lines.append(f"| {f.status.value} | `{f.location()}` | {f.message} | {f.fix} |")
         lines.append("")
+    if result.opt_outs:
+        lines.extend(["## Opt-outs", "", "| rule | location | reason |", "| --- | --- | --- |"])
+        lines.extend(f"| {o.rule} | `{o.location()}` | {o.reason} |" for o in result.opt_outs)
+        lines.append("")
     if result.cache_arithmetic:
         lines.append("```")
         lines.append(result.cache_arithmetic)
@@ -532,6 +547,7 @@ def render_json(result: PrecheckResult) -> str:
     return json.dumps(
         {
             "findings": payload,
+            "opt_outs": [{"rule": o.rule, "path": o.path, "line": o.line, "reason": o.reason} for o in result.opt_outs],
             "elapsed_seconds": result.elapsed_seconds,
             "violations": sum(1 for f in result.findings if f.status == Status.VIOLATION),
         },

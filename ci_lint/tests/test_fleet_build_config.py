@@ -1,5 +1,6 @@
 """Tests for the warn-only fleet build-config rules (forge-ci/soldr#5300):
-RUST-041..043 and GEN-039."""
+RUST-041..043 and GEN-039, and RUST-042's required `--cfg tokio_unstable`
+(forge-ci/soldr#5346)."""
 
 from __future__ import annotations
 
@@ -9,16 +10,19 @@ from dataclasses import replace
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
-from ci_lint.precheck import has_violations, run_precheck
+from ci_lint.precheck import has_violations, render_json, render_markdown_summary, render_text, run_precheck
 from ci_lint.rules.fleet_build_config import (
     CANONICAL_DEV_TOML,
     check_rust_041,
     check_rust_042,
     check_rust_043,
+    evaluate_rust_042,
 )
 from ci_lint.rules.lint_entrypoint import check_gen_039
 
 WARN_RULES = ("RUST-041", "RUST-042", "RUST-043", "GEN-039")
+FLAG = '"--cfg", "tokio_unstable"'
+CONFIG = f"[build]\nrustflags = [{FLAG}]\n"
 MANIFEST = '[package]\nname = "a"\nversion = "0.1.0"\n\n[lib]\ndoctest = false\n' + CANONICAL_DEV_TOML
 
 
@@ -68,13 +72,13 @@ class RustflagsTests(_Repo):
         self.write(
             ".github/workflows/ci.yml",
             "jobs:\n"
-            "  asan:\n    env:\n      RUSTFLAGS: -Cdebuginfo=1\n"
-            "  musl:\n    env:\n      RUSTFLAGS: -C target-feature=+crt-static\n"
+            "  asan:\n    env:\n      RUSTFLAGS: --cfg tokio_unstable -Cdebuginfo=1\n"
+            "  musl:\n    env:\n      RUSTFLAGS: >-\n        --cfg tokio_unstable\n        -C target-feature=+crt-static\n"
             "  build:\n    steps:\n"
-            "      - run: RUSTFLAGS=-Cinstrument-coverage soldr cargo build\n"
+            "      - run: RUSTFLAGS='--cfg tokio_unstable -Cinstrument-coverage' soldr cargo build\n"
             "      - run: RUSTFLAGS=-Dwarnings soldr cargo build  # ci-lint: allow RUST-042 docs only\n",
         )
-        self.write(".github/workflows/release.yml", "env:\n  RUSTFLAGS: -Cstrip=symbols\n")
+        self.write(".github/workflows/release.yml", 'env:\n  RUSTFLAGS: "--cfg tokio_unstable -Cstrip=symbols"\n')
         self.write("ci/run.py", 'import os\nprint(os.environ.get("RUSTFLAGS", ""))\n# RUSTFLAGS=x\n')
         self.assertEqual([], check_rust_042(self.root))
 
@@ -88,6 +92,147 @@ class RustflagsTests(_Repo):
         self.write("scripts/gate.sh", "export RUSTFLAGS='--cfg x'\n")
         findings = check_rust_042(self.root)
         self.assertEqual([1, 2, 2, 7], self.lines(findings))
+        by_path = {f.path: f.message for f in findings}
+        self.assertIn("outside an allowlisted context", by_path["ci/run.py"])
+        self.assertNotIn("does not start with", by_path["ci/run.py"])
+        self.assertIn("does not start with `--cfg tokio_unstable`", by_path["scripts/gate.sh"])
+
+
+class RequiredFlagTests(_Repo):
+    """forge-ci/soldr#5346: every rustflags source starts with the fleet flag."""
+
+    def config_findings(self, config: str | None) -> list[Finding]:
+        self.write("Cargo.toml", MANIFEST)
+        if config is not None:
+            self.write(".cargo/config.toml", config)
+        findings = check_rust_042(self.root)
+        self.lines(findings)
+        self.assertTrue(all(f.rule == "RUST-042" and f.path == ".cargo/config.toml" for f in findings))
+        return findings
+
+    def test_workspace_without_the_flag_is_reported(self) -> None:
+        for config in (None, "[alias]\nx = 'check'\n", '[build]\nrustflags = ["-Dwarnings"]\n'):
+            with self.subTest(config=config):
+                findings = self.config_findings(config)
+                self.assertEqual(1, len(findings), findings)
+                self.assertIn('[build] rustflags must start with "--cfg", "tokio_unstable"', findings[0].message)
+
+    def test_flag_not_leading_or_spelled_as_one_element_is_reported(self) -> None:
+        for flags in (
+            '"-Dwarnings", "--cfg", "tokio_unstable"',
+            '"--cfg=tokio_unstable"',
+            '"--cfg", "tokio_unstable_x"',
+        ):
+            with self.subTest(flags=flags):
+                self.assertEqual(1, len(self.config_findings(f"[build]\nrustflags = [{flags}]\n")))
+
+    def test_workspace_with_the_flag_passes(self) -> None:
+        self.assertEqual([], self.config_findings(CONFIG))
+        self.assertEqual([], self.config_findings('[build]\nrustflags = "--cfg tokio_unstable -Dwarnings"\n'))
+
+    def test_target_list_that_drops_the_flag_is_reported(self) -> None:
+        target = "\n[target.x86_64-unknown-linux-gnu]\nlinker = 'clang'\nrustflags = [{}]\n"
+        cfg = "\n[target.'cfg(windows)']\nrustflags = [\n  {},\n  \"-Ctarget-feature=+crt-static\",\n]\n"
+        dropped = CONFIG + target.format('"-Clink-arg=-fuse-ld=lld"') + cfg.format('"-Clink-arg=/DEBUG"')
+        findings = self.config_findings(dropped)
+        self.assertEqual([6, 9], [f.line for f in findings])
+        self.assertIn("[target.x86_64-unknown-linux-gnu] rustflags must start with", findings[0].message)
+        self.assertIn("[target.cfg(windows)] rustflags", findings[1].message)
+        fixed = CONFIG + target.format(FLAG + ', "-Clink-arg=-fuse-ld=lld"') + cfg.format(FLAG)
+        self.assertEqual([], self.config_findings(fixed))
+
+    def test_quoted_cfg_target_is_located_and_can_opt_out(self) -> None:
+        header = "[target.'cfg(all(unix, target_arch = \"x86_64\"))']"
+        findings = self.config_findings(CONFIG + f'{header}\nrustflags = ["-Ctarget-cpu=native"]\n')
+        self.assertEqual([4], [f.line for f in findings])
+        self.assertEqual([], self.config_findings(CONFIG + f"{header}  # ci-lint: allow RUST-042 x\nrustflags = []\n"))
+
+    def test_setdefault_without_arguments_is_ignored(self) -> None:
+        self.write("ci/run.py", "import os\nos.environ.setdefault()\n")
+        self.assertEqual([], check_rust_042(self.root))
+
+    def test_non_rust_repo_needs_no_cargo_config(self) -> None:
+        self.assertEqual([], check_rust_042(self.root))
+
+    def test_workflow_rustflags_that_drops_the_flag_is_reported(self) -> None:
+        self.write("Cargo.toml", MANIFEST)
+        self.write(".cargo/config.toml", CONFIG)
+        workflow = (
+            "jobs:\n  coverage:\n    env:\n      RUSTFLAGS: {plain}\n"
+            "      CARGO_ENCODED_RUSTFLAGS: '{encoded}'\n"
+            "      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS: >-\n        {plain}\n"
+            '    steps:\n      - run: CARGO_BUILD_RUSTFLAGS="{plain}" soldr cargo build\n'
+        )
+        script = 'import os\nos.environ["RUSTFLAGS"] = "{plain}"\nENV = {{"CARGO_ENCODED_RUSTFLAGS": "{encoded}"}}\n'
+        self.write(
+            ".github/workflows/ci.yml",
+            workflow.format(plain="-Cinstrument-coverage", encoded="-Cinstrument-coverage\\x1f-Dwarnings"),
+        )
+        self.write("ci/coverage.py", script.format(plain="-Cinstrument-coverage", encoded="-Dwarnings"))
+        findings = check_rust_042(self.root)
+        self.assertEqual([2, 3, 4, 5, 6, 9], self.lines(findings))
+        self.assertTrue(all("does not start with `--cfg tokio_unstable`" in f.message for f in findings))
+        self.assertTrue(all("allowlisted" not in f.message for f in findings))
+        self.assertIn("CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS", findings[4].message + findings[2].message)
+
+        plain = "--cfg tokio_unstable -Cinstrument-coverage"
+        encoded = "--cfg\\x1ftokio_unstable\\x1f-Cinstrument-coverage"
+        self.write(".github/workflows/ci.yml", workflow.format(plain=plain, encoded=encoded))
+        self.write("ci/coverage.py", script.format(plain=plain, encoded=encoded))
+        self.assertEqual([], check_rust_042(self.root))
+
+    def test_values_that_extend_another_source_are_not_judged(self) -> None:
+        self.write(
+            ".github/workflows/coverage.yml",
+            "jobs:\n  cov:\n    env:\n      RUSTFLAGS: ${{ env.BASE_FLAGS }} -Cinstrument-coverage\n"
+            '    steps:\n      - run: export RUSTFLAGS="$RUSTFLAGS -Cinstrument-coverage"\n'
+            '      - run: RUSTFLAGS+=" -Cinstrument-coverage"\n',
+        )
+        self.write(
+            "ci/coverage.py", 'import os\nos.environ["RUSTFLAGS"] = flags()\nENV = {"RUSTFLAGS": f"{BASE} -g"}\n'
+        )
+        self.write("ci/coverage_env.py", 'import os\nos.environ["CARGO_ENCODED_RUSTFLAGS"] = "\\x1f".join(FLAGS)\n')
+        self.assertEqual([], check_rust_042(self.root))
+
+    def test_opted_out_repo_has_no_finding_and_is_listed_in_the_report(self) -> None:
+        self.write("ci.toml", 'schema = 3\nprofile = "rust"\n')
+        self.write("Cargo.toml", MANIFEST)
+        self.write(
+            ".cargo/config.toml",
+            "[build]  # ci-lint: allow RUST-042 no tokio in this workspace\n"
+            "[target.wasm32-unknown-unknown]\n"
+            'rustflags = ["-Ctarget-feature=+atomics"]  # ci-lint: allow RUST-042 wasm has no tokio\n',
+        )
+        self.write(
+            ".github/workflows/coverage.yml",
+            "env:\n  RUSTFLAGS: -Cinstrument-coverage  # ci-lint: allow RUST-042 llvm-cov sets its own\n",
+        )
+        report = evaluate_rust_042(self.root)
+        self.assertEqual((), report.findings)
+        self.assertEqual(
+            [
+                (".cargo/config.toml", 1, "no tokio in this workspace"),
+                (".cargo/config.toml", 3, "wasm has no tokio"),
+                (".github/workflows/coverage.yml", 2, "llvm-cov sets its own"),
+            ],
+            [(o.path, o.line, o.reason) for o in report.opt_outs],
+        )
+        result = run_precheck(self.root)
+        self.assertEqual([], [f for f in result.findings if f.rule == "RUST-042"])
+        self.assertEqual(report.opt_outs, result.opt_outs)
+        self.assertFalse(has_violations(replace(result, findings=())))
+        text = render_text(result)
+        self.assertIn("== opt-outs (3) ==", text)
+        self.assertIn("[RUST-042] OPT-OUT .cargo/config.toml:1\n    why:   no tokio in this workspace", text)
+        self.assertIn("| RUST-042 | `.cargo/config.toml:3` | wasm has no tokio |", render_markdown_summary(result))
+        self.assertIn('"reason": "llvm-cov sets its own"', render_json(result))
+
+    def test_opt_out_without_a_reason_does_not_count(self) -> None:
+        self.write("Cargo.toml", MANIFEST)
+        self.write(".cargo/config.toml", "[build]  # ci-lint: allow RUST-042\n")
+        report = evaluate_rust_042(self.root)
+        self.assertEqual(1, len(report.findings))
+        self.assertEqual((), report.opt_outs)
 
 
 class DoctestTests(_Repo):
