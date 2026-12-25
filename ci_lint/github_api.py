@@ -98,7 +98,8 @@ def _request(
     content_type: str | None = None,
 ) -> urllib.request.Request:
     request = urllib.request.Request(url, data=data, method=method)
-    request.add_header("Authorization", f"Bearer {token}")
+    if token:  # empty: a public source that must never see the GitHub token
+        request.add_header("Authorization", f"Bearer {token}")
     request.add_header("Accept", "application/vnd.github+json")
     request.add_header("X-GitHub-Api-Version", "2022-11-28")
     request.add_header("User-Agent", "ci-lint")

@@ -47,6 +47,8 @@ from ci_lint.rules.pkg_sdist_pax import check_pkg_012
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.release_forge_cache import check_rel_012
 from ci_lint.rules.release_sdist_gate import check_rel_011
+from ci_lint.rules.version_published import check_rel_014
+from ci_lint.schema import load_ci_toml
 from ci_lint.rules.script_tests import check_gate_018
 from ci_lint.rules.swatinem_ban import check_cache_025
 from ci_lint.rules.tools import CI_SCRIPT_RE
@@ -565,6 +567,9 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = findings + check_pkg_012(repo)
         findings = findings + check_rel_011(repo)
         findings = findings + check_rel_012(repo)
+        ci = load_ci_toml(repo).ci
+        if ci is not None:
+            findings = findings + check_rel_014(repo, ci.publish.release)
         findings = findings + check_gate_018(repo, (config.run, *(lane.run for lane in config.lanes)), True)
     for finding in findings:
         print(finding.render())
