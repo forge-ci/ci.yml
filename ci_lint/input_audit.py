@@ -18,6 +18,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.globs import glob_to_regex
 from ci_lint.mini_yaml import MiniYamlError, parse
 from ci_lint.repo_files import list_repo_files
+from ci_lint.yaml_io import YamlValue
 
 RULE = "GATE-022"
 DEFINITION = "ci-attestations.yml"
@@ -62,10 +63,10 @@ class LaneReads:
     reads: FileClass = field(default_factory=FileClass)
 
 
-def _lane_reads(gates: dict[object, object]) -> dict[str, LaneReads]:
+def _lane_reads(gates: dict[str, YamlValue]) -> dict[str, LaneReads]:
     out: dict[str, LaneReads] = {}
     for gate, body in gates.items():
-        parts = str(gate).split("/")
+        parts = gate.split("/")
         lane = body.get("lane") if isinstance(body, dict) else None
         if len(parts) != 3 or parts[0] not in BASE or not isinstance(lane, str):
             continue
@@ -75,7 +76,7 @@ def _lane_reads(gates: dict[object, object]) -> dict[str, LaneReads]:
     return out
 
 
-def _strings(value: object) -> tuple[str, ...]:
+def _strings(value: YamlValue) -> tuple[str, ...]:
     return tuple(x for x in value if isinstance(x, str)) if isinstance(value, list) else ()
 
 
