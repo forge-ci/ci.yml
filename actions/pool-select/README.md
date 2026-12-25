@@ -171,6 +171,32 @@ another group can win the selection and the job then waits for a runner it
 cannot get. They run the Ubuntu 26.04 runner image, not `ubuntu-latest`;
 onboard one job at a time (see gh-runner `docs/pool.md`).
 
+## Configuration faults, and private repositories
+
+A fault is something only a workflow edit can fix: `onboarded-labels` missing or
+unequal to `labels`, `forge-pool` probed with no token (so `source: signal`
+without one can never select it), no OIDC identity for Signal routing or a
+lease, or a lease with no capacity class. The step writes a
+`::warning::pool-select: configuration fault: ...` naming the line to add, and
+sets the `fault` and `reason` outputs. Forks are not told to add an identity.
+
+A private repository never runs on a hosted runner (forge-ci/ci.yml#703):
+
+| Would have been hosted because | Private repository |
+|---|---|
+| capacity, outage, timeout, stale status, a declined reservation | queues on the given self-hosted `labels` |
+| configuration fault, fork or untrusted event, bypass | the step fails |
+| no self-hosted `labels`, or a lane nothing serves | the step fails |
+
+A refused selection sets `runs-on` to
+`["self-hosted","pool-select-refused"]`, a label nothing carries, so a caller's
+`outputs.runs-on || 'ubuntu-latest'` cannot put a dependent job on hosted.
+
+A self-hosted `fallback` is used as before. A public repository is unchanged: it
+falls back to hosted, quietly when the only reason is capacity. Visibility comes
+from the event, else from the API with the job's `github.token`; an unanswered
+question counts as private.
+
 ## Inputs and outputs
 
 | Input | Default | Meaning |

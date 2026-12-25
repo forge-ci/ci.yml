@@ -35,7 +35,19 @@ is ignored and reported.
 Every other unknown state selects the hosted fallback: a missing token, an
 untrusted event, a fork pull request, an API or status error or timeout,
 malformed or stale data, or too little idle capacity. A pool outage never
-blocks CI.
+blocks a public repository's CI.
+
+A configuration fault (missing or unequal `onboarded-labels`, `forge-pool`
+probed with no token, no OIDC identity for `route`/`lease`) writes a
+`::warning::` naming the line to add, and sets the `fault` output
+(forge-ci/ci.yml#703).
+
+A private repository never runs on a hosted runner. Where the choice would be
+hosted and waiting can cure it (capacity, outage, stale data, a declined
+reservation), the job queues on the caller's self-hosted `labels`. Where
+waiting cannot cure it, or queueing would be unsafe (a configuration fault, a
+fork or untrusted event, a bypass, no self-hosted labels, a lane nothing
+serves), the step fails.
 
 Only fixed diagnostics and counts are printed, never API text, exception
 messages or tokens. Standard library only.
@@ -77,6 +89,12 @@ PRIVILEGED_LANE_LABELS = FORGE_DARLING_LABELS | FORGE_KVM_LABELS
 PRIVILEGED_FALLBACK = "ubuntu-24.04"
 FORGE_MQ_LABEL = "forge-pool-mq"
 DEFAULT_STATUS_URL = "https://signal.forge-ci.com/v1/pool"
+# Hosted reasons that waiting in a queue cannot cure.
+UNSERVED_REASONS = frozenset({"unsupported_labels", "ambiguous_lane", "hosted_lane"})
+# `runs-on` of a refused selection. Callers write `outputs.runs-on || 'ubuntu-...'`,
+# so an empty output would let a job that ignores the failure run hosted. No
+# runner carries this label: such a job queues instead.
+REFUSED_RUNS_ON = '["self-hosted","pool-select-refused"]'
 SIGNAL_ORIGIN = "https://signal.forge-ci.com"
 LEDGER_URL = f"{SIGNAL_ORIGIN}/v1/lease"
 ROUTE_URL = f"{SIGNAL_ORIGIN}/v2/route"
@@ -141,6 +159,8 @@ class Decision:
     reason: str
     note: str = ""  # bypass context shown on the run page (reason and expiry)
     record_url: str = ""
+    fault: str = ""  # configuration fault and the line that fixes it
+    refused: bool = False  # a private repository would have run hosted: fail
 
 
 @dataclass(frozen=True)
@@ -588,8 +608,95 @@ def privileged_fallback_json(settings: Settings, fallback: str) -> str:
     return fallback
 
 
+def self_hosted(labels: list[str]) -> bool:
+    return any(
+        label.casefold() == "self-hosted" or label.casefold().startswith(("forge-", "dell-")) for label in labels
+    )
+
+
+def hosted_choice(runs_on: str) -> bool:
+    """Anything that is not recognisably one of our runners counts as hosted."""
+    try:
+        value: JsonValue = json.loads(runs_on)
+    except ValueError:
+        return True
+    items = value if isinstance(value, list) else [value]
+    return not self_hosted([item for item in items if isinstance(item, str)])
+
+
+def listed_onboarded(settings: Settings, wanted: set[str]) -> bool:
+    try:
+        return onboarded(settings, wanted)
+    except ProbeError:
+        return False
+
+
+def configuration_fault(settings: Settings) -> str:
+    """Why this workflow can never select the pool it asks for, and what to add; "" if it can."""
+    add = "add to this step or job: "
+    try:
+        labels = parse_labels(settings.labels)
+    except ProbeError as error:
+        return f"""{error}; {add}labels: '["self-hosted","forge-pool"]'"""
+    # A fork never gets an identity or a token: that is not the workflow's fault.
+    if not labels or untrusted_reason(settings):
+        return ""
+    wanted = {label.casefold() for label in labels}
+    source = settings.source.strip().casefold()
+    route = source == "route" or (not source and settings.owner.casefold() in HOUSE_OWNERS)
+    merge_queue = source == "merge-queue"
+    if merge_queue and not (settings.owner.casefold() == "forge-ci" and merge_queue_reason(settings)):
+        return ""
+    gated = merge_queue or route or source == "lease" or "forge-pool" in wanted or wanted & PRIVILEGED_LANE_LABELS
+    if gated and not listed_onboarded(settings, wanted):
+        line = f"onboarded-labels: '{compact([*labels])}'"
+        return f"repository is not onboarded for the requested pool labels; {add}{line}"
+    return "" if merge_queue else identity_fault(settings, wanted, route, add)
+
+
+def identity_fault(settings: Settings, wanted: set[str], route: bool, add: str) -> str:
+    """The missing identity or capacity class that keeps this selection off the pool."""
+    source = settings.source.strip().casefold()
+    identity = "permissions:\n  id-token: write"
+    if source == "lease" and not settings.lease_class:
+        return f"a lease names no capacity class; {add}lease-class: <ledger capacity class>"
+    if (source == "lease" or route) and not settings.oidc_token:
+        return f"no GitHub OIDC identity; {add}{identity}"
+    if not route and source != "lease" and "forge-pool" in wanted and not settings.token.strip():
+        why = "no runner probe token" if source == "github" else "runner-group eligibility cannot be checked"
+        return f"{why}; remove `source:`, and {add}{identity} (or pass `token:`)"
+    return ""
+
+
 def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_now) -> Decision:
-    """Return the runs-on decision. Only an invalid policy input raises (ConfigError)."""
+    """The runs-on decision, with any configuration fault named and the
+    private-repository rule applied. Only an invalid policy input raises (ConfigError)."""
+    decision = choose(settings, fetch, now)
+    if decision.pool:
+        return decision
+    decision = replace(decision, fault=configuration_fault(settings))
+    if not settings.private_repository or not hosted_choice(decision.runs_on):
+        return decision
+    return private_choice(settings, decision)
+
+
+def private_choice(settings: Settings, decision: Decision) -> Decision:
+    """Queue on our own labels when waiting can cure it; otherwise refuse."""
+    try:
+        labels = parse_labels(settings.labels)
+    except ProbeError:
+        labels = []
+    unsafe = bool(untrusted_reason(settings)) or (
+        privileged_lane_requested(settings) and settings.event not in TRUSTED_EVENTS
+    )
+    bypassed = decision.reason.startswith("bypass active")
+    if decision.fault or unsafe or bypassed or not self_hosted(labels) or decision.reason in UNSERVED_REASONS:
+        return replace(decision, refused=True)
+    warning(f"{decision.reason}; private repository, so the job waits for {compact([*labels])}")
+    return replace(decision, runs_on=compact([*labels]), pool=True, reason=f"queued on our runners ({decision.reason})")
+
+
+def choose(settings: Settings, fetch: Fetch, now: Callable[[], datetime]) -> Decision:
     privileged = privileged_lane_requested(settings)
     fallback = privileged_fallback_json(settings, fallback_json(settings.fallback))
     source = settings.source.strip().casefold()
@@ -944,9 +1051,15 @@ def append(path: str, text: str) -> bool:
 
 
 def publish(decision: Decision, env: dict[str, str]) -> int:
+    if decision.refused:
+        return publish_refusal(decision, env)
     selected = "self-hosted pool" if decision.pool else "hosted"
     print(f"pool-select: {selected}: {decision.reason}")
     output = f"runs-on={decision.runs_on}\npool={'true' if decision.pool else 'false'}\n"
+    if decision.fault:
+        fault = decision.fault.replace("\n", " ")
+        warning(f"configuration fault: {fault}")
+        output += f"reason={decision.reason}\nfault={fault}\n"
     if not append(env.get("GITHUB_OUTPUT", ""), output):
         warning("could not write step outputs")
         return 1
@@ -955,9 +1068,40 @@ def publish(decision: Decision, env: dict[str, str]) -> int:
         summary += f"\n[Signal decision record]({decision.record_url}) (operator access).\n"
     if decision.note:
         summary += f"\n{decision.note}\n"
+    if decision.fault:
+        summary += f"\n**Configuration fault.** {decision.fault}\n"
     if not append(env.get("GITHUB_STEP_SUMMARY", ""), summary):
         warning("could not write the step summary")
     return 0
+
+
+def publish_refusal(decision: Decision, env: dict[str, str]) -> int:
+    """Fail the step, leaving a `runs-on` that nothing hosted can satisfy."""
+    add = f" Configuration fault: {decision.fault}".replace("\n", " ") if decision.fault else ""
+    print(f"::error::pool-select: this private repository never runs on hosted runners: {decision.reason}.{add}")
+    fault = decision.fault.replace("\n", " ")
+    output = f"runs-on={REFUSED_RUNS_ON}\npool=false\nrefused=true\nreason={decision.reason}\nfault={fault}\n"
+    append(env.get("GITHUB_OUTPUT", ""), output)
+    summary = f"### Runner pool selection\n\n**Refused** a hosted runner for a private repository: {decision.reason}.\n"
+    if decision.fault:
+        summary += f"\n{decision.fault}\n"
+    append(env.get("GITHUB_STEP_SUMMARY", ""), summary)
+    return 1
+
+
+def repository_is_private(env: dict[str, str], fetch: Fetch) -> bool:
+    """`schedule` events carry no repository payload: ask the API, and treat a
+    failed answer as private. Without a token we are not inside the action."""
+    value = env.get("POOL_PRIVATE_REPOSITORY", "")
+    token = env.get("POOL_REPOSITORY_TOKEN", "")
+    if value or not token:
+        return value == "true"
+    api = env.get("GITHUB_API_URL", "") or "https://api.github.com"
+    try:
+        document = fetch(f"{api.rstrip('/')}/repos/{env.get('GITHUB_REPOSITORY', '')}", token)
+    except (OSError, ValueError):
+        return True
+    return not (isinstance(document, dict) and document.get("private") is False)
 
 
 def publish_config_error(error: ConfigError, env: dict[str, str]) -> int:
@@ -971,7 +1115,8 @@ def publish_config_error(error: ConfigError, env: dict[str, str]) -> int:
 def main() -> int:
     env = dict(os.environ)
     try:
-        decision = select(settings_from_env(env), github_fetch)
+        settings = replace(settings_from_env(env), private_repository=repository_is_private(env, github_fetch))
+        decision = select(settings, github_fetch)
     except ConfigError as error:
         return publish_config_error(error, env)
     return publish(decision, env)
