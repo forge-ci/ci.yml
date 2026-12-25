@@ -2,11 +2,13 @@
 docs/policy-rust.md#RUST-035).
 
 - RUST-041: the root `Cargo.toml` carries the canonical `[profile.dev*]` block.
-- RUST-042: `RUSTFLAGS` only in allowlisted contexts.
+- RUST-042: `RUSTFLAGS` only in allowlisted contexts, and every rustflags source
+  starts with `--cfg tokio_unstable` (forge-ci/soldr#5346).
 - RUST-043: no doctests in CI.
 
 Every finding is `needs_review`: reported, never failing a run. A same-line
-`# ci-lint: allow <RULE> <reason>` excuses one line.
+`# ci-lint: allow <RULE> <reason>` excuses one line; a RUST-042 opt-out is
+listed in the report.
 """
 
 from __future__ import annotations
@@ -135,23 +137,45 @@ def check_rust_041(repo_root: Path) -> list[Finding]:
 
 # --- RUST-042 ----------------------------------------------------------------
 
-_FLAG_VARS = ("RUSTFLAGS", "CARGO_ENCODED_RUSTFLAGS")
-_FLAG_NAMES = r"(?:CARGO_ENCODED_RUSTFLAGS|RUSTFLAGS)"
+_FLAG_NAMES = r"(?:CARGO_TARGET_[A-Za-z0-9_]+_RUSTFLAGS|CARGO_ENCODED_RUSTFLAGS|CARGO_BUILD_RUSTFLAGS|RUSTFLAGS)"
+_FLAG_NAME_RE = re.compile(_FLAG_NAMES)
+_FLAG_PREFIX_RE = re.compile(rf"{_FLAG_NAMES}=")
 _TEXT_ASSIGN_RE = re.compile(
     rf"(?:(?<![A-Za-z0-9_]){_FLAG_NAMES}\+?=(?!=))"
     rf"|(?:(?:^\s*(?:-\s+)?|[{{,]\s*){_FLAG_NAMES}\s*:(?:\s|$))"
-    rf"|(?:\$env:{_FLAG_NAMES}\s*\+?=(?!=))"
+    rf"|(?:\$env:{_FLAG_NAMES}\s*\+?=(?!=))",
+    re.MULTILINE,
 )
+_PYTHON_ASSIGN_RE = re.compile(rf"{_FLAG_NAMES}[\"'\]\s]*(?:\+?=|:|,)")
 _ALLOWED_VALUE_RE = re.compile(r"-Z\s*sanitizer|sanitizer=|instrument-coverage|crt-static|build-id")
 _ALLOWED_CONTEXT_RE = re.compile(
     r"(?<![a-z])(release|publish|dist|wheels?|coverage|llvm-cov|sanitizers?|asan|tsan|msan|lsan|miri|fuzz)(?![a-z])",
     re.IGNORECASE,
 )
 _JOB_RE = re.compile(r"^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$")
+_ALLOW_REASON_RE = re.compile(rf"ci-lint:\s*allow\s+{RUSTFLAGS_RULE}\s+(\S.*)")
+
+# Every rustflags source replaces the others (cargo takes the first of
+# CARGO_ENCODED_RUSTFLAGS, RUSTFLAGS, `[target.*]`, `[build]`), so each one a
+# repository sets has to carry the fleet flag itself (forge-ci/soldr#5346).
+REQUIRED_FLAGS: tuple[str, ...] = ("--cfg", "tokio_unstable")
+CARGO_CONFIG = ".cargo/config.toml"
+_REQUIRED_TEXT = " ".join(REQUIRED_FLAGS)
+_REQUIRED_TOML = ", ".join(f'"{flag}"' for flag in REQUIRED_FLAGS)
+# The separator is a space in RUSTFLAGS and 0x1f, however it is spelled, in
+# CARGO_ENCODED_RUSTFLAGS. `--cfg=tokio_unstable` is a different cache key.
+_LEADS_RE = re.compile(r"--cfg(?:\s+|\x1f|\\x1[fF]|\\u001[fF]|\\037)tokio_unstable(?![A-Za-z0-9_])")
+_BLOCK_SCALAR_RE = re.compile(r"\s*[|>][+-]?\d*[ \t]*(?:#[^\n]*)?\n")
+_TOML_HEADER_RE = re.compile(r"^\s*\[\s*([^\[\]]+?)\s*\]")
+_TOML_RUSTFLAGS_RE = re.compile(r"^\s*rustflags\s*=")
+_OPT_OUT = f"a deliberate exception takes a same-line `# ci-lint: allow {RUSTFLAGS_RULE} <reason>`"
 _RUSTFLAGS_FIX = (
     "drop the RUSTFLAGS override (it forks the compile cache and replaces .cargo/config.toml rustflags); "
-    "allowed contexts are sanitizers, coverage, shipped release builds, musl crt-static and build-id; "
-    f"otherwise add a same-line `# ci-lint: allow {RUSTFLAGS_RULE} <reason>`"
+    "allowed contexts are sanitizers, coverage, shipped release builds, musl crt-static and build-id, and "
+    f"a value kept there starts with `{_REQUIRED_TEXT}`; {_OPT_OUT}"
+)
+_CONFIG_FIX = (
+    f"make {_REQUIRED_TOML} the first two elements of this rustflags list in {CARGO_CONFIG} ({POLICY}); {_OPT_OUT}"
 )
 
 
@@ -161,6 +185,46 @@ class FlagSite:
     line: int
     raw: str  # the assignment with its continuation lines
     context: str  # file stem plus workflow job id
+    kind: str  # the SourceFile kind: "yaml", "python" or "shell"
+
+
+@dataclass(frozen=True)
+class OptOut:
+    """One `# ci-lint: allow RUST-042 <reason>`: no finding, listed in the report."""
+
+    rule: str
+    path: str
+    line: int | None
+    reason: str
+
+    def location(self) -> str:
+        return self.path if self.line is None else f"{self.path}:{self.line}"
+
+    def render(self) -> str:
+        return f"[{self.rule}] OPT-OUT {self.location()}\n    why:   {self.reason}"
+
+
+@dataclass(frozen=True)
+class FlagReport:
+    findings: tuple[Finding, ...]
+    opt_outs: tuple[OptOut, ...]
+
+
+@dataclass(frozen=True)
+class ConfigList:
+    """One `rustflags` key of `.cargo/config.toml`, or the `[build]` one it lacks."""
+
+    table: str  # "build" or "target.<name>"
+    flags: tuple[str, ...] | None  # None: the key is not set
+    line: int | None
+    raw: str  # the table header line plus the lines of the key
+
+
+def _opt_out(raw: str, path: str, line: int | None) -> OptOut | None:
+    match = _ALLOW_REASON_RE.search(raw)
+    if match is None:
+        return None
+    return OptOut(RUSTFLAGS_RULE, path, line, match.group(1).strip())
 
 
 def _with_value_lines(lines: list[str], index: int) -> str:
@@ -190,7 +254,8 @@ def _yaml_flag_sites(source: SourceFile) -> list[FlagSite]:
         if match is not None:
             job = match.group(1)
         if _assigns(line):
-            out.append(FlagSite(source.path, index + 1, _with_value_lines(lines, index), f"{stem} {job}"))
+            raw = _with_value_lines(lines, index)
+            out.append(FlagSite(source.path, index + 1, raw, f"{stem} {job}", source.kind))
     return out
 
 
@@ -201,8 +266,12 @@ def _assigns(line: str) -> bool:
     return _TEXT_ASSIGN_RE.search(code) is not None
 
 
-def _is_flag_constant(node: ast.expr | None) -> bool:
-    return isinstance(node, ast.Constant) and node.value in _FLAG_VARS
+def _is_flag_name(name: str | None) -> bool:
+    return name is not None and _FLAG_NAME_RE.fullmatch(name) is not None
+
+
+def _is_flag_constant(node: ast.expr | None = None) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str) and _is_flag_name(node.value)
 
 
 def _python_sets_flags(node: ast.AST) -> bool:
@@ -211,14 +280,14 @@ def _python_sets_flags(node: ast.AST) -> bool:
     if isinstance(node, ast.Dict):
         return any(_is_flag_constant(key) for key in node.keys)
     if isinstance(node, ast.keyword):
-        return node.arg in _FLAG_VARS
+        return _is_flag_name(node.arg)
     if isinstance(node, ast.Call):
         func = node.func
         return isinstance(func, ast.Attribute) and func.attr == "setdefault" and _is_flag_constant(*node.args[:1])
     if isinstance(node, (ast.List, ast.Tuple)):
-        prefixes = tuple(f"{name}=" for name in _FLAG_VARS)
         return any(
-            isinstance(e, ast.Constant) and isinstance(e.value, str) and e.value.startswith(prefixes) for e in node.elts
+            isinstance(e, ast.Constant) and isinstance(e.value, str) and _FLAG_PREFIX_RE.match(e.value) is not None
+            for e in node.elts
         )
     return False
 
@@ -230,7 +299,7 @@ def _python_flag_sites(source: SourceFile) -> list[FlagSite]:
     lines = source.text.splitlines()
     found: list[SourceLine] = [node_source(lines, n) for n in ast.walk(tree) if _python_sets_flags(n)]
     stem = Path(source.path).stem
-    return [FlagSite(source.path, item.line, item.text, stem) for item in found]
+    return [FlagSite(source.path, item.line, item.text, stem, source.kind) for item in found]
 
 
 def _flag_sites(source: SourceFile) -> list[FlagSite]:
@@ -241,20 +310,141 @@ def _flag_sites(source: SourceFile) -> list[FlagSite]:
     if source.kind != "shell":
         return []
     stem = Path(source.path).stem
-    return [FlagSite(source.path, x.line, x.text, stem) for x in shell_lines(source.text) if _assigns(x.text)]
+    return [
+        FlagSite(source.path, x.line, x.text, stem, source.kind) for x in shell_lines(source.text) if _assigns(x.text)
+    ]
+
+
+def _drops_required(site: FlagSite) -> bool:
+    """True when the site's value is a readable literal that does not start
+    with the required flags. An append (`+=`) and a value that starts with a
+    variable or an expression keep whatever they extend, so they are not judged."""
+
+    pattern = _PYTHON_ASSIGN_RE if site.kind == "python" else _TEXT_ASSIGN_RE
+    match = pattern.search(site.raw)
+    if match is None or "+=" in match.group(0):
+        return False
+    rest = _BLOCK_SCALAR_RE.sub("", site.raw[match.end() :], count=1).lstrip()
+    if site.kind == "python":
+        quoted = re.match(r"[rRbBfFuU]{0,2}[\"']+", rest)
+        if quoted is None and not rest.startswith("-"):
+            return False
+        if quoted is not None:
+            rest = rest[quoted.end() :]
+            closing = rest.find(quoted.group(0)[-1])
+            if closing != -1 and rest[closing + 1 :].lstrip().startswith("."):
+                return False  # a method call on the literal, e.g. `"\x1f".join(flags)`
+    else:
+        rest = re.sub(r"^\$(?=')", "", rest).lstrip("\\\"'")
+    if rest.startswith(("$", "%", "{")):
+        return False
+    return _LEADS_RE.match(rest) is None
+
+
+def _site_report(site: FlagSite) -> FlagReport:
+    opt_out = _opt_out(site.raw, site.path, site.line)
+    if opt_out is not None:
+        return FlagReport((), (opt_out,))
+    name_match = _FLAG_NAME_RE.search(site.raw)
+    name = name_match.group(0) if name_match is not None else "RUSTFLAGS"
+    problems: list[str] = []
+    if not (_ALLOWED_VALUE_RE.search(site.raw) or _ALLOWED_CONTEXT_RE.search(site.context)):
+        problems.append(f"{name} is set outside an allowlisted context")
+    if _drops_required(site):
+        problems.append(
+            f"this {name} value replaces the configured rustflags and does not start with `{_REQUIRED_TEXT}`"
+        )
+    if not problems:
+        return FlagReport((), ())
+    return FlagReport((_warn(RUSTFLAGS_RULE, site.path, "; ".join(problems), _RUSTFLAGS_FIX, site.line),), ())
+
+
+def _toml_flags(value: TomlValue | None) -> tuple[str, ...] | None:
+    if isinstance(value, str):
+        return tuple(value.split())
+    if isinstance(value, list):
+        return tuple(str(item) for item in value)
+    return None
+
+
+def _toml_table_name(header: str) -> str:
+    """`[ target . 'cfg(unix)' ]` -> `target.cfg(unix)`, as tomllib keys it."""
+
+    return re.sub(r"\s*\.\s*", ".", re.sub(r"[\"']", "", header.strip()))
+
+
+def _key_lines(lines: list[str], index: int) -> str:
+    """The `rustflags = ...` line plus the rest of a multi-line array."""
+
+    block = [lines[index]]
+    depth = lines[index].count("[") - lines[index].count("]")
+    for line in lines[index + 1 :]:
+        if depth <= 0:
+            break
+        block.append(line)
+        depth += line.count("[") - line.count("]")
+    return "\n".join(block)
+
+
+def _config_lists(repo_root: Path) -> tuple[ConfigList, ...]:
+    """`[build] rustflags` (set or not) and every `[target.*] rustflags` set."""
+
+    path = repo_root / CARGO_CONFIG
+    doc = _load_toml(path) or {}
+    lines = (read_source_text(path) or "").splitlines()
+    headers: dict[str, int] = {}
+    keys: dict[str, int] = {}
+    table = ""
+    for index, line in enumerate(lines):
+        header = _TOML_HEADER_RE.match(line)
+        if header is not None:
+            table = _toml_table_name(header.group(1))
+            headers.setdefault(table, index)
+        elif _TOML_RUSTFLAGS_RE.match(line):
+            keys.setdefault(table, index)
+    wanted: list[ConfigList] = [ConfigList("build", _toml_flags(_table(doc, "build").get("rustflags")), None, "")]
+    for name, target in _table(doc, "target").items():
+        flags = _toml_flags(target.get("rustflags")) if isinstance(target, dict) else None
+        if flags is not None:
+            wanted.append(ConfigList(_toml_table_name(f"target.{name}"), flags, None, ""))
+    out: list[ConfigList] = []
+    for item in wanted:
+        raw = [lines[headers[item.table]]] if item.table in headers else []
+        if item.table in keys:
+            raw.append(_key_lines(lines, keys[item.table]))
+        index = keys.get(item.table, headers.get(item.table))
+        out.append(ConfigList(item.table, item.flags, None if index is None else index + 1, "\n".join(raw)))
+    return tuple(out)
+
+
+def _config_report(repo_root: Path) -> FlagReport:
+    if _root_manifest(repo_root) is None:
+        return FlagReport((), ())
+    findings: list[Finding] = []
+    opt_outs: list[OptOut] = []
+    for item in _config_lists(repo_root):
+        opt_out = _opt_out(item.raw, CARGO_CONFIG, item.line)
+        if opt_out is not None:
+            opt_outs.append(opt_out)
+        elif item.flags is None or item.flags[: len(REQUIRED_FLAGS)] != REQUIRED_FLAGS:
+            shown = "it is not set" if item.flags is None else f"found [{', '.join(repr(f) for f in item.flags[:2])}]"
+            message = f"[{item.table}] rustflags must start with {_REQUIRED_TOML}; {shown}"
+            findings.append(_warn(RUSTFLAGS_RULE, CARGO_CONFIG, message, _CONFIG_FIX, item.line))
+    return FlagReport(tuple(findings), tuple(opt_outs))
+
+
+def evaluate_rust_042(repo_root: Path, scan: Scan | None = None) -> FlagReport:
+    reports = [_config_report(repo_root)]
+    for source in (scan or scan_repo(repo_root)).sources:
+        reports.extend(_site_report(site) for site in _flag_sites(source))
+    return FlagReport(
+        tuple(f for report in reports for f in report.findings),
+        tuple(o for report in reports for o in report.opt_outs),
+    )
 
 
 def check_rust_042(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
-    findings: list[Finding] = []
-    for source in (scan or scan_repo(repo_root)).sources:
-        for site in _flag_sites(source):
-            if allowed(site.raw, RUSTFLAGS_RULE):
-                continue
-            if _ALLOWED_VALUE_RE.search(site.raw) or _ALLOWED_CONTEXT_RE.search(site.context):
-                continue
-            message = "RUSTFLAGS is set outside an allowlisted context"
-            findings.append(_warn(RUSTFLAGS_RULE, site.path, message, _RUSTFLAGS_FIX, site.line))
-    return findings
+    return list(evaluate_rust_042(repo_root, scan).findings)
 
 
 # --- RUST-043 ----------------------------------------------------------------
