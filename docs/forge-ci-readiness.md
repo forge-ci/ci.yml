@@ -91,25 +91,7 @@ channel = "1.98.1"
 
    Nightly toolchains (for Dylint drivers and lint libraries) stay in their own partition.
 
-2. **Declare the canonical dependency profile block in root `Cargo.toml`:**
-
-```toml
-# forge-ci/ci.yml#585 canonical third-party dependency profile.
-# Workspace crates keep their own [profile.dev] / [profile.test] settings;
-# `package."*"` matches every non-workspace dependency so sister repos share
-# identical rustc cache keys across zccache and soldrix bases.
-[profile.dev.package."*"]
-debug = false
-opt-level = 0
-codegen-units = 256
-
-[profile.test.package."*"]
-debug = false
-opt-level = 0
-codegen-units = 256
-```
-
-   Setting `codegen-units = 256` explicitly is mandatory whenever `[profile.dev]` or `[profile.test]` overrides `codegen-units` (for example `codegen-units = 1`): omitting it in [forge-ci/kernal-api#684](https://github.com/forge-ci/kernal-api/pull/684) caused `19` shared-crate misses against `lokr` until fixed in [forge-ci/kernal-api#687](https://github.com/forge-ci/kernal-api/pull/687) (see also [forge-ci/reld#248](https://github.com/forge-ci/reld/pull/248)). Narrow per-crate overrides for measured CPU-bound test hotspots (`RUST-031`, e.g., `[profile.test.package.sha2] opt-level = 3`) remain allowed and affect only those named crates.
+2. **Declare the canonical dev profile block in root `Cargo.toml`** (`RUST-041`): copy the block from [policy-rust.md](policy-rust.md#fleet-toolchain-dependency-profile-and-soldrix-base-alignment-rust-035). `test` inherits `dev`; a `[profile.test*]` section may only mirror it. A hot crate for test speed (`RUST-031`) is added to that fleet list, not locally. Omitting `codegen-units = 256` on `package."*"` is what caused `19` shared-crate misses in [forge-ci/kernal-api#684](https://github.com/forge-ci/kernal-api/pull/684) (fixed in [#687](https://github.com/forge-ci/kernal-api/pull/687); see also [forge-ci/reld#248](https://github.com/forge-ci/reld/pull/248)).
 
 3. **Zero undeclared global `--cfg` `rustflags`:** Do not place global `--cfg` flags (such as `--cfg tokio_unstable`) in `.cargo/config.toml` `[build] rustflags` without a recorded `[[exceptions]]` entry or a crate-scoped cfg mechanism ([forge-ci/ci.yml#585](https://github.com/forge-ci/ci.yml/issues/585)). Global `--cfg` flags partition every third-party crate out of the shared fleet cache.
 
@@ -124,7 +106,7 @@ Aligning these three settings lifts reachable cross-repo third-party `zccache` h
 ### How `soldrix`, `forge-node`, and `gh-runner` consume a ready repository
 
 ```text
-  Ready Repository (Cargo.toml manifest + rust-toolchain 1.98.1 + canonical dep profile)
+  Ready Repository (Cargo.toml manifest + rust-toolchain 1.98.1 + canonical dev profile)
                                         │
         ┌───────────────────────────────┴───────────────────────────────┐
         ▼                                                               ▼

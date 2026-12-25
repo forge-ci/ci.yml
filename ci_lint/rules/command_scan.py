@@ -1,0 +1,464 @@
+"""Line-numbered command extraction for the fleet build-config rules
+(forge-ci/soldr#5300): RUST-042, RUST-043 and GEN-039.
+
+Sources: workflows and composite actions (`run:` / `command:` blocks, read
+as text so no YAML parser is needed), CI scripts under `ci/`, `scripts/` and
+`.github/scripts/` (shell, or Python through `ast`), the root entry scripts,
+`ci.toml` / `local-gate.toml` / `bosn.toml`, and Dockerfiles. Vendored trees,
+fixtures, test directories and docs are never read.
+"""
+
+from __future__ import annotations
+
+import ast
+import json
+import re
+import tomllib
+from dataclasses import dataclass
+from pathlib import Path
+
+from ci_lint.repo_files import list_repo_files, read_source_text
+from ci_lint.rules.test_invocations import is_cargo_token, split_commands
+from ci_lint.toml_cursor import TomlValue
+
+DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
+SPLAT = "<*>"  # a `*args` element: any number of unknown arguments
+
+_EXCLUDED_DIRS: frozenset[str] = frozenset(
+    {"_vender", "_vendor", "vendor", "third_party", "fixtures", "testdata", "tests", "test", "docs", "target"}
+)
+_SCRIPT_ROOTS: tuple[str, ...] = ("ci/", "scripts/", ".github/scripts/")
+_SCRIPT_SUFFIXES: frozenset[str] = frozenset({".py", ".sh", ".bash", ".ps1", ""})
+_ROOT_SCRIPTS: frozenset[str] = frozenset({"lint", "test", "push", "ci.py"})
+_TOML_SOURCES: frozenset[str] = frozenset({"ci.toml", "local-gate.toml", "bosn.toml"})
+_TOML_COMMAND_KEYS: frozenset[str] = frozenset({"run", "command", "cmd", "exec", "script", "argv", "entrypoint"})
+_YAML_COMMAND_RE = re.compile(r"^(?P<lead>\s*(?:-\s+)?)(?:run|command):(?:\s+(?P<value>.*))?$")
+_BLOCK_SCALAR_RE = re.compile(r"^(?P<style>[|>])[+-]?\d*[+-]?\s*(?:#.*)?$")
+_PY_RUNNER_RE = re.compile(r"(?i)(run|popen|system|call|check_output|sh$|shell|exec)")
+_DOCKER_RE = re.compile(r"^\s*(?:RUN|CMD|ENTRYPOINT)\s+(?:--\S+\s+)*(?P<body>.*)$", re.IGNORECASE)
+
+
+@dataclass(frozen=True)
+class SourceFile:
+    path: str  # repo-relative
+    kind: str  # "yaml", "python", "shell", "toml" or "docker"
+    text: str
+
+
+@dataclass(frozen=True)
+class SourceLine:
+    """One logical line of command text (continuations already joined)."""
+
+    text: str
+    line: int
+
+
+@dataclass(frozen=True)
+class Reported:
+    """One already-reported place, so nested commands report once."""
+
+    path: str
+    line: int
+    what: str = ""
+
+
+@dataclass(frozen=True)
+class Command:
+    tokens: tuple[str, ...]
+    path: str
+    line: int
+    raw: str  # the source line(s), comments included, for allow markers
+
+
+def _excluded(rel: str) -> bool:
+    parts = rel.split("/")
+    name = parts[-1]
+    if any(part in _EXCLUDED_DIRS for part in parts[:-1]) or name.endswith(".md"):
+        return True
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py")
+
+
+def _is_dockerfile(name: str) -> bool:
+    return name == "Dockerfile" or name.startswith("Dockerfile.") or name.lower().endswith(".dockerfile")
+
+
+def _is_yaml_source(rel: str) -> bool:
+    if not rel.endswith((".yml", ".yaml")):
+        return False
+    if rel.startswith(".github/workflows/") or rel in ("action.yml", "action.yaml"):
+        return True
+    return rel.startswith(".github/actions/") and Path(rel).stem == "action"
+
+
+def _script_kind(rel: str, text: str) -> str:
+    first = text.split("\n", 1)[0]
+    python_shebang = first.startswith("#!") and ("python" in first or "uv run" in first)
+    return "python" if rel.endswith(".py") or python_shebang else "shell"
+
+
+def _classify(rel: str, text: str) -> str | None:
+    name = rel.rsplit("/", 1)[-1]
+    if _is_yaml_source(rel):
+        return "yaml"
+    if _is_dockerfile(name):
+        return "docker"
+    if rel in _TOML_SOURCES:
+        return "toml"
+    in_script_root = rel.startswith(_SCRIPT_ROOTS) and Path(name).suffix in _SCRIPT_SUFFIXES
+    if in_script_root or rel in _ROOT_SCRIPTS:
+        return _script_kind(rel, text)
+    return None
+
+
+def source_files(repo_root: Path) -> list[SourceFile]:
+    out: list[SourceFile] = []
+    for rel in list_repo_files(repo_root):
+        if _excluded(rel):
+            continue
+        name = rel.rsplit("/", 1)[-1]
+        candidate = _is_yaml_source(rel) or _is_dockerfile(name) or rel in _TOML_SOURCES or rel in _ROOT_SCRIPTS
+        if not candidate and not rel.startswith(_SCRIPT_ROOTS):
+            continue
+        text = read_source_text(repo_root / rel)
+        if text is None:
+            continue
+        kind = _classify(rel, text)
+        if kind is not None:
+            out.append(SourceFile(rel, kind, text))
+    return out
+
+
+def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
+    out: list[SourceLine] = []
+    buf = ""
+    start = 0
+    for item in lines:
+        if not buf:
+            start = item.line
+        stripped = item.text.rstrip()
+        if stripped.endswith("\\"):
+            buf += stripped[:-1] + " "
+            continue
+        out.append(SourceLine(buf + item.text, start))
+        buf = ""
+    if buf:
+        out.append(SourceLine(buf, start))
+    return out
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _block_body(lines: list[str], start: int, column: int) -> list[SourceLine]:
+    body: list[SourceLine] = []
+    for index in range(start, len(lines)):
+        line = lines[index]
+        if line.strip() and _indent(line) <= column:
+            break
+        body.append(SourceLine(line.strip(), index + 1))
+    return body
+
+
+def _folded(body: list[SourceLine]) -> list[SourceLine]:
+    kept = [item for item in body if item.text]
+    return [SourceLine(" ".join(item.text for item in kept), kept[0].line)] if kept else []
+
+
+def _unquote(value: str) -> str:
+    """A YAML scalar written as one quoted string, without its quotes (a
+    trailing comment stays on the line)."""
+
+    match = re.match(r"""^(["'])(.*)\1(\s+#.*)?$""", value)
+    return f"{match.group(2)}{match.group(3) or ''}" if match else value
+
+
+def yaml_command_lines(text: str) -> list[SourceLine]:
+    lines = text.splitlines()
+    out: list[SourceLine] = []
+    index = 0
+    while index < len(lines):
+        match = _YAML_COMMAND_RE.match(lines[index])
+        index += 1
+        if match is None:
+            continue
+        value = (match.group("value") or "").strip()
+        block = _BLOCK_SCALAR_RE.match(value)
+        if block is None:
+            if value:
+                out.append(SourceLine(_unquote(value), index))
+            continue
+        body = _block_body(lines, index, len(match.group("lead")))
+        index += len(body)
+        out.extend(_folded(body) if block.group("style") == ">" else join_continuations(body))
+    return out
+
+
+def shell_lines(text: str) -> list[SourceLine]:
+    return join_continuations([SourceLine(line, number) for number, line in enumerate(text.splitlines(), 1)])
+
+
+def _shell_commands(path: str, lines: list[SourceLine]) -> list[Command]:
+    out: list[Command] = []
+    for item in lines:
+        for tokens in split_commands(item.text):
+            out.append(Command(tuple(tokens), path, item.line, item.text))
+    return out
+
+
+def _docker_commands(source: SourceFile) -> list[Command]:
+    out: list[Command] = []
+    for item in shell_lines(source.text):
+        match = _DOCKER_RE.match(item.text)
+        if match is None:
+            continue
+        body = match.group("body")
+        if body.startswith("["):
+            try:
+                argv = json.loads(body)
+            except ValueError:
+                argv = None
+            if isinstance(argv, list) and all(isinstance(a, str) for a in argv):
+                out.append(Command(tuple(argv), source.path, item.line, item.text))
+                continue
+        out.extend(_shell_commands(source.path, [SourceLine(body, item.line)]))
+    return out
+
+
+def _element_token(node: ast.expr) -> str:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.Starred):
+        return SPLAT
+    if isinstance(node, ast.Name):
+        for program in ("cargo", "soldr"):
+            if program in node.id.lower():
+                return program
+    return DYNAMIC
+
+
+def _call_name(func: ast.expr) -> str:
+    if isinstance(func, ast.Name):
+        return func.id
+    return func.attr if isinstance(func, ast.Attribute) else ""
+
+
+def _node_tokens(node: ast.AST) -> list[tuple[str, ...]]:
+    if isinstance(node, (ast.List, ast.Tuple)):
+        if not any(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
+            return []
+        return [tuple(_element_token(e) for e in node.elts)]
+    if isinstance(node, ast.Call) and node.args and _PY_RUNNER_RE.search(_call_name(node.func)):
+        first = node.args[0]
+        if isinstance(first, ast.Constant) and isinstance(first.value, str):
+            return [tuple(tokens) for tokens in split_commands(first.value)]
+    return []
+
+
+def parse_python(text: str) -> ast.Module | None:
+    try:
+        return ast.parse(text)
+    except (SyntaxError, ValueError):
+        return None
+
+
+def node_source(lines: list[str], node: ast.AST) -> SourceLine:
+    """The source line(s) a node spans, as one SourceLine."""
+
+    start = getattr(node, "lineno", 1)
+    end = getattr(node, "end_lineno", None) or start
+    return SourceLine("\n".join(lines[start - 1 : end]), start)
+
+
+def _python_commands(source: SourceFile) -> list[Command]:
+    tree = parse_python(source.text)
+    if tree is None:
+        return []
+    lines = source.text.splitlines()
+    out: list[Command] = []
+    for node in ast.walk(tree):
+        for tokens in _node_tokens(node):
+            where = node_source(lines, node)
+            out.append(Command(tokens, source.path, where.line, where.text))
+    return out
+
+
+def _toml_values(value: TomlValue, key: str) -> list[list[str] | str]:
+    """Every command-shaped value: an argv array or a shell string under a
+    command key, at any depth."""
+
+    if isinstance(value, dict):
+        return [found for name, child in value.items() for found in _toml_values(child, name)]
+    if isinstance(value, list):
+        strings = [v for v in value if isinstance(v, str)]
+        if key in _TOML_COMMAND_KEYS and value and len(strings) == len(value):
+            return [strings]
+        return [found for child in value for found in _toml_values(child, key)]
+    if isinstance(value, str) and key in _TOML_COMMAND_KEYS:
+        return [value]
+    return []
+
+
+def _locate(lines: list[str], needle: str) -> SourceLine:
+    for number, line in enumerate(lines, 1):
+        if needle and needle in line:
+            return SourceLine(line, number)
+    return SourceLine("", 1)
+
+
+def _toml_commands(source: SourceFile) -> list[Command]:
+    try:
+        doc = tomllib.loads(source.text)
+    except tomllib.TOMLDecodeError:
+        return []
+    lines = source.text.splitlines()
+    out: list[Command] = []
+    for value in _toml_values(doc, ""):
+        if isinstance(value, list):
+            where = _locate(lines, f'"{value[0]}"')
+            out.append(Command(tuple(value), source.path, where.line, where.text))
+            continue
+        for text in value.splitlines():
+            where = _locate(lines, text.strip())
+            for tokens in split_commands(text):
+                out.append(Command(tuple(tokens), source.path, where.line, where.text or text))
+    return out
+
+
+def _file_commands(source: SourceFile) -> list[Command]:
+    if source.kind == "yaml":
+        return _shell_commands(source.path, yaml_command_lines(source.text))
+    if source.kind == "python":
+        return _python_commands(source)
+    if source.kind == "toml":
+        return _toml_commands(source)
+    if source.kind == "docker":
+        return _docker_commands(source)
+    return _shell_commands(source.path, shell_lines(source.text))
+
+
+# --- wrapper stripping -------------------------------------------------------
+
+_PREFIX_WORDS: frozenset[str] = frozenset(
+    {"sudo", "time", "exec", "then", "do", "if", "elif", "else", "while", "!", "{", "(", "nohup", "xargs", "env", SPLAT}
+)
+_UV_VALUE_FLAGS: frozenset[str] = frozenset(
+    {"--with", "--python", "-p", "--project", "--directory", "--group", "--extra", "--only-group", "--env-file",
+     "--with-editable", "--with-requirements", "--from", "--index-url"}
+)  # fmt: skip
+_ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
+_PYTHON_RE = re.compile(r"^(python(\d(\.\d+)?)?|py|<dyn>)$")
+
+
+@dataclass(frozen=True)
+class Program:
+    """The program a command really runs, wrappers stripped."""
+
+    name: str  # "cargo", "ruff", ... ("" for none)
+    args: tuple[str, ...]
+    via_soldr: bool = False
+
+
+def program_name(token: str) -> str:
+    base = token.rsplit("/", 1)[-1]
+    return re.split(r"@|==", base, maxsplit=1)[0].removesuffix(".exe")
+
+
+def _skip_flags(tokens: tuple[str, ...], start: int, value_flags: frozenset[str]) -> int:
+    index = start
+    while index < len(tokens) and tokens[index].startswith("-") and tokens[index] not in ("-m", "--module", "--"):
+        index += 2 if tokens[index] in value_flags else 1
+    return index
+
+
+def _module_or_self(tokens: tuple[str, ...], index: int) -> int:
+    """Skip a `-m` / `--module` / `--` so the module or program comes next."""
+
+    return index + 1 if index < len(tokens) and tokens[index] in ("-m", "--module", "--") else index
+
+
+def _strip_one(tokens: tuple[str, ...]) -> int:
+    """How many leading tokens are wrapper, 0 when `tokens[0]` is the program."""
+
+    if not tokens:
+        return 0
+    head = program_name(tokens[0])
+    second = "".join(tokens[1:2])
+    if _ENV_ASSIGN_RE.match(tokens[0]):
+        return 1
+    if head in _PREFIX_WORDS:
+        return _skip_flags(tokens, 1, frozenset({"-u"}))
+    if head == "nice":
+        return _skip_flags(tokens, 1, frozenset({"-n"}))
+    if head == "timeout":
+        return _skip_flags(tokens, 1, frozenset({"-s", "-k", "--signal", "--kill-after"})) + 1
+    if head in ("uv", "poetry", "pipx") and second == "run":
+        return _module_or_self(tokens, _skip_flags(tokens, 2, _UV_VALUE_FLAGS))
+    if head == "uvx":
+        return _skip_flags(tokens, 1, _UV_VALUE_FLAGS)
+    if head == "rustup" and second == "run":
+        return 3
+    if _PYTHON_RE.match(head) and second == "-m":
+        return 2
+    return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else 0
+
+
+def resolve_program(tokens: tuple[str, ...]) -> Program:
+    via_soldr = False
+    while tokens:
+        skip = _strip_one(tokens)
+        if not skip and program_name(tokens[0]) == "soldr":
+            via_soldr = True
+            skip = _skip_flags(tokens, 1, frozenset())
+        if not skip:
+            break
+        tokens = tokens[skip:]
+    if not tokens:
+        return Program("", (), via_soldr)
+    name = "cargo" if is_cargo_token(tokens[0]) else program_name(tokens[0])
+    return Program(name, tokens[1:], via_soldr)
+
+
+def cargo_subcommand(args: tuple[str, ...]) -> Program:
+    """`cargo`'s subcommand and its arguments, past `+toolchain` and globals."""
+
+    index = 0
+    value_flags = frozenset({"--color", "--config", "-Z", "-C", "--manifest-path"})
+    while index < len(args) and args[index].startswith(("+", "-")):
+        index += 2 if args[index] in value_flags else 1
+    return Program(args[index], args[index + 1 :]) if index < len(args) else Program("", ())
+
+
+def inline_shell(program: Program) -> list[tuple[str, ...]]:
+    """The commands of `bash -c "..."`, else nothing."""
+
+    if program.name not in ("bash", "sh", "zsh"):
+        return []
+    for index, arg in enumerate(program.args[:-1]):
+        if arg.startswith("-") and arg.endswith("c"):
+            return [tuple(tokens) for tokens in split_commands(program.args[index + 1])]
+    return []
+
+
+def _expanded(source: SourceFile) -> list[Command]:
+    """A file's commands plus the commands inside each `bash -c "..."`."""
+
+    out: list[Command] = []
+    for command in _file_commands(source):
+        out.append(command)
+        for tokens in inline_shell(resolve_program(command.tokens)):
+            out.append(Command(tokens, command.path, command.line, command.raw))
+    return out
+
+
+@dataclass(frozen=True)
+class Scan:
+    """The repository's sources and commands, read once for all three rules."""
+
+    sources: tuple[SourceFile, ...]
+    commands: tuple[Command, ...]
+
+
+def scan_repo(repo_root: Path) -> Scan:
+    sources = tuple(source_files(repo_root))
+    return Scan(sources, tuple(command for source in sources for command in _expanded(source)))
