@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ci_lint.attestations import VALID, Definition, definition_problems
+from ci_lint.attestations import Definition, definition_problems
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.finding import Finding, Status
@@ -306,7 +306,7 @@ def _valid_ci_gates(
     commit = verify_attestations(repo, head_sha, definition, max_age_hours=ages)
     if commit.malformed:
         return ()
-    return tuple(status.gate for status in commit.statuses if status.state == VALID)
+    return commit.valid
 
 
 def _missing_local_gate_lanes(repo: Path, head_sha: str, base: GateConfig) -> tuple[str, ...]:
