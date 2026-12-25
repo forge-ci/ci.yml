@@ -43,7 +43,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 
 from ci_lint.cargo_messages import JsonValue
-from ci_lint.github_api import FetchStatusFn, GitHubApiError, HttpResult
+from ci_lint.github_api import FetchStatusFn, GitHubApiError
 
 API_ROOT = "https://api.github.com"
 SCHEMA_VERSION = 1
@@ -196,12 +196,20 @@ class _Stop(Exception):
         self.detail = detail
 
 
+@dataclass(frozen=True)
+class _Reply:
+    """One cached GET: PY-002 wants a dataclass as the value of an index."""
+
+    status: int
+    body: JsonValue
+
+
 @dataclass
 class _Api:
     fetch_status: FetchStatusFn
     token: str
     calls: int = 0
-    cache: dict[str, HttpResult] = field(default_factory=dict)
+    cache: dict[str, _Reply] = field(default_factory=dict)
 
     def get(self, path: str) -> JsonValue:
         """GET `API_ROOT + path`; any non-200, transport failure, or rate
@@ -217,7 +225,7 @@ class _Api:
                 fetched_status, fetched_body = self.fetch_status(url, self.token)
             except GitHubApiError as exc:
                 raise _Stop("api-error", f"GET {path} failed: {exc}") from exc
-            cached = HttpResult(fetched_status, fetched_body)
+            cached = _Reply(fetched_status, fetched_body)
             self.cache[url] = cached
         status, body = cached.status, cached.body
         if status == 200:
