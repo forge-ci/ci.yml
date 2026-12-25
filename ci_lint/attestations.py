@@ -311,6 +311,14 @@ def load_definition(
     return parse_definition(text, lanes=lanes)
 
 
+def definition_problems(repo: Path, rev: str) -> tuple[Finding, ...]:
+    """Why the definition at `rev` cannot be trusted; empty when it is valid or
+    absent. A file with any finding proves nothing and skips no job."""
+
+    loaded = load_definition(repo, rev=rev)
+    return () if loaded is None else tuple(loaded.findings)
+
+
 # ── the attestation record ───────────────────────────────────────────────────
 
 

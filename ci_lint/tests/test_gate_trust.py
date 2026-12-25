@@ -35,13 +35,13 @@ jobs:
         run: python3 -m ci_lint local-gate verify --repo . --trust --github-output
   lint:
     needs: [verify]
-    if: ${{ needs.verify.outputs.trusted != 'true' }}
+    if: ${{ !cancelled() && needs.verify.outputs.trusted != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - run: PY gate.py
   tests:
     needs: [verify]
-    if: ${{ needs.verify.outputs.trusted != 'true' }}
+    if: ${{ !cancelled() && needs.verify.outputs.trusted != 'true' }}
     uses: ./.github/workflows/_tests.yml
 """
 
@@ -396,11 +396,22 @@ class StaticTest(TrustCase):
     def test_wired_declaration_is_clean(self) -> None:
         self.assertEqual(self.findings(), [])
 
+    def test_skip_job_a_failed_verify_would_skip_is_needs_review(self) -> None:
+        # ci.yml#694: without a status function, Actions skips the job when
+        # `verify` fails instead of running it.
+        wf = self.repo / ".github/workflows/ci.yml"
+        wf.write_text(wf.read_text(encoding="utf-8").replace("!cancelled() && ", ""), encoding="utf-8")
+        found = self.findings()
+        for job in ("lint", "tests"):
+            prefix = f"GATE-008:{Status.NEEDS_REVIEW.value}:skip job '{job}' has no status function"
+            self.assertTrue(any(f.startswith(prefix) for f in found), found)
+        self.assertFalse(any(f":{Status.VIOLATION.value}:" in f for f in found), found)
+
     def test_skip_job_without_trust_condition(self) -> None:
         wf = self.repo / ".github/workflows/ci.yml"
         wf.write_text(
             wf.read_text(encoding="utf-8").replace(
-                "  lint:\n    needs: [verify]\n    if: ${{ needs.verify.outputs.trusted != 'true' }}\n",
+                "  lint:\n    needs: [verify]\n    if: ${{ !cancelled() && needs.verify.outputs.trusted != 'true' }}\n",
                 "  lint:\n    needs: [verify]\n",
             ),
             encoding="utf-8",
@@ -465,7 +476,7 @@ class StaticTest(TrustCase):
         (self.repo / ".github/workflows/integration.yml").write_text(
             "name: Integration\non:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n"
             + verify
-            + "  smoke:\n    needs: [verify-int]\n    if: ${{ needs.verify-int.outputs.skip_smoke != 'true' }}\n"
+            + "  smoke:\n    needs: [verify-int]\n    if: ${{ !cancelled() && needs.verify-int.outputs.skip_smoke != 'true' }}\n"
             "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo smoke\n",
             encoding="utf-8",
         )

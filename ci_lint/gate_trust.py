@@ -37,7 +37,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ci_lint.attestations import VALID, Definition
+from ci_lint.attestations import VALID, Definition, definition_problems
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.finding import Finding, Status
@@ -67,6 +67,9 @@ OWNER_FIXED_SURFACES: frozenset[str] = frozenset({"ci-attestations.yml", "local-
 TRUSTED_OUTPUT = "trusted"
 _JOB_REF = re.compile(r"^[^/:]+:[^:]+$")
 _LOCAL_USES = re.compile(r"""uses:\s*['"]?\./(?P<path>[^\s'"@]+)""")
+
+# A status function other than success() replaces Actions' implicit success().
+_STATUS_FUNCTION = re.compile(r"\b(?:always|cancelled|failure)\s*\(\s*\)")
 
 
 @dataclass(frozen=True)
@@ -415,6 +418,10 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         merge_base = _git(repo, "merge-base", inp.base_sha, inp.head_sha).strip()
     except GitError as exc:
         return _no("base-unavailable", f"cannot relate base {inp.base_sha[:12]} to head (fetch full history): {exc}")
+    for side, rev in (("base", inp.base_sha), ("head", inp.head_sha)):
+        problems = definition_problems(repo, rev)
+        if problems:
+            return _no(f"invalid-{side}-policy", f"ci-attestations.yml on the {side} is invalid: {problems[0].message}")
     resolved = _resolve_base_trust(repo, inp.base_sha)
     if resolved is None:
         return _no(
@@ -524,6 +531,17 @@ def _decision_findings(
                     fix=f"add a job '{producer}' to {workflow} that runs `ci-lint local-gate verify --trust --github-output`",
                 )
             )
+    if not out and not _STATUS_FUNCTION.search(job.condition or ""):
+        out.append(
+            Finding(
+                rule="GATE-008",
+                path=path,
+                status=Status.NEEDS_REVIEW,
+                message=f"skip job '{job.job_id}' has no status function in its if:, so a failed `local-gate verify` "
+                "(an untrusted definition or tampered trailer) skips it instead of running it",
+                fix=f"use `if: ${{{{ !cancelled() && {per_job} != 'true' }}}}`",
+            )
+        )
     return out
 
 
