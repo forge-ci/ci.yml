@@ -82,6 +82,7 @@ Repositories do **not** need `local-gate.toml`, `[gate.trust]`, or legacy `Local
 - **Skippable jobs:** derived from `jobs:` in base `ci-attestations.yml` (`skip_<job>` outputs).
 - **Pure `Ci-Attestation:` acceptance:** any commit with valid, fresh, tree-and-parent-matching `Ci-Attestation:` trailer(s) (e.g. stamped by `./push` / `prooft --push`) is accepted as attested without a `Local-Gate: v1` trailer (both in standalone repos and in repos that still carry `local-gate.toml`).
 - **Built-in standalone trust defaults:** `mode = "enforce"` (skips validly attested jobs; **never** fails unattested heads), `audit-rate = 20` (1-in-20 deterministic remote audit), `full-labels = ["ci-full", "full-ci"]`, per-lane `max-age-hours` from `ci-attestations.yml` (default 24h), and automatic trust surfaces (`ci-attestations.yml`, `.github/workflows/**`, `Cargo.toml`, `ci.toml`, `local-gate.toml`, plus any workflow files referenced by `jobs:`).
+- **Trusted owners:** `[lint] trusted-owners` in the base `ci.toml` lets the listed logins keep attested skips when their PR edits a trust surface other than `ci-attestations.yml` or `local-gate.toml` ([policy](policy-general.md#attested-skip-of-remote-lint-jobs-gate-008), item 7).
 - **Fail-closed guarantees:** forks, untrusted authors, `ci-full`/`full-ci` labels, trust-surface edits, audit-sampled heads, `push` events, and `ACT=true` replays emit `skip_<job>=false` with exit `0`; malformed or bad-stamp `Ci-Attestation:` trailers exit `1` with `skip_<job>=false`.
 
 ```yaml

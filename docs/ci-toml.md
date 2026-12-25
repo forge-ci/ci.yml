@@ -154,6 +154,7 @@ Required when `profile = "rust-pypi-app"`.
 | Field | Type | Meaning |
 | --- | --- | --- |
 | `job` | string (optional) | A host-run lint job id (e.g. `"lint"`) that `ci-lint plan` adds to `required_jobs`, so `ci-ok` requires it. `GEN-004` accepts Ruff/basedpyright there instead of in the bosn-replayed `fast` job (`GATE-016`). With `job` set, `[lint.dylint]` is optional. |
+| `trusted-owners` | list of strings (optional) | GitHub logins whose attested PRs keep their lint skips when they edit a trust surface. Read from the PR's base commit only. See GATE-008 item 7 in [policy-general.md](policy-general.md#attested-skip-of-remote-lint-jobs-gate-008). |
 
 ## `[lint.dylint]`
 

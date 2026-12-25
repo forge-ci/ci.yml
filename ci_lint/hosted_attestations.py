@@ -95,6 +95,7 @@ def trust_input(payload: dict[str, JsonValue], event: str, sha: str) -> TrustInp
         base_repo=text(pr, "base", "repo", "full_name"),
         labels=labels,
         title_tags=tuple(extract_bracket_tokens(title)) if isinstance(title, str) else (),
+        author_login=text(pr, "user", "login"),
     )
 
 

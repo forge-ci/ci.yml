@@ -625,6 +625,8 @@ def _parse_lint(root: Cursor) -> _LintTable:
         return _LintTable(None, None)
     lint_sub = Cursor(lint_raw, "lint", root.findings, root.source)
     job = lint_sub.str_("job", required=False)
+    # GATE-008 reads this from the base commit (`gate_trust.trusted_owners`).
+    lint_sub.list_str("trusted-owners", required=False)
     dylint_raw = lint_sub.table_("dylint", required=job is None)
     result = None
     if dylint_raw is not None:

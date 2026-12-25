@@ -621,13 +621,14 @@ Historical evidence: soldr's 2026-09-30 22:00 → 2026-10-01 19:00 UTC window ha
    - no full label (`ci-full`) is set;
    - the PR is not a fork, and (for client commit trailers) the author is OWNER, MEMBER or COLLABORATOR;
    - every gate mapped to `<job>` in base `ci-attestations.yml` is a lint gate (`GATE-019`) and carries a valid, fresh attestation bound to the head's **exact** tree (an attested first parent is not enough);
-   - no path in the merge-base diff matches a trust surface (`ci-attestations.yml`, workflow files, verifier/lint scripts, and any declared `surfaces`);
+   - no path in the merge-base diff matches a trust surface (`ci-attestations.yml`, workflow files, verifier/lint scripts, and any declared `surfaces`), except for a trusted owner (item 7);
    - the head is not in the 1-in-N audit sample (default 10, keyed by head SHA).
 
    In every other case (missing/stale attestation, fork PR, surface edit, audit sample, `ci-full`), `verify` exits `0` with `skip_<job>=false` and a reason code so the warm CI attestation engine runs the lint job normally. Only a tampered or malformed `Ci-Attestation:` trailer fails closed.
 4. **Skip jobs are lint-only, declared, and wired.** Each skipped lint job's job-level `if:` consumes `needs.<verify>.outputs.skip_<job>` (or `trusted`). Test jobs and mixed lint+test jobs are never skipped (`GATE-019`).
 5. **Default-branch pushes and releases always validate independently.** A `push` to the default branch never skips on client attestation (only `GEN-021` verified reuse or a live merge queue applies). Release workflows ignore all attestations and recompute from scratch (`REL-007`).
 6. **Measure.** The audit sample runs lint on 1 in N attested heads. Any remote lint failure on an attested head (audit sample or `main`) is a finding to investigate before keeping skip enforcement active.
+7. **Trusted owners keep the skip on surface edits.** `[lint] trusted-owners = ["<login>"]` in the **base** `ci.toml` names GitHub logins whose own same-repository PRs keep their attested lint skips when they edit a trust surface such as a workflow file (soldr's owner check, b6087b1bc, made available to every repository). It waives only the surface row: write access, forks, `ci-full`, exact-tree binding, freshness and the audit sample apply unchanged. Editing `ci-attestations.yml` or `local-gate.toml`, which define what an attestation proves, still runs lint remotely. The trade-off is that an owner's word replaces the remote lint run for a PR that also changes CI; the default-branch push still runs lint for real. Unset means nobody.
 
 ## Per-gate attestations (GATE-010)
 
