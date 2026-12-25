@@ -314,13 +314,14 @@ def _callee_path(job: dict[str, YamlValue]) -> str | None:
     return None
 
 
-def _runner_inputs(path: str, docs: dict[str, dict[str, YamlValue]], seen: frozenset[str]) -> set[str]:
+def _runner_inputs(path: str, workflows: tuple[ParsedYamlFile, ...], seen: frozenset[str]) -> set[str]:
     """Inputs of the local reusable workflow at `path` that reach a `runs-on`."""
 
     if path in seen:
         return set()
     names: set[str] = set()
-    for job in jobs_of(docs.get(path, {})).values():
+    doc = next((as_dict(wf.document) for wf in workflows if wf.path == path), {})
+    for job in jobs_of(doc).values():
         sinks: list[YamlValue] = [job.get("runs-on")]
         if "matrix." in json.dumps(job.get("runs-on")):
             sinks.append(as_dict(job.get("strategy")).get("matrix"))
@@ -331,7 +332,7 @@ def _runner_inputs(path: str, docs: dict[str, dict[str, YamlValue]], seen: froze
         )
         callee = _callee_path(job)
         if callee is not None:
-            forwarded = _runner_inputs(callee, docs, seen | {path})
+            forwarded = _runner_inputs(callee, workflows, seen | {path})
             sinks.extend(v for k, v in as_dict(job.get("with")).items() if k in forwarded)
         for sink in sinks:
             names |= _referenced_inputs(sink)
@@ -366,7 +367,9 @@ def _pool_select_findings(path: str, line: int | None, where: str, steps: list[d
     return findings
 
 
-def _job_findings(wf: ParsedYamlFile, text: str, job_id: str, docs: dict[str, dict[str, YamlValue]]) -> list[Finding]:
+def _job_findings(
+    wf: ParsedYamlFile, text: str, job_id: str, workflows: tuple[ParsedYamlFile, ...]
+) -> list[Finding]:
     doc = as_dict(wf.document)
     job = jobs_of(doc)[job_id]
     scope = _Scope(doc, job)
@@ -380,7 +383,7 @@ def _job_findings(wf: ParsedYamlFile, text: str, job_id: str, docs: dict[str, di
     if "uses" not in job:
         return findings
     callee = _callee_path(job)
-    wanted = None if callee is None else _runner_inputs(callee, docs, frozenset())
+    wanted = None if callee is None else _runner_inputs(callee, workflows, frozenset())
     for key, value in as_dict(job.get("with")).items():
         if (key in wanted) if wanted is not None else bool(_RUNNER_KEY_RE.search(key)):
             passed = _hosted(value, scope)
@@ -406,8 +409,7 @@ def _platform_findings(repo_root: Path) -> list[Finding]:
 def hosted_hits(repo_root: Path) -> list[Finding]:
     """Every place this checkout can select a hosted runner, whatever its visibility."""
 
-    workflows = [wf for wf in load_workflows(repo_root) if wf.status == LoadStatus.OK]
-    docs = {wf.path: as_dict(wf.document) for wf in workflows}
+    workflows = tuple(wf for wf in load_workflows(repo_root) if wf.status == LoadStatus.OK)
     findings: list[Finding] = []
     for wf in workflows:
         try:
@@ -415,7 +417,7 @@ def hosted_hits(repo_root: Path) -> list[Finding]:
         except OSError:
             text = ""
         for job_id in jobs_of(as_dict(wf.document)):
-            findings.extend(_job_findings(wf, text, job_id, docs))
+            findings.extend(_job_findings(wf, text, job_id, workflows))
     for action in load_composite_actions(repo_root):
         if action.status != LoadStatus.OK:
             continue
