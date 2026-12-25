@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from ci_lint.attestations import Definition, JobDecision, LaneMaxAge, decide_jobs
+from ci_lint.attestations import Definition, JobDecision, LaneMaxAge, decide_jobs, definition_problems
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.cargo_messages import JsonValue
@@ -60,6 +60,8 @@ def job_decisions(repo: Path, inp: TrustInput, head_trusted: bool) -> tuple[JobD
     policy = _resolve_skip_policy(repo, inp.base_sha)
     if policy is None:
         return ()
+    if definition_problems(repo, inp.base_sha):
+        return tuple(JobDecision(job, False, "ci-attestations.yml on the base is invalid") for job in policy.skip_jobs)
     ages = {entry.lane: entry.max_age_hours for entry in policy.lane_ages}
     commit = (
         verify_attestations(repo, inp.head_sha, policy.definition, max_age_hours=ages)

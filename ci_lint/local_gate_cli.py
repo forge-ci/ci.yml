@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ci_lint.act_static import check_act_002, check_act_003
-from ci_lint.attestations import DEFINITION_FILE, VALID, Definition
+from ci_lint.attestations import DEFINITION_FILE, VALID, Definition, definition_problems
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import output_name as attestation_output_name
 from ci_lint.attestations import verify_commit as verify_attestations
@@ -308,6 +308,12 @@ def _validate_base_commit(repo: Path, base_sha: str | None) -> VerifyOutcome | N
     return None
 
 
+def _base_gate_broken(repo: Path, base_sha: str | None) -> bool:
+    if base_sha is None or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
+        return False
+    return bool(load_gate_config_at(repo, base_sha).findings)
+
+
 def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definition) -> VerifyOutcome:
     assert inp.base_sha is not None
     ages = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
@@ -379,6 +385,52 @@ def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local
             2, False, "invalid-base-policy", "\n".join(finding.render() for finding in att_loaded.findings)
         )
     return _verify_standalone_commit(repo, inp, att_loaded.definition)
+
+
+def _definition_verdict(repo: Path, inp: TrustInput, payload: dict[str, JsonValue]) -> VerifyOutcome | None:
+    """The outcome an invalid `ci-attestations.yml` forces on a PR or queue run,
+    or None when base and head are both usable. Trust is refused separately
+    (`gate_trust.decide`), so every job runs in each case here."""
+
+    base = inp.base_sha
+    if inp.event == "merge_group":
+        group = merge_group_event(payload, os.environ.get("GITHUB_REPOSITORY"))
+        base = base or (group.base_sha if group is not None else None)
+    elif inp.event not in ("pull_request", "pull_request_target"):
+        return None
+    if base is None or re.fullmatch(r"[0-9a-f]{40}", base) is None:
+        return None
+    head_problems = definition_problems(repo, inp.head_sha)
+    base_problems = definition_problems(repo, base)
+    if base_problems and not head_problems:
+        # Failing here would leave no way to merge the fix.
+        return VerifyOutcome(
+            0,
+            False,
+            "base-policy-repair",
+            f"[GATE-010] {DEFINITION_FILE} on base {base[:12]} is invalid ({base_problems[0].message}); "
+            "this head no longer is. Nothing is skipped.",
+        )
+    if not base_problems and not head_problems:
+        return None
+    side = "base" if base_problems else "head"
+    return VerifyOutcome(
+        2,
+        False,
+        f"invalid-{side}-policy",
+        "\n".join(finding.render() for finding in (base_problems or head_problems)),
+    )
+
+
+def _apply_definition_verdict(
+    repo: Path, outcome: VerifyOutcome, inp: TrustInput, payload: dict[str, JsonValue]
+) -> VerifyOutcome:
+    """A tampered trailer or a broken base gate file stays the reported failure."""
+
+    verdict = _definition_verdict(repo, inp, payload)
+    if verdict is None or outcome.state == "tampered" or _base_gate_broken(repo, inp.base_sha):
+        return outcome
+    return verdict
 
 
 @dataclass(frozen=True)
@@ -461,7 +513,11 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if config is not None
         else _verify_standalone(repo, policy_input, author=ctx.author, local_replay=local_replay)
     )
+    if not local_replay:
+        outcome = _apply_definition_verdict(repo, outcome, policy_input, payload)
     print(outcome.message)
+    if outcome.state == "base-policy-repair" and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::warning title=GATE-010 invalid base policy::{outcome.message}")
     if outcome.exit_code and os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::error title=GATE-003 local gate not run::{outcome.message.splitlines()[0]}")
     lines = [f"attested={'true' if outcome.attested else 'false'}", f"state={outcome.state}"]

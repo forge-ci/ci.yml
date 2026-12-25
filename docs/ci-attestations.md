@@ -114,7 +114,7 @@ jobs:
 
   lint:
     needs: [verify]
-    if: ${{ needs.verify.outputs.skip_lint != 'true' }}
+    if: ${{ !cancelled() && needs.verify.outputs.skip_lint != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -128,6 +128,8 @@ jobs:
    - When attestations are **missing or stale**, emits `attested=false` and `skip_<job>=false` and **exits `0`** (`GATE-003`, PR #609), dispatching the lint job cleanly to the warm CI attestation engine.
    - When a `Ci-Attestation:` trailer is **malformed, duplicate, or has an invalid stamp**, fails closed (non-zero exit).
    - Under opt-in local workflow replay (`ACT=true`), reports `state=local-replay`, `attested=false`, and all `skip_<job>=false`.
+   - When `ci-attestations.yml` has any finding, nothing is skipped and `verify` fails (`invalid-base-policy` or `invalid-head-policy`, [#694](https://github.com/forge-ci/ci.yml/issues/694)). The one exception is a head that repairs a broken base file: it passes with a warning (`base-policy-repair`) so the fix can merge, and still skips nothing.
+   - A skip job's `if:` needs `!cancelled()`. Without a status function, Actions skips the job when `verify` fails; `GATE-008` reports that as `needs_review`.
 2. **Default-branch pushes and releases (`GEN-021`, `REL-007`):** default-branch `push` events never skip on client attestation. **Release workflows always ignore all attestations** (`REL-007`: no tag/release job may invoke `local-gate verify`, `reuse-check`, or `prooft verify|plan|queue|verify-signed`) and recompute validation from scratch on the exact release SHA.
 
 ## Commands

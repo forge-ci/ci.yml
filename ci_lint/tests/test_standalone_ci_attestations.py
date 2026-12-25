@@ -80,7 +80,7 @@ jobs:
         run: python3 -m ci_lint local-gate verify --repo . --trust --github-output
   lint:
     needs: [verify]
-    if: ${{ needs.verify.outputs.skip_lint != 'true' }}
+    if: ${{ !cancelled() && needs.verify.outputs.skip_lint != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - run: soldr lint
@@ -561,9 +561,6 @@ class HybridLocalGatePureCiAttestationTest(_StandaloneRepoMixin):
         self.assertEqual(outputs["trusted"], "false")
         self.assertEqual(outputs["trust_reason"], "surface-changed")
         self.assertEqual(outputs["skip_lint"], "false")
-
-
-del _StandaloneRepoMixin
 
 
 if __name__ == "__main__":
