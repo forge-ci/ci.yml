@@ -65,8 +65,9 @@ For implementation changes to the checker, use focused regression fixtures from 
 **Worker contract.**
 
 1. Fix, run focused tests and lint, push. Apply native-coverage labels (`ci-windows`, `ci-macos`, `ci-full`) **at PR creation** (`gh pr create --label ...`), never afterwards: a later label starts a second run, cancels the first, and the cancelled run's failing aggregate can block the queue.
-2. Wait for the PR's required checks, enqueue with the repository's merge tool (for example `github/pr_merge.py --match-head-commit <sha>`), then return the checkout to the default branch, clean, and exit. A worker may hand off at push instead of at enqueue; the chaperone then also waits for PR CI and enqueues.
-3. The worker reports one line: PR, head SHA, state (`enqueued` or `pushed`). It never reports the change as landed.
+2. **Verify publication ([#571](https://github.com/forge-ci/ci.yml/issues/571)).** A push or `gh pr create` that printed no error is not proof. Read the PR back (`gh pr view <n> --json url,state,headRefOid`) and require `headRefOid` to equal the local `git rev-parse HEAD`, with the PR open (or already merged). No PR, or another SHA, means the commit is unpublished: keep the checkout, push again or report the failure. GitHub cannot see an unpublished commit, so only the worker can catch this.
+3. Wait for the PR's required checks, enqueue with the repository's merge tool, pinned to the verified full head SHA (for example `github/pr_merge.py --match-head-commit <sha>`), then return the checkout to the default branch the repository actually uses, clean, and exit. Keep the feature branch for fixups; only landed branches are retired. A worker may hand off at push instead of at enqueue; the chaperone then also waits for PR CI and enqueues.
+4. The worker reports one line: repository, PR URL, the verified full head SHA, state (`enqueued` or `pushed`), and the checkout it left (branch, clean or not). It never reports the change as landed. Auto-merge enabled, queued and merged are three different states.
 
 **Chaperone contract.** A chaperone is cheap by construction:
 
