@@ -423,13 +423,15 @@ def _definition_verdict(repo: Path, inp: TrustInput, payload: dict[str, JsonValu
 
 
 def _apply_definition_verdict(
-    repo: Path, outcome: VerifyOutcome, inp: TrustInput, payload: dict[str, JsonValue]
+    repo: Path, outcome: VerifyOutcome, inp: TrustInput, payload: dict[str, JsonValue], *, local_replay: bool
 ) -> VerifyOutcome:
     """A tampered trailer or a broken base gate file stays the reported failure."""
 
-    verdict = _definition_verdict(repo, inp, payload)
+    verdict = None if local_replay else _definition_verdict(repo, inp, payload)
     if verdict is None or outcome.state == "tampered" or _base_gate_broken(repo, inp.base_sha):
         return outcome
+    if verdict.state == "base-policy-repair" and os.environ.get("GITHUB_ACTIONS") == "true":
+        print(f"::warning title=GATE-010 invalid base policy::{verdict.message}")
     return verdict
 
 
@@ -513,11 +515,8 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         if config is not None
         else _verify_standalone(repo, policy_input, author=ctx.author, local_replay=local_replay)
     )
-    if not local_replay:
-        outcome = _apply_definition_verdict(repo, outcome, policy_input, payload)
+    outcome = _apply_definition_verdict(repo, outcome, policy_input, payload, local_replay=local_replay)
     print(outcome.message)
-    if outcome.state == "base-policy-repair" and os.environ.get("GITHUB_ACTIONS") == "true":
-        print(f"::warning title=GATE-010 invalid base policy::{outcome.message}")
     if outcome.exit_code and os.environ.get("GITHUB_ACTIONS") == "true":
         print(f"::error title=GATE-003 local gate not run::{outcome.message.splitlines()[0]}")
     lines = [f"attested={'true' if outcome.attested else 'false'}", f"state={outcome.state}"]
