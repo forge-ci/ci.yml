@@ -53,6 +53,7 @@ from ci_lint.finding import Finding
 from ci_lint.freshness import DEFAULT_MAX_AGE_HOURS, fresh
 from ci_lint.mini_yaml import MiniYamlError, parse
 from ci_lint.proc import run_captured
+from ci_lint.yaml_io import YamlValue
 
 DEFINITION_FILE = "ci-attestations.yml"
 TRAILER_KEY = "Ci-Attestation"
@@ -69,6 +70,10 @@ CPP_ARCHES: tuple[str, ...] = ("x64", "x86", "arm64", "armv7", "riscv64", "unive
 _CPP_OS_ARCH = re.compile(rf"^(?:{'|'.join(CPP_OSES)})-(?:{'|'.join(CPP_ARCHES)})$")
 _TRAILER = re.compile(rf"^{TRAILER_KEY}:\s*(?P<body>\{{.*\}})\s*$", re.MULTILINE)
 _JOB = re.compile(r"^[^/:]+:[^:]+$")
+# prooft's `remote:` section (prooft `policy.py`, `_remote`): who may sign a
+# `prooft remote` result. Keep these exactly as strict as prooft's.
+_REMOTE_KEY = re.compile(r"[0-9a-f]{64}")
+_REMOTE_SLUG = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
 
 
 @dataclass(frozen=True)
@@ -160,6 +165,27 @@ def _parse_lane_max_ages(raw_lanes: object) -> tuple[LaneMaxAge, ...]:
     return tuple(out)
 
 
+def _remote_problems(spec: YamlValue) -> list[str]:
+    """What is wrong with a `remote:` section; empty when prooft accepts it.
+
+    ci-lint only validates the section. It does not read the
+    `Ci-Remote-Attestation` trailers it enables, so it proves no gate here."""
+
+    if not isinstance(spec, dict):
+        return ["`remote` is not a mapping"]
+    problems: list[str] = []
+    unknown = sorted(set(spec) - {"repository", "worker-keys"})
+    if unknown:
+        problems.append(f"`remote` has unknown key(s) {', '.join(unknown)}")
+    repository = spec.get("repository")
+    if not isinstance(repository, str) or not _REMOTE_SLUG.fullmatch(repository):
+        problems.append("`remote.repository` is not 'owner/repo'")
+    keys = spec.get("worker-keys")
+    if not isinstance(keys, list) or not keys or not all(isinstance(k, str) and _REMOTE_KEY.fullmatch(k) for k in keys):
+        problems.append("`remote.worker-keys` is not a non-empty list of 64-digit lowercase hex public keys")
+    return problems
+
+
 def parse_definition(  # noqa: C901
     text: str, *, source: str = DEFINITION_FILE, lanes: tuple[str, ...] | None = None
 ) -> DefinitionLoad:
@@ -179,9 +205,15 @@ def parse_definition(  # noqa: C901
     # `lanes` and `mode` are prooft's: lane `run`/`stage`/`inputs`/`max-age-hours`
     # (the runner, GATE-014/017) and shadow/enforce. ci-lint reads them in
     # `ci_lint.gate_push_prooft`; here they are accepted, not interpreted.
-    unknown = sorted(set(doc) - {"version", "gates", "jobs", "lanes", "mode"})
+    unknown = sorted(set(doc) - {"version", "gates", "jobs", "lanes", "mode", "remote"})
     if unknown:
-        bad(f"unknown top-level key(s) {', '.join(unknown)}", "only version, mode, lanes, gates and jobs are defined")
+        bad(
+            f"unknown top-level key(s) {', '.join(unknown)}",
+            "only version, mode, lanes, gates, jobs and remote are defined",
+        )
+    if "remote" in doc:
+        for problem in _remote_problems(doc["remote"]):
+            bad(problem, "under `remote:` set `repository: owner/repo` and `worker-keys: [<64 hex digits>]`")
     version = doc.get("version")
     if version != VERSION:
         bad(f"version is {version!r}", f"set `version: {VERSION}`")

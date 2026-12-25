@@ -50,6 +50,18 @@ jobs:
 - **Restricted YAML** (`ci_lint.mini_yaml`, stdlib-only): allows block mappings/sequences, scalar flow `{..}`/`[..]`, and comments; rejects anchors, aliases, tags, merge keys, block scalars, and multiple documents so developer machines and CI runners parse identically with zero dependencies.
 - **Base-owned trust surface:** CI always reads `ci-attestations.yml` from `base_sha`, never the untrusted PR head, and any PR editing `ci-attestations.yml` automatically runs lint in CI (`GATE-008`).
 
+### `remote:` (optional, prooft)
+
+`prooft remote` stamps Rust lint gates from a remote worker's signed result. It accepts only workers pinned here:
+
+```yaml
+remote:
+  repository: owner/repo
+  worker-keys: [<64 lowercase hex digits of a worker's Ed25519 public key>]
+```
+
+`ci-lint` validates the section as strictly as `prooft` does (`GATE-010`: both keys required, no others) and otherwise ignores it. It does not read `Ci-Remote-Attestation` trailers, so a remote marker skips no `ci-lint` job ([#691](https://github.com/forge-ci/ci.yml/issues/691)). A `ci-lint` pin older than this section rejects `remote` as an unknown key, so move the pin before adding it.
+
 ## Attestation Transports
 
 ### 1. Optional client-side commit trailers (`./push` / `prooft --push`)
