@@ -8,6 +8,7 @@ import tomllib
 from collections.abc import Iterator
 from pathlib import Path, PurePosixPath
 
+from ci_lint.soldr_lint_steps import pins_soldr_below
 from ci_lint.yaml_io import YamlValue, load_yaml_file
 
 LEGACY_TOOLS = frozenset({"black", "flake8", "isort", "mypy", "pylint", "pyright"})
@@ -73,7 +74,7 @@ def _rules(options: dict, first: str, second: str) -> set[str]:
     }
 
 
-def _selects_imports(options: dict) -> bool:
+def selects_imports(options: dict) -> bool:
     selected = _rules(options, "select", "extend-select")
     ignored = _rules(options, "ignore", "extend-ignore")
     return bool({"I", "ALL"} & selected) and not {"I", "I001"} & ignored
@@ -115,7 +116,7 @@ def lint_command(tokens: list[str], tools: frozenset[str] = LINT_TOOLS) -> tuple
 
 
 def _split_shell_tokens(text: str) -> Iterator[list[str]]:
-    for line in text.splitlines():
+    for line in text.replace("\\\n", " ").splitlines():
         lexer = shlex.shlex(line.lstrip().lstrip("@"), posix=True, punctuation_chars=";&|")
         lexer.whitespace_split = True
         try:
@@ -131,7 +132,7 @@ def _split_shell_tokens(text: str) -> Iterator[list[str]]:
                 start = end + 1
 
 
-def _shell(text: str, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[str, ...]]:
+def shell_commands(text: str, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[str, ...]]:
     for segment in _split_shell_tokens(text):
         command = lint_command(segment, tools)
         if command:
@@ -171,6 +172,33 @@ def soldr_lint_extra_commands(cargo_toml: Path) -> list[list[str]]:
     return out
 
 
+def surface_pins_soldr_below(repo: Path, surface: list[str], since: tuple[int, ...]) -> bool:
+    """A workflow or action on the lint surface pins its lint job's soldr below `since`."""
+    documents = (load_yaml_file(repo / path).document for path in surface if path.startswith(".github/"))
+    return any(pins_soldr_below(document, since) for document in documents)
+
+
+def runner_commands(path: Path) -> Iterator[list[str]]:
+    """Argv lists a script hands to `subprocess` or to a runner function it defines
+    itself (`run([sys.executable, "-m", "basedpyright"])`). Non-literal words are empty."""
+    try:
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, ValueError):
+        return
+    own = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call) or not node.args or not isinstance(node.args[0], (ast.List, ast.Tuple)):
+            continue
+        func = node.func
+        local = isinstance(func, ast.Name) and func.id in own
+        if local or isinstance(func, ast.Attribute) and ast.unparse(func.value) == "subprocess":
+            yield _literal_words(node.args[0].elts)
+
+
+def _literal_words(items: list[ast.expr]) -> list[str]:
+    return [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else "" for item in items]
+
+
 def _python(text: str, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
     try:
         tree = ast.parse(text)
@@ -178,11 +206,7 @@ def _python(text: str, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
         return
     for node in ast.walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
-            tokens = [
-                item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else ""
-                for item in node.elts
-            ]
-            command = lint_command(tokens, tools)
+            command = lint_command(_literal_words(node.elts), tools)
             if command:
                 yield command
 
@@ -191,7 +215,7 @@ def _structured(node: YamlValue, tools: frozenset[str]) -> Iterator[tuple[str, .
     if isinstance(node, dict):
         for key, value in node.items():
             if key in {"run", "entry"} and isinstance(value, str):
-                yield from _shell(value, tools)
+                yield from shell_commands(value, tools)
             elif key in {"run", "command"} and isinstance(value, list) and all(isinstance(word, str) for word in value):
                 command = lint_command([str(word) for word in value], tools)
                 if command:
@@ -229,7 +253,7 @@ def _package_json_commands(text: str, tools: frozenset[str]) -> Iterator[tuple[s
     if isinstance(scripts, dict):
         for value in scripts.values():
             if isinstance(value, str):
-                yield from _shell(value, tools)
+                yield from shell_commands(value, tools)
 
 
 def _cargo_commands(path: Path, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
@@ -257,7 +281,7 @@ def commands(path: Path, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[s
     elif path.suffix == ".py" or text.startswith("#!") and "python" in text.splitlines()[0]:
         yield from _python(text, tools)
     else:
-        yield from _shell(text, tools)
+        yield from shell_commands(text, tools)
 
 
 def ruff_import_check(command: tuple[str, ...], config: dict) -> bool:
@@ -265,4 +289,4 @@ def ruff_import_check(command: tuple[str, ...], config: dict) -> bool:
         match.group(1): match.group(2).split(",")
         for match in re.finditer(r"--(select|extend-select|ignore|extend-ignore)[ =]([^ ]+)", " ".join(command[2:]))
     }
-    return _selects_imports({**config, **options})
+    return selects_imports({**config, **options})
