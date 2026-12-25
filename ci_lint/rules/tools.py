@@ -227,7 +227,7 @@ def _iter_run_steps(repo_root: Path) -> list[RunStep]:  # noqa: C901
         if isinstance(runs, dict):
             for i, step in enumerate(as_list(runs.get("steps"))):
                 if isinstance(step, dict) and isinstance(step.get("run"), str):
-                    out.append(RunStep(step["run"], act.path, f"runs.steps[{i}]"))
+                    out.append(RunStep(str(step["run"]), act.path, f"runs.steps[{i}]"))
     return out
 
 
@@ -373,7 +373,9 @@ def _iter_uses_with(doc: dict[str, YamlValue], *, is_composite: bool) -> list[Us
             for i, step in enumerate(as_list(runs.get("steps"))):
                 if isinstance(step, dict) and isinstance(step.get("uses"), str):
                     with_ = step.get("with")
-                    out.append(UsesStep(step["uses"], f"runs.steps[{i}]", with_ if isinstance(with_, dict) else {}))
+                    out.append(
+                        UsesStep(str(step["uses"]), f"runs.steps[{i}]", with_ if isinstance(with_, dict) else {})
+                    )
     else:
         for job_id, job in jobs_of(doc).items():
             for i, step in enumerate(steps_of(job)):
@@ -639,7 +641,7 @@ def _job_has_dylint_setup(job: dict[str, YamlValue]) -> bool:
 
 
 def _job_effective_commands(job: dict[str, YamlValue], repo_root: Path) -> list[list[str]]:
-    run_texts = [s["run"] for s in steps_of(job) if isinstance(s.get("run"), str)]
+    run_texts = [str(s["run"]) for s in steps_of(job) if isinstance(s.get("run"), str)]
     commands: list[list[str]] = []
     for text in run_texts:
         commands.extend(find_commands(text))
@@ -973,7 +975,7 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
         commands: list[list[str]] = []
         for step in steps_of(lint_job.job):
             if isinstance(step.get("run"), str):
-                commands.extend(find_commands(step["run"]))
+                commands.extend(find_commands(str(step["run"])))
         _scan_commands_for_gen_004(
             commands,
             repo_root,

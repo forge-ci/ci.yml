@@ -31,9 +31,9 @@ def conditional_step_names(job: dict[str, YamlValue], skip_names: set[str]) -> t
 
     steps = steps_of(job)
     named = {str(step["name"]) for step in steps if isinstance(step.get("name"), str)}
-    ids = {step["id"] for step in steps if isinstance(step.get("id"), str)}
+    ids = {str(step["id"]) for step in steps if isinstance(step.get("id"), str)}
     skipped_ids = {
-        step["id"] for step in steps if isinstance(step.get("id"), str) and str(step.get("name")) in skip_names
+        str(step["id"]) for step in steps if isinstance(step.get("id"), str) and str(step.get("name")) in skip_names
     }
     running = ids - skipped_ids
     names: list[str] = []

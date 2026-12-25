@@ -2020,7 +2020,7 @@ def _check_trust(config: GateConfig, wfs: _Workflows) -> list[Finding]:
             cond = job.get("if")
             steps = job.get("steps")
             runs_verify = isinstance(steps, list) and any(
-                isinstance(step, dict) and isinstance(step.get("run"), str) and "local-gate verify" in step["run"]
+                isinstance(step, dict) and isinstance(step.get("run"), str) and "local-gate verify" in str(step["run"])
                 for step in steps
             )
             jobs.append(WorkflowJob(wf.name, job_id, cond if isinstance(cond, str) else None, runs_verify))

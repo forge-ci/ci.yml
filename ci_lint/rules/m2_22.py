@@ -380,7 +380,7 @@ def check_rust_010(repo_root: Path) -> list[Finding]:  # noqa: C901
                                 )
                             )
                         if _cook_is_save(remaining) and any(
-                            _is_build_like(t) for prior in steps[:i] for t in find_commands(prior.get("run") or "")
+                            _is_build_like(t) for prior in steps[:i] for t in find_commands(str(prior.get("run") or ""))
                         ):
                             findings.append(
                                 Finding(

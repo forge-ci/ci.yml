@@ -204,7 +204,7 @@ class Cursor:
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             self._ct002(key, "an array of strings", value)
             return default
-        return tuple(value)
+        return tuple(map(str, value))
 
     def str_or_list(
         self, key: str, *, required: bool = True, default: tuple[str, ...] | str | None = None
@@ -219,7 +219,7 @@ class Cursor:
         if isinstance(value, str):
             return value
         if isinstance(value, list) and all(isinstance(v, str) for v in value):
-            return tuple(value)
+            return tuple(map(str, value))
         self._ct002(key, "a string or an array of strings", value)
         return default
 
@@ -240,7 +240,7 @@ class Cursor:
             if not isinstance(item, list) or not all(isinstance(v, str) for v in item):
                 ok = False
                 break
-            out.append(tuple(item))
+            out.append(tuple(map(str, item)))
         if not ok:
             self._ct002(key, "an array of string arrays", value)
             return ()
@@ -282,7 +282,7 @@ class Cursor:
                     )
                 )
                 continue
-            out.append(StrTupleEntry(sub_key, tuple(sub_val)))
+            out.append(StrTupleEntry(sub_key, tuple(map(str, sub_val))))
         return StrTupleMap(tuple(out))
 
     def table_(self, key: str, *, required: bool = True) -> dict[str, TomlValue] | None:

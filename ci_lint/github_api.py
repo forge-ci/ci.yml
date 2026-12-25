@@ -18,8 +18,7 @@ from __future__ import annotations
 import json
 import urllib.error
 import urllib.request
-from dataclasses import dataclass
-from typing import Callable, Iterator
+from typing import Callable, NamedTuple
 
 from ci_lint.cargo_messages import JsonValue
 
@@ -75,18 +74,14 @@ class GitHubApiError(Exception):
     """
 
 
-@dataclass(frozen=True)
-class HttpResult:
+class HttpResult(NamedTuple):
     """`(status_code, parsed JSON body or None)` from a status-returning call.
 
-    Iterable so the `status, body = fetch(...)` unpacking every
-    `FetchStatusFn` caller uses keeps working (PY-002, #193)."""
+    A named tuple, so it is the `tuple[int, JsonValue]` a `FetchStatusFn`
+    promises and `status, body = fetch(...)` keeps working (PY-002, #193)."""
 
     status: int
     body: JsonValue
-
-    def __iter__(self) -> Iterator[int | JsonValue]:
-        return iter((self.status, self.body))
 
 
 def _request(

@@ -3,6 +3,7 @@
 import re
 import shlex
 from pathlib import Path
+from typing import cast
 
 from ci_lint import repo_identity
 from ci_lint.attestations import load_definition
@@ -148,8 +149,8 @@ def prove_maintenance(raw: dict[str, JsonValue], key: str, source_steps: tuple[s
     skipped = [item for item in main if item is not step]
     if (
         not all(_unexecuted_source_step(item, source_steps) for item in skipped)
-        or len({item.get("id") for item in skipped}) != len(skipped)
-        or len({item.get("name") for item in skipped}) != len(skipped)
+        or len({cast("str | None", item.get("id")) for item in skipped}) != len(skipped)
+        or len({cast("str | None", item.get("name")) for item in skipped}) != len(skipped)
     ):
         raise ValueError(f"remote maintenance has invalid original-step skips: {key}")
 

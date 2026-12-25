@@ -33,6 +33,8 @@ ci_lint = ["data/*.toml"]
 # GATE-020 (forge-ci/ci.yml#589/#603): Forge CI Python type-check configuration.
 [tool.basedpyright]
 typeCheckingMode = "basic"
+pythonVersion = "3.11"
+exclude = ["build", "ci_lint/tests/fixtures", "**/__pycache__", "**/.*"]
 
 # PY-004 (forge-ci/ci.yml#229): the function-complexity ratchet, applied to
 # ci_lint itself. Only the ratchet's two rules are selected -- C901 at ruff's

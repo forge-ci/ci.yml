@@ -34,4 +34,4 @@ def parse_execution_pins(raw: JsonValue) -> ExecutionPins:
         if not isinstance(value, str) or re.fullmatch(r"sha256:[0-9a-f]{64}", value) is None:
             raise ValueError(f"execution provider digest is malformed: {field.name}")
         digests[field.name] = value
-    return ExecutionPins(1, version, **digests)
+    return ExecutionPins(1, str(version), **digests)

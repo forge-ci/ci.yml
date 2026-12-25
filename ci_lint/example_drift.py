@@ -36,6 +36,7 @@ from __future__ import annotations
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from ci_lint.cargo_messages import JsonValue
 
@@ -160,8 +161,8 @@ def to_json_dict(entries: tuple[DriftEntry, ...]) -> dict[str, JsonValue]:
                 "path": e.path,
                 "kind": e.kind,
                 "repo_specific": e.repo_specific,
-                "example": e.example,
-                "repo": e.repo,
+                "example": cast("JsonValue", e.example),
+                "repo": cast("JsonValue", e.repo),
             }
             for e in entries
         ],

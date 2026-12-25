@@ -222,14 +222,14 @@ def _load_event(path: str | None) -> GitHubEvent:
 def _title_from_event(event: GitHubEvent) -> str | None:
     pr = event.payload.get("pull_request")
     if isinstance(pr, dict) and isinstance(pr.get("title"), str):
-        return pr["title"]
+        return str(pr["title"])
     return None
 
 
 def _sha_from_event(event: GitHubEvent) -> str | None:
     inputs = event.payload.get("inputs")
     if isinstance(inputs, dict) and isinstance(inputs.get("sha"), str):
-        return inputs["sha"]
+        return str(inputs["sha"])
     return None
 
 
@@ -247,7 +247,7 @@ def _head_sha_from_event(event: GitHubEvent) -> str | None:
     if isinstance(pr, dict):
         head = pr.get("head")
         if isinstance(head, dict) and isinstance(head.get("sha"), str):
-            return head["sha"]
+            return str(head["sha"])
     return None
 
 

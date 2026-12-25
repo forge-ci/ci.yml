@@ -95,7 +95,7 @@ def request_oidc_token(fetch: FetchFn, *, request_url: str, request_token: str, 
         raise OidcCheckError(f"OIDC token request failed: {exc}") from exc
     if not isinstance(body, dict) or not isinstance(body.get("value"), str):
         raise OidcCheckError("OIDC token endpoint response missing a string 'value' field")
-    return body["value"]
+    return str(body["value"])
 
 
 def assert_claims(

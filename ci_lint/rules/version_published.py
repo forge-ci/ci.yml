@@ -298,7 +298,7 @@ class Sources:
 
 
 def _get(fetch: FetchStatusFn, url: str, token: str) -> HttpResult:
-    reply = fetch(url, token)
+    reply = HttpResult(*fetch(url, token))
     if reply.status not in (200, 404):
         raise GitHubApiError(f"GET {url}: HTTP {reply.status}")
     return reply

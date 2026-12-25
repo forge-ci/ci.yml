@@ -4,6 +4,7 @@ import json
 import re
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
+from typing import cast
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.workflow_replay_identity import JobIdentity
@@ -86,7 +87,7 @@ def proved_outputs(
         raise ValueError("workflow replay outputs have no executed producer checks")
     last = max(
         (
-            section["last_seq"]
+            cast("int", section["last_seq"])
             for section in sections
             if isinstance(section, dict) and type(section.get("last_seq")) is int
         ),

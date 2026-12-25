@@ -61,12 +61,12 @@ def _entry_from_json(raw: JsonValue) -> CacheEntry | None:
         return None
     return CacheEntry(
         id=cache_id,
-        ref=d.get("ref") if isinstance(d.get("ref"), str) else "",
+        ref=ref_v if isinstance(ref_v := d.get("ref"), str) else "",
         key=key,
-        version=d.get("version") if isinstance(d.get("version"), str) else "",
-        size_in_bytes=d.get("size_in_bytes") if isinstance(d.get("size_in_bytes"), int) else 0,
-        created_at=d.get("created_at") if isinstance(d.get("created_at"), str) else "",
-        last_accessed_at=d.get("last_accessed_at") if isinstance(d.get("last_accessed_at"), str) else "",
+        version=version_v if isinstance(version_v := d.get("version"), str) else "",
+        size_in_bytes=size_in_bytes_v if isinstance(size_in_bytes_v := d.get("size_in_bytes"), int) else 0,
+        created_at=created_at_v if isinstance(created_at_v := d.get("created_at"), str) else "",
+        last_accessed_at=last_accessed_at_v if isinstance(last_accessed_at_v := d.get("last_accessed_at"), str) else "",
     )
 
 

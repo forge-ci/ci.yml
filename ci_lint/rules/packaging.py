@@ -200,7 +200,7 @@ def check_pkg_004(repo_root: Path) -> list[Finding]:  # noqa: C901
                 continue
             deps = pkg.get("dependencies")
             dep_names = (
-                {d.get("name") for d in deps if isinstance(d, dict) and isinstance(d.get("name"), str)}
+                {str(d.get("name")) for d in deps if isinstance(d, dict) and isinstance(d.get("name"), str)}
                 if isinstance(deps, list)
                 else set()
             )

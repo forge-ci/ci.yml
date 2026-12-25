@@ -6,6 +6,7 @@ Unknown guards keep jobs required, and failures remain visible in every mode.
 """
 
 import re
+from collections.abc import Mapping
 from pathlib import Path
 
 from ci_lint.cargo_messages import JsonValue
@@ -26,11 +27,11 @@ def _decision_output(name: str) -> bool:
 
 def _decision_steps(job: dict[str, YamlValue]) -> tuple[str, ...]:
     return tuple(
-        step["id"]
+        str(step["id"])
         for step in steps_of(job)
         if isinstance(step.get("id"), str)
         and isinstance(step.get("run"), str)
-        and (VERIFY_TOKEN in step["run"] or _REUSE_CHECK_RE.search(step["run"]))
+        and (VERIFY_TOKEN in str(step["run"]) or _REUSE_CHECK_RE.search(str(step["run"])))
     )
 
 
@@ -47,7 +48,7 @@ def _selection_output(name: str, declaration: YamlValue, decisions: tuple[str, .
     return not any(_decision_output(item) for item in re.findall(r"\boutputs\.([A-Za-z_][A-Za-z0-9_-]*)", declaration))
 
 
-def _outputs(needs: dict[str, JsonValue], jobs: dict[str, YamlValue]) -> tuple[ReplayOutput, ...]:
+def _outputs(needs: dict[str, JsonValue], jobs: Mapping[str, YamlValue]) -> tuple[ReplayOutput, ...]:
     outputs: list[ReplayOutput] = []
     for producer, entry in needs.items():
         if not isinstance(entry, dict) or entry.get("result") != "success":
@@ -130,4 +131,4 @@ def build_plan(
             required.append(job_id)
     if not required:
         raise ValueError("workflow gate source selected no required job")
-    return {"required_jobs": required, "mergeable": True}
+    return {"required_jobs": [*required], "mergeable": True}

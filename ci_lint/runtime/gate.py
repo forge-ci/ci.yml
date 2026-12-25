@@ -323,16 +323,16 @@ def parse_default_branch_reuse(doc: JsonValue, *, sha: str | None) -> ParsedDefa
 
     pr = doc.get("pr")
     run_id = doc.get("run_id")
-    pr_head_sha = doc.get("pr_head_sha") if isinstance(doc.get("pr_head_sha"), str) else None
-    proving_sha = doc.get("proving_sha") if isinstance(doc.get("proving_sha"), str) else pr_head_sha
+    pr_head_sha = pr_head_sha_v if isinstance(pr_head_sha_v := doc.get("pr_head_sha"), str) else None
+    proving_sha = proving_sha_v if isinstance(proving_sha_v := doc.get("proving_sha"), str) else pr_head_sha
     return ParsedDefaultBranchReuse(
         reuse=DefaultBranchReuse(
             pr=pr if isinstance(pr, int) else None,
             pr_head_sha=pr_head_sha,
             proving_sha=proving_sha,
             run_id=run_id if isinstance(run_id, int) else None,
-            run_url=doc.get("run_url") if isinstance(doc.get("run_url"), str) else None,
-            tree=doc.get("tree") if isinstance(doc.get("tree"), str) else None,
+            run_url=run_url_v if isinstance(run_url_v := doc.get("run_url"), str) else None,
+            tree=tree_v if isinstance(tree_v := doc.get("tree"), str) else None,
             jobs=jobs,
         ),
         reason="verified",

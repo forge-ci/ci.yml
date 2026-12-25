@@ -326,7 +326,7 @@ def iter_run_lines(repo_root: Path) -> list[RunLine]:  # noqa: C901
         if isinstance(runs, dict):
             for i, step in enumerate(as_list(runs.get("steps"))):
                 if isinstance(step, dict) and isinstance(step.get("run"), str):
-                    for ln in logical_lines(step["run"]):
+                    for ln in logical_lines(str(step["run"])):
                         out.append(RunLine(with_yaml_comment(ln, raw_lines), act.path, f"runs.steps[{i}]"))
     return out
 

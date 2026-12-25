@@ -49,6 +49,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
@@ -148,7 +149,7 @@ def _check_secrets_endpoint(
     total = body.get("total_count")
     if isinstance(total, int) and total > 0:
         names = (
-            [s.get("name") for s in body.get("secrets", []) if isinstance(s, dict)]
+            [s.get("name") for s in cast("list[JsonValue]", body.get("secrets", [])) if isinstance(s, dict)]
             if isinstance(body.get("secrets"), list)
             else []
         )
@@ -275,7 +276,7 @@ def check_sec_006(fetch_status: FetchStatusFn, token: str, repo: str, ci: CiToml
         ]
     raw_policies = p_body.get("branch_policies")
     names = (
-        sorted({p.get("name") for p in raw_policies if isinstance(p, dict) and isinstance(p.get("name"), str)})
+        sorted({str(p.get("name")) for p in raw_policies if isinstance(p, dict) and isinstance(p.get("name"), str)})
         if isinstance(raw_policies, list)
         else []
     )
@@ -360,7 +361,7 @@ def _fetch_rulesets(fetch_status: FetchStatusFn, token: str, repo: str) -> Setti
             continue
         if detail_result.status == 200 and isinstance(detail_result.body, dict):
             detailed.append(detail_result.body)
-    return SettingsReply(status, detailed)
+    return SettingsReply(status, [*detailed])
 
 
 def _ruleset_covers_branch(ruleset: dict[str, JsonValue], default_branch: str) -> bool:
@@ -462,7 +463,7 @@ def check_gen_006(
     if bp_status != 200 or bp_body is None:
         return [_unexpected_status_finding("GEN-006", f"branch:{default_branch}", "branch protection", bp_status)]
 
-    required_status_checks = bp_body.get("required_status_checks")
+    required_status_checks = cast("dict[str, JsonValue]", bp_body).get("required_status_checks")
     strict = isinstance(required_status_checks, dict) and required_status_checks.get("strict") is True
     if not strict:
         return []
@@ -475,7 +476,7 @@ def check_gen_006(
     if rs_status not in (200, 404):
         return [_unexpected_status_finding("GEN-006", f"branch:{default_branch}", "rulesets", rs_status)]
 
-    if _has_active_merge_queue(rs_list, default_branch):
+    if _has_active_merge_queue(cast("list[dict[str, JsonValue]]", rs_list), default_branch):
         return []
 
     return [
@@ -523,7 +524,7 @@ def _required_contexts(
 
     contexts: set[str] = set()
     if branch_protection is not None and branch_protection.status == 200 and branch_protection.body is not None:
-        rsc = branch_protection.body.get("required_status_checks")
+        rsc = cast("dict[str, JsonValue]", branch_protection.body).get("required_status_checks")
         if isinstance(rsc, dict):
             raw = rsc.get("contexts")
             if isinstance(raw, list):
@@ -876,7 +877,7 @@ def check_gen_011(
     if bp_status != 200 or bp_body is None:
         return [_unexpected_status_finding("GEN-011", f"branch:{default_branch}", "branch protection", bp_status)]
 
-    required_status_checks = bp_body.get("required_status_checks")
+    required_status_checks = cast("dict[str, JsonValue]", bp_body).get("required_status_checks")
     contexts: set[str] = set()
     if isinstance(required_status_checks, dict):
         raw_contexts = required_status_checks.get("contexts")
@@ -885,7 +886,7 @@ def check_gen_011(
         raw_checks = required_status_checks.get("checks")
         if isinstance(raw_checks, list):
             contexts.update(
-                c.get("context") for c in raw_checks if isinstance(c, dict) and isinstance(c.get("context"), str)
+                str(c.get("context")) for c in raw_checks if isinstance(c, dict) and isinstance(c.get("context"), str)
             )
     if gate_check_name in contexts:
         return []
@@ -934,7 +935,7 @@ def check_gen_010(  # noqa: C901
     if rulesets is not None:
         rs_status, rs_list = rulesets.status, rulesets.body
         if rs_status in (200, 404):
-            has_merge_queue = _has_active_merge_queue(rs_list, default_branch)
+            has_merge_queue = _has_active_merge_queue(cast("list[dict[str, JsonValue]]", rs_list), default_branch)
 
     findings: list[Finding] = []
     for c in relevant:

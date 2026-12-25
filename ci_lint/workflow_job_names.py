@@ -9,6 +9,7 @@ import re
 from dataclasses import dataclass
 from functools import cached_property
 from pathlib import Path
+from typing import cast
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.workflow_gate import _outputs, _source
@@ -29,7 +30,9 @@ def _automatic_axes(raw: YamlValue, matrix: dict[str, YamlValue]) -> tuple[str, 
         rows = raw["include"]
         if isinstance(rows, list) and rows and all(isinstance(row, dict) for row in rows):
             first = rows[0]
-            if isinstance(first, dict) and all(tuple(row) == tuple(first) for row in rows):
+            if isinstance(first, dict) and all(
+                tuple(cast("dict[str, YamlValue]", row)) == tuple(first) for row in rows
+            ):
                 if set(first) == set(matrix) and matrix in rows:
                     return tuple(first)
     raise ValueError("automatic matrix display name is not statically proven")

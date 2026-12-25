@@ -429,7 +429,7 @@ class PyModule:
         return result
 
 
-def _enclosing_strings(tree: ast.Module, loop: ast.stmt) -> list[str]:
+def _enclosing_strings(tree: ast.AST, loop: ast.stmt) -> list[str]:
     for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
         if fn.lineno <= loop.lineno <= (fn.end_lineno or fn.lineno):
             return _strings(fn)

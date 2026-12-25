@@ -430,7 +430,7 @@ def _required_from_protection(body: JsonValue) -> list[RequiredCheck]:
         if isinstance(check, dict) and isinstance(check.get("context"), str):
             app_id = check.get("app_id")
             out.append(
-                RequiredCheck(check["context"], app_id if isinstance(app_id, int) else None, "branch protection")
+                RequiredCheck(str(check["context"]), app_id if isinstance(app_id, int) else None, "branch protection")
             )
     known = {c.context for c in out}
     contexts = rsc.get("contexts")
@@ -456,7 +456,7 @@ def _required_from_rulesets(rulesets: JsonValue) -> list[RequiredCheck]:
                     app_id = check.get("integration_id")
                     out.append(
                         RequiredCheck(
-                            check["context"],
+                            str(check["context"]),
                             app_id if isinstance(app_id, int) else None,
                             f"ruleset {ruleset.get('name')!r}",
                         )

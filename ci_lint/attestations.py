@@ -250,7 +250,7 @@ def parse_definition(  # noqa: C901
             continue
         missing = [x for x in listed if x not in declared]
         if missing:
-            bad(f"job '{job}' lists undeclared gate(s) {', '.join(missing)}", "declare them under `gates`")
+            bad(f"job '{job}' lists undeclared gate(s) {', '.join(map(str, missing))}", "declare them under `gates`")
         jobs.append(JobGates(job, tuple(str(x) for x in listed)))
     lane_max_ages = _parse_lane_max_ages(doc.get("lanes"))
     return DefinitionLoad(Definition(VERSION, tuple(gates), tuple(jobs), source, lane_max_ages), findings)

@@ -392,13 +392,13 @@ class _VerifyContext:
 def _verify_context(args: argparse.Namespace, payload: dict[str, JsonValue]) -> _VerifyContext:
     pr = payload.get("pull_request")
     pr = pr if isinstance(pr, dict) else {}
-    head = pr.get("head") if isinstance(pr.get("head"), dict) else {}
-    user = pr.get("user") if isinstance(pr.get("user"), dict) else {}
-    base_obj = pr.get("base") if isinstance(pr.get("base"), dict) else {}
+    head = head_v if isinstance(head_v := pr.get("head"), dict) else {}
+    user = user_v if isinstance(user_v := pr.get("user"), dict) else {}
+    base_obj = base_v if isinstance(base_v := pr.get("base"), dict) else {}
     event = args.event or os.environ.get("GITHUB_EVENT_NAME") or ""
-    sha = args.sha or (head.get("sha") if isinstance(head.get("sha"), str) else None) or os.environ.get("GITHUB_SHA")
-    author = args.author or (user.get("login") if isinstance(user.get("login"), str) else None)
-    candidate_base = args.base_sha or (base_obj.get("sha") if isinstance(base_obj.get("sha"), str) else None)
+    sha = args.sha or (sha_v if isinstance(sha_v := head.get("sha"), str) else None) or os.environ.get("GITHUB_SHA")
+    author = args.author or (login_v if isinstance(login_v := user.get("login"), str) else None)
+    candidate_base = args.base_sha or (sha_v if isinstance(sha_v := base_obj.get("sha"), str) else None)
     return _VerifyContext(event=event, sha=sha, author=author, candidate_base=candidate_base)
 
 
