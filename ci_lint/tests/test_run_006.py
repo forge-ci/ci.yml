@@ -64,7 +64,7 @@ class Run006Test(unittest.TestCase):
         self.assertIn("pool", f.message)
         self.assertIn("pool-select", f.message)
         self.assertIn("vars.FORGE_QUICK_LABELS", f.fix)
-        self.assertIn("timeout-minutes: 2", f.fix)
+        self.assertIn("timeout-minutes: 5", f.fix)
         self.assertIn("forge_quick_allowlist.toml", f.fix)
 
     def test_pool_select_on_kill_switch_is_clean(self) -> None:

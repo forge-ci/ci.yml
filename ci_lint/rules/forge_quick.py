@@ -22,7 +22,7 @@ A job "can resolve to forge-quick" when its `runs-on` names the label
 it reads) or reads `vars.FORGE_QUICK_LABELS`. Such a job is a violation
 unless all of these hold:
 
-1. `timeout-minutes` is a literal number <= 2;
+1. `timeout-minutes` is a literal number <= 5;
 2. every step `uses:` is in the shared allowlist at exactly its pinned sha
    (`ci_lint/data/forge_quick_allowlist.toml`, a byte-identical copy of
    soldrix `image/quick/allowlist.toml`, which seeds the runner's action
@@ -58,7 +58,8 @@ RULE = "RUN-004"
 RULE_006 = "RUN-006"
 LABEL = "forge-quick"
 VAR = "FORGE_QUICK_LABELS"
-MAX_TIMEOUT_MINUTES = 2
+# The image's own wall clock (soldrix image/quick, FORGE_QUICK_BUDGET_S=300). Raise both together (#686).
+MAX_TIMEOUT_MINUTES = 5
 ALLOWLIST_PATH = Path(__file__).resolve().parent.parent / "data" / "forge_quick_allowlist.toml"
 
 _SHA_RE = re.compile(r"^[0-9a-f]{40}$")

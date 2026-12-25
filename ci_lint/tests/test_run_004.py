@@ -58,7 +58,7 @@ class Run004Test(unittest.TestCase):
 
     def test_red_literal_label_long_timeout_unpinned_container_services(self) -> None:
         jobs = (
-            "  quick:\n    runs-on: [self-hosted, forge-quick]\n    timeout-minutes: 5\n"
+            "  quick:\n    runs-on: [self-hosted, forge-quick]\n    timeout-minutes: 6\n"
             "    container: ubuntu:24.04\n    services:\n      redis:\n        image: redis\n"
             "    steps:\n      - uses: actions/checkout@v4\n      - uses: some/other-action@0123456789012345678901234567890123456789\n"
         )
@@ -99,6 +99,11 @@ class Run004Test(unittest.TestCase):
             with self.subTest(runs_on=runs_on):
                 findings = _check(_job(runs_on=runs_on))
                 self.assertEqual(["kill switch"], [m for f in findings for m in ("kill switch",) if m in f.message])
+
+    def test_timeout_limit_is_the_image_budget(self) -> None:
+        # The image kills a job at 300 s (soldrix image/quick, FORGE_QUICK_BUDGET_S; #686).
+        self.assertEqual([], _check(_job(timeout="5")))
+        self.assertEqual(1, len(_check(_job(timeout="6"))))
 
     def test_red_timeout_expression_or_missing(self) -> None:
         self.assertEqual(1, len(_check(_job(timeout="${{ inputs.t }}"))))
