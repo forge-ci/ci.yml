@@ -50,7 +50,11 @@ inputs:
     required: false
     default: ""
   lease-job:
-    description: Stable key for the downstream job for 'route' and 'lease'. Defaults to the selector job ID.
+    description: >-
+      Names the ONE job that will run on this output, for 'route' and 'lease'.
+      Without it nothing is reserved and the pool's own labels are selected, so
+      any number of jobs may use the output. Never set it on an output that
+      several jobs or a matrix consume: a reservation is one runner for one job.
     required: false
     default: ""
   status-url:

@@ -43,10 +43,15 @@ FAULTS: tuple[tuple[str, sp.Settings, str, str], ...] = (
     ("tokenless signal", settings(source="signal", token=""), "eligibility cannot be checked", "id-token: write"),
     ("tokenless auto", settings(source="auto", token=""), "eligibility cannot be checked", "id-token: write"),
     ("tokenless github", settings(source="github", token=""), "no runner probe token", "id-token: write"),
-    ("no OIDC on the default route", settings(source="", token=""), "no GitHub OIDC identity", "id-token: write"),
+    (
+        "no OIDC on the default route",
+        settings(source="", token="", lease_job="build"),
+        "no GitHub OIDC identity",
+        "id-token: write",
+    ),
     (
         "no OIDC on a lease",
-        settings(source="lease", lease_class="linux-x64-large"),
+        settings(source="lease", lease_class="linux-x64-large", lease_job="build"),
         "no GitHub OIDC identity",
         "id-token: write",
     ),
@@ -79,7 +84,7 @@ class PublicRepositoryTest(unittest.TestCase):
         self.assertNotIn("fault=", outputs)
 
     def test_a_fork_is_not_told_to_grant_itself_an_identity(self) -> None:
-        decision, _out = select(settings(source="", token="", event="pull_request"))
+        decision, _out = select(settings(source="", token="", lease_job="build", event="pull_request"))
         self.assertEqual(decision.fault, "")
 
 

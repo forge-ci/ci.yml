@@ -15,7 +15,15 @@ hosted again.
 
 Omit `source` for Dell-first routing in FastLED, forge-ci, obs-rust and
 talos-hq. Use labels that identify one Signal lane and grant the selector
-job `id-token: write`. Set a distinct `lease-job` for each downstream job.
+job `id-token: write`.
+
+**One reservation is one runner for one job.** A step reserves only when
+`lease-job` names the one job that will run on its output (same for
+`source: lease`); give each such job its own step and name. Without `lease-job`
+nothing is reserved: the step selects the pool's own `labels` when Signal
+reports room (else `fallback`), so any number of jobs, or a matrix, can use the
+output and none waits for a runner that will not come. `GEN-040` reports a
+named reservation that feeds several jobs or a matrix (forge-ci/ci.yml#705).
 Pass the repository's configured `vars.FORGE_POOL_LABELS` as
 `onboarded-labels`. The requested label set must match it. Keep `ci-full` and
 hosted macOS on hosted runners. If a selector supplies their outputs, pass the actual downstream ID (`ci-full`) or the hosted

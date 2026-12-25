@@ -55,7 +55,7 @@ class FaultTest(unittest.TestCase):
                 self.assert_one("no `token:`", text)
 
     def test_routing_or_lease_without_identity(self) -> None:
-        onboarded = f"labels: {POOL}\nonboarded-labels: {POOL}"
+        onboarded = f"labels: {POOL}\nonboarded-labels: {POOL}\nlease-job: build"
         self.assert_one("id-token: write", workflow(onboarded, job="permissions: {}"))
         self.assert_one("id-token: write", workflow(onboarded, job="timeout-minutes: 2"))
         lease = f"{onboarded}\nsource: lease\nlease-class: large"
