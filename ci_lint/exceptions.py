@@ -21,7 +21,9 @@ from ci_lint.schema import CiToml, ExceptionEntry
 # exceptions of any kind. REL-010 (external package channels in a release):
 # owner directive 2026-11-19; an org-operated package manager can only be
 # admitted by amending the policy, never by a repository's `[[exceptions]]`.
-UNWAIVABLE_RULES: frozenset[str] = frozenset({"CACHE-025", "REL-010"})
+# GEN-039 (`soldr lint` only): owner directive 2026-12-25, the one escape is a
+# same-line allow with a reason.
+UNWAIVABLE_RULES: frozenset[str] = frozenset({"CACHE-025", "REL-010", "GEN-039"})
 
 
 @dataclass(frozen=True)
@@ -92,7 +94,7 @@ def apply_exceptions(ci: CiToml, findings: list[Finding], *, today: datetime.dat
                     path="ci.toml",
                     message=f"[[exceptions]] entry for {entry.rule} on '{entry.path}': {entry.rule} cannot be waived",
                     fix=f"delete the [[exceptions]] entry and fix the {entry.rule} finding itself "
-                    "(maintainer decision 2026-10-02: no exceptions)",
+                    "(maintainer decision: no [[exceptions]] for this rule)",
                 )
             )
 

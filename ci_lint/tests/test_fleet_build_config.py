@@ -125,9 +125,9 @@ class SoldrLintOnlyTests(_Repo):
         self.write(
             "Cargo.toml",
             "[workspace]\nmembers = []\n[workspace.metadata.soldr.lint]\n"
-            'extra = [["uv", "run", "ruff", "check", "."], ["python3", "ci/ratchet.py"]]\n',
+            'extra = [["uv", "run", "mypy", "src"], ["python3", "ci/ratchet.py"]]\n',
         )
-        self.write("ci/ratchet.py", 'import subprocess\nsubprocess.run(["basedpyright"])\n')
+        self.write("ci/ratchet.py", 'import subprocess\nsubprocess.run(["pyright"])\n')
         self.write(
             "ci/names.py",
             'TOOLS = ["ruff", "mypy"]\nCRATES = ("cargo-dylint", "dylint-link")\nHELP = "run cargo fmt"\n',
@@ -143,7 +143,7 @@ class SoldrLintOnlyTests(_Repo):
             "soldr cargo deny check\n"
             "cargo fmt --check  # ci-lint: allow GEN-039 out-of-workspace manifest\n",
         )
-        self.write(".github/workflows/ci.yml", "jobs:\n  l:\n    steps:\n      - run: uv run ruff check .\n")
+        self.write(".github/workflows/ci.yml", "jobs:\n  l:\n    steps:\n      - run: uv run mypy src\n")
         self.assertEqual([], check_gen_039(self.root))
 
     def test_direct_invocations_are_reported(self) -> None:

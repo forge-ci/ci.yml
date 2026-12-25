@@ -70,10 +70,13 @@ class Command:
     raw: str  # the source line(s), comments included, for allow markers
 
 
+def excluded_dir(rel: str) -> bool:
+    return any(part in _EXCLUDED_DIRS for part in rel.split("/")[:-1])
+
+
 def _excluded(rel: str) -> bool:
-    parts = rel.split("/")
-    name = parts[-1]
-    if any(part in _EXCLUDED_DIRS for part in parts[:-1]) or name.endswith(".md"):
+    name = rel.rsplit("/", 1)[-1]
+    if excluded_dir(rel) or name.endswith(".md"):
         return True
     return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py")
 
@@ -108,6 +111,10 @@ def _classify(rel: str, text: str) -> str | None:
     if in_script_root or rel in _ROOT_SCRIPTS:
         return _script_kind(rel, text)
     return None
+
+
+def python_source(rel: str, text: str) -> bool:
+    return not _excluded(rel) and _classify(rel, text) == "python"
 
 
 def source_files(repo_root: Path) -> list[SourceFile]:
@@ -225,7 +232,7 @@ def _docker_commands(source: SourceFile) -> list[Command]:
     return out
 
 
-def _element_token(node: ast.expr) -> str:
+def element_token(node: ast.expr) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
     if isinstance(node, ast.Starred):
@@ -237,7 +244,7 @@ def _element_token(node: ast.expr) -> str:
     return DYNAMIC
 
 
-def _call_name(func: ast.expr) -> str:
+def call_name(func: ast.expr) -> str:
     if isinstance(func, ast.Name):
         return func.id
     return func.attr if isinstance(func, ast.Attribute) else ""
@@ -247,8 +254,8 @@ def _node_tokens(node: ast.AST) -> list[tuple[str, ...]]:
     if isinstance(node, (ast.List, ast.Tuple)):
         if not any(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
             return []
-        return [tuple(_element_token(e) for e in node.elts)]
-    if isinstance(node, ast.Call) and node.args and _PY_RUNNER_RE.search(_call_name(node.func)):
+        return [tuple(element_token(e) for e in node.elts)]
+    if isinstance(node, ast.Call) and node.args and _PY_RUNNER_RE.search(call_name(node.func)):
         first = node.args[0]
         if isinstance(first, ast.Constant) and isinstance(first.value, str):
             return [tuple(tokens) for tokens in split_commands(first.value)]
@@ -270,13 +277,30 @@ def node_source(lines: list[str], node: ast.AST) -> SourceLine:
     return SourceLine("\n".join(lines[start - 1 : end]), start)
 
 
+def _compared_literals(tree: ast.Module) -> set[int]:
+    """Ids of the list/tuple literals an argv is compared WITH (`argv[:2] ==
+    ["cargo", "fmt"]`, `x in (("cargo", "clippy"), ...)`): code that parses
+    or blocks a command does not run it."""
+
+    out: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Compare):
+            for side in (node.left, *node.comparators):
+                if isinstance(side, (ast.List, ast.Tuple, ast.Set)):
+                    out.update(id(child) for child in ast.walk(side))
+    return out
+
+
 def _python_commands(source: SourceFile) -> list[Command]:
     tree = parse_python(source.text)
     if tree is None:
         return []
     lines = source.text.splitlines()
     out: list[Command] = []
+    compared = _compared_literals(tree)
     for node in ast.walk(tree):
+        if id(node) in compared:
+            continue
         for tokens in _node_tokens(node):
             where = node_source(lines, node)
             out.append(Command(tokens, source.path, where.line, where.text))
@@ -398,8 +422,8 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
         return _skip_flags(tokens, 1, _UV_VALUE_FLAGS)
     if head == "rustup" and second == "run":
         return 3
-    if _PYTHON_RE.match(head) and second == "-m":
-        return 2
+    if second == "-m" and (_PYTHON_RE.match(head) or tokens[0].startswith("$")):
+        return 2  # `"$VENV_PY" -m ruff`
     return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else 0
 
 
@@ -449,6 +473,13 @@ def _expanded(source: SourceFile) -> list[Command]:
         for tokens in inline_shell(resolve_program(command.tokens)):
             out.append(Command(tokens, command.path, command.line, command.raw))
     return out
+
+
+def commands_in(rel: str, text: str) -> list[Command]:
+    """One file's commands, from its text alone (a base revision, say)."""
+
+    kind = None if _excluded(rel) else _classify(rel, text)
+    return [] if kind is None else _expanded(SourceFile(rel, kind, text))
 
 
 @dataclass(frozen=True)
