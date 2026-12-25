@@ -51,6 +51,7 @@ from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
 from ci_lint.github_api import FetchStatusFn, GitHubApiError
 from ci_lint.rules.default_branch_skip import _REUSE_CHECK_RE
+from ci_lint.rules.private_hosted import hosted_hits
 from ci_lint.rules.setup_soldr_freshness import check_rust_014
 from ci_lint.rules.swatinem_ban import check_cache_025
 from ci_lint.rules.workflows import (
@@ -92,6 +93,8 @@ class RepoRef:
     default_branch: str
     archived: bool
     fork: bool
+    # The API payload's own `private`: RUN-008's typed visibility input.
+    private: bool = False
 
 
 @dataclass(frozen=True)
@@ -207,6 +210,7 @@ def _repo_ref(item: object) -> RepoRef | None:
         default_branch=branch if isinstance(branch, str) else "main",
         archived=item.get("archived") is True,
         fork=item.get("fork") is True,
+        private=item.get("private") is True,
     )
 
 
@@ -322,8 +326,8 @@ def _fleet_run_001_findings(path: str, doc: dict[str, YamlValue]) -> list[Findin
     return findings
 
 
-def check_workflows(repo_root: Path) -> WorkflowCheck:
-    """GEN-001, GEN-008, RUN-001 over materialized workflow files."""
+def check_workflows(repo_root: Path, *, private: bool = False) -> WorkflowCheck:
+    """GEN-001, GEN-008, RUN-001 (and RUN-008 when `private`) over materialized workflow files."""
 
     findings: list[Finding] = []
     workflows = load_workflows(repo_root)
@@ -377,6 +381,8 @@ def check_workflows(repo_root: Path) -> WorkflowCheck:
                 "then remove the pull_request trigger from the others",
             )
         )
+    if private:
+        findings.extend(hosted_hits(repo_root))
     return WorkflowCheck(len(workflows), tuple(pr_entrypoints), tuple(findings))
 
 
@@ -577,17 +583,17 @@ def scan_repo(fetch_status: FetchStatusFn, token: str, ref: RepoRef) -> RepoScan
     sync_issues_opt_in = False
     with tempfile.TemporaryDirectory(prefix="ci-lint-fleet-") as tmp:
         root = Path(tmp)
-        for rel, wf_text in workflow_texts.items():
+        toml_file = {} if text is None else {"ci.toml": text}
+        for rel, wf_text in (workflow_texts | toml_file).items():
             dest = root / rel
             dest.parent.mkdir(parents=True, exist_ok=True)
             dest.write_text(wf_text, encoding="utf-8")
-        wf_check = check_workflows(root)
+        wf_check = check_workflows(root, private=ref.private)
         findings.extend(wf_check.findings)
         findings.extend(check_rust_014(fetch_status, token, root))
         findings.extend(check_cache_025(root))
         relief = workflow_relief(root)
         if text is not None:
-            (root / "ci.toml").write_text(text, encoding="utf-8")
             ci = load_ci_toml(root).ci
             if ci is not None:
                 sync_issues_opt_in = ci.fleet.sync_issues

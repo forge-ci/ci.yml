@@ -338,6 +338,9 @@ class FleetConfig:
     sync_issues: bool = False
 
 
+_VISIBILITIES: tuple[str, ...] = ("private", "public")
+
+
 # ── Reuse (GEN-021 default-branch reuse, phase 2) ────────────────────────
 
 _REUSE_MODES: tuple[str, ...] = ("off", "shadow", "enforce")
@@ -550,6 +553,9 @@ class CiToml:
     env: EnvConfig | None = None
     # `[health]` (#668): `ci-lint queue-health` thresholds.
     health: HealthConfig = HealthConfig()
+    # `[repo] visibility` (RUN-008, #684): the offline source of truth for
+    # whether this repository may use GitHub-hosted runners.
+    visibility: str | None = None
 
 
 def _parse_platforms(root: Cursor) -> PlatformIndex:
@@ -1157,6 +1163,26 @@ def _parse_fleet(root: Cursor) -> FleetConfig:
     return FleetConfig(sync_issues=bool(sync_issues))
 
 
+def _parse_repo(root: Cursor) -> str | None:
+    raw = root.table_("repo", required=False)
+    if raw is None:
+        return None
+    sub = Cursor(raw, "repo", root.findings, root.source)
+    visibility = sub.str_("visibility", required=False)
+    sub.finish()
+    if visibility is not None and visibility not in _VISIBILITIES:
+        root.findings.append(
+            Finding(
+                rule="CT-002",
+                path=root.source,
+                message=f"'repo.visibility' must be one of {', '.join(_VISIBILITIES)}, got {visibility!r}",
+                fix='set [repo].visibility to "private" or "public"',
+            )
+        )
+        return None
+    return visibility
+
+
 def _reuse_finding(root: Cursor, sub: "Cursor", key: str, message: str, fix: str) -> None:
     root.findings.append(
         Finding(
@@ -1502,6 +1528,7 @@ def load_ci_toml(repo_root: Path) -> LoadResult:
     reuse = _parse_reuse(root)
     env = _parse_env(root)
     health = parse_health(root)
+    visibility = _parse_repo(root)
 
     root.finish()
 
@@ -1528,6 +1555,7 @@ def load_ci_toml(repo_root: Path) -> LoadResult:
         source_path=source,
         env=env,
         health=health,
+        visibility=visibility,
     )
 
     findings.extend(_validate_cross_refs(ci))
