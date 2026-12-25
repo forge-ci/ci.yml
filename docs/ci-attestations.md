@@ -41,7 +41,7 @@ jobs:
     - python/all/ruff-format
 ```
 
-- **Gate path:** `<ecosystem>/<platform>/<check>`. The ecosystem is `rust`, `python`, `cpp`, or `general`.
+- **Gate path:** `<ecosystem>/<platform>/<check>`. The ecosystem is `rust`, `python`, `cpp`, `general`, `data`, or `swift`, the same list as `prooft`. `data` and `swift` behave like `general`.
   - For Rust (`RUST-034`, `GATE-019`), `rust/all/lint` backed by `run: soldr` covers formatting, Clippy, and Dylint across all `[workspace.metadata.soldr].targets` triples.
   - For Python (`GATE-020`), declare `python/all/basedpyright`, `python/all/ruff-check`, and `python/all/ruff-format` under lane `py-static` (a push with no Python input changes may record `python/all/unchanged`).
   - For C/C++ (`cpp`, [policy-cpp.md](policy-cpp.md)), the platform is `all`, `<os>-<arch>` (e.g. `linux-x64`), or a target triple.

@@ -15,7 +15,8 @@ which remote job each gate stands in for:
 Gate paths follow the platform schema pattern `<ecosystem>/<platform>/<check>`:
 `rust/<target triple | all>/<check>` first, then `python/...`, then
 `cpp/<os-arch | target triple | all>/<check>` (C/C++, CMake; zackees/ci.yml#393,
-docs/policy-cpp.md), then `general/...`. The file is parsed with `ci_lint.mini_yaml` (restricted YAML,
+docs/policy-cpp.md), then `general/...`, `data/...` and
+`swift/...` (as `general`: the lane command picks the tool). The file is parsed with `ci_lint.mini_yaml` (restricted YAML,
 standard library only), so a bare developer host can read it.
 
 **Attestation (compact JSON, the transit form).** `ci-lint local-gate run`
@@ -59,7 +60,8 @@ DEFINITION_FILE = "ci-attestations.yml"
 TRAILER_KEY = "Ci-Attestation"
 VERSION = 1
 STAMP_HEX = 32
-ECOSYSTEMS: tuple[str, ...] = ("rust", "python", "cpp", "general")
+# Must equal prooft's `policy.py` ECOSYSTEMS (test_prooft_ecosystems).
+ECOSYSTEMS: tuple[str, ...] = ("rust", "python", "cpp", "general", "data", "swift")
 FIDELITIES: tuple[str, ...] = ("native", "vm", "emulation")
 _GATE = re.compile(r"^(?P<eco>[a-z]+)/(?P<platform>[A-Za-z0-9_.-]+)/(?P<check>[a-z0-9][a-z0-9-]*)$")
 _TRIPLE = re.compile(r"^[a-z0-9_]+(-[a-z0-9_]+){2,3}$")
