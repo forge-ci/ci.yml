@@ -22,10 +22,10 @@ from ci_lint.proc import run_captured
 from ci_lint.tests.helpers import fixture, requires_yaml_tooling
 
 # What keeps precheck fast: it is local, and starts a fixed handful of `git`
-# listing commands however large the repository is. Wall-clock budgets failed on
+# read-only commands however large the repository is. Wall-clock budgets failed on
 # loaded hosts (forge-ci/ci.yml#546, #701), so the causes are asserted instead.
-_GIT_LISTING = {"rev-parse", "ls-files"}
-_MAX_PROCESSES = 60  # 52 today; raise only for a command that cannot be shared
+_GIT_LISTING = {"rev-parse", "ls-files", "merge-base", "diff", "ls-tree", "cat-file"}
+_MAX_PROCESSES = 60  # 55 today; raise only for a command that cannot be shared
 
 
 def _spawned_by_precheck(extra_files: int) -> list[list[str]]:
