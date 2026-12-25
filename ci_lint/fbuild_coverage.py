@@ -128,7 +128,7 @@ def load_coverage_set(ci_toml_path: Path, *, label: str) -> CoverageSet:
         value = coverage.get(key, [])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
             raise FbuildCoverageError(f"{label} ci.toml {ci_toml_path} [coverage].{key} must be a list of strings")
-        return frozenset(value)
+        return frozenset(map(str, value))
 
     return CoverageSet(
         board_env_names=distinct_board_env_names(board_cases),

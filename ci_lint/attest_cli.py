@@ -265,7 +265,7 @@ def _list_keys(repo_slug: str, prefix: str, token: str) -> list[str]:
         caches = doc.get("actions_caches") if isinstance(doc, dict) else None
         if not isinstance(caches, list) or not caches:
             break
-        keys += [c["key"] for c in caches if isinstance(c, dict) and isinstance(c.get("key"), str)]
+        keys += [str(c["key"]) for c in caches if isinstance(c, dict) and isinstance(c.get("key"), str)]
         if len(caches) < 100:
             break
     return keys

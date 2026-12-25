@@ -37,7 +37,7 @@ import sys
 import tempfile
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Callable, Iterator, cast
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.github_api import GraphQLFn
@@ -175,9 +175,10 @@ def graphql_page_fetch(
         if not isinstance(body, dict) or body.get("errors"):
             raise GhCacheError(f"{owner}/{repo} {connection}: {body.get('errors') if isinstance(body, dict) else body}")
         try:
-            conn = body["data"]["repository"][connection]  # type: ignore[index,call-overload]
-            info = conn["pageInfo"]
-            return Page(tuple(conn["nodes"]), bool(info["hasNextPage"]), info["endCursor"])
+            conn = cast("dict[str, dict[str, dict[str, dict[str, JsonValue]]]]", body)["data"]["repository"][connection]
+            info = cast("dict[str, JsonValue]", conn["pageInfo"])
+            nodes = cast("list[JsonValue]", conn["nodes"])
+            return Page(tuple(nodes), bool(info["hasNextPage"]), cast("str | None", info["endCursor"]))
         except (KeyError, TypeError) as exc:
             raise GhCacheError(f"{owner}/{repo}: no {connection} connection in the response") from exc
 

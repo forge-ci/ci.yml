@@ -46,6 +46,7 @@ import tomllib
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import cast
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
@@ -506,7 +507,7 @@ def check_fleet_003(
     queue_unknown = rulesets is None or rulesets.status not in (200, 404)
     if has_merge_group and not queue_unknown and rulesets is not None:
         body = rulesets.body if isinstance(rulesets.body, list) else []
-        if _has_active_merge_queue(body, default_branch):
+        if _has_active_merge_queue(cast("list[dict[str, JsonValue]]", body), default_branch):
             return []
     url = f"{API_ROOT}/repos/{repo}/actions/runs?per_page={FLEET_BURN_RUNS_PER_PAGE}"
     result = _get(fetch_status, token, url)
@@ -522,7 +523,7 @@ def check_fleet_003(
             )
         ]
     runs = result.body.get("workflow_runs")
-    burn = burn_share(runs if isinstance(runs, list) else [], default_branch)
+    burn = burn_share(cast("list[object]", runs) if isinstance(runs, list) else [], default_branch)
     if burn.push_runs == 0 or burn.share < FLEET_BURN_SHARE:
         return []
     pct = f"{burn.share * 100:.0f}%"
@@ -743,7 +744,7 @@ def load_report_json(text: str) -> FleetReport:
                     rule=str(fd.get("rule")),
                     message=str(fd.get("message")),
                     fix=str(fd.get("fix")),
-                    path=fd.get("path") if isinstance(fd.get("path"), str) else None,
+                    path=path_v if isinstance(path_v := fd.get("path"), str) else None,
                     line=line if isinstance(line, int) else None,
                     status=Status(str(fd.get("status"))),
                 )

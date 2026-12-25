@@ -175,12 +175,12 @@ def _check_uv_lock_maturin(repo_root: Path) -> list[Finding]:
 def _iter_pyproject_requirements(doc: dict[str, TomlValue]) -> list[str]:
     reqs: list[str] = []
     build_sys = doc.get("build-system")
-    if isinstance(build_sys, dict) and isinstance(build_sys.get("requires"), list):
-        reqs.extend(r for r in build_sys["requires"] if isinstance(r, str))
+    if isinstance(build_sys, dict) and isinstance(requires := build_sys.get("requires"), list):
+        reqs.extend(r for r in requires if isinstance(r, str))
     project = doc.get("project")
     if isinstance(project, dict):
-        if isinstance(project.get("dependencies"), list):
-            reqs.extend(r for r in project["dependencies"] if isinstance(r, str))
+        if isinstance(dependencies := project.get("dependencies"), list):
+            reqs.extend(r for r in dependencies if isinstance(r, str))
         opt = project.get("optional-dependencies")
         if isinstance(opt, dict):
             for entries in opt.values():
@@ -363,7 +363,7 @@ def _check_workflow_tar_sdist(repo_root: Path) -> list[Finding]:
         if ".tar.gz" not in run.line or not _SDIST_TAR_HINT_RE.search(run.line):
             continue
         for tokens in split_commands(run.line):
-            issue = _tar_create_format_issue(tokens)
+            issue = _tar_create_format_issue(tuple(tokens))
             if issue is None:
                 continue
             findings.append(

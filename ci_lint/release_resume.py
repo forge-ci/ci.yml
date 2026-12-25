@@ -49,6 +49,7 @@ import re
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TypedDict, Unpack
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
@@ -211,8 +212,17 @@ def verify_frozen_dist(dist: Path, sha: str) -> tuple[Finding, ...]:  # noqa: C9
 # ── remote half: the prior run and its artifact (GET-only) ─────────────────
 
 
-def _no(reason: str, detail: str, **kw: str) -> ResumeDecision:
-    return ResumeDecision(resume=False, reason=reason, detail=detail, **kw)  # type: ignore[arg-type]
+class _Ids(TypedDict, total=False):
+    """The identifiers a decision carries, as far as resolution got."""
+
+    run_id: str
+    run_url: str
+    artifact_id: str
+    artifact_digest: str
+
+
+def _no(reason: str, detail: str, **kw: Unpack[_Ids]) -> ResumeDecision:
+    return ResumeDecision(resume=False, reason=reason, detail=detail, **kw)
 
 
 @dataclass(frozen=True)
@@ -266,7 +276,7 @@ def decide(req: ResumeRequest, *, fetch: FetchStatusFn | None, token: str | None
     if got.status != 200 or not isinstance(got.body, dict):
         return _no("api-error", f"GET run {req.from_run}: {got.error or got.status}")
     run = got.body
-    ids = {"run_id": req.from_run, "run_url": _str(run, "html_url")}
+    ids: _Ids = {"run_id": req.from_run, "run_url": _str(run, "html_url")}
     if _str(run, "repository", "full_name") != req.repo or _str(run, "head_repository", "full_name") != req.repo:
         return _no("run-repo-mismatch", f"run {req.from_run} is not a {req.repo} run on a {req.repo} head", **ids)
     if run.get("status") != "completed":

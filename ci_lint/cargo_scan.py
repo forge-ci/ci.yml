@@ -150,7 +150,7 @@ def _resolve_bins(  # noqa: C901
     if isinstance(explicit, list):
         for b in explicit:
             if isinstance(b, dict) and isinstance(b.get("name"), str):
-                bname = b["name"]
+                bname = str(b["name"])
                 bpath = b.get("path", f"src/bin/{bname}.rs")
                 test_val = b.get("test", True)
                 bins[bname] = CargoBinTarget(
@@ -182,7 +182,7 @@ def _resolve_tests(
     if isinstance(explicit, list):
         for t in explicit:
             if isinstance(t, dict) and isinstance(t.get("name"), str):
-                tname = t["name"]
+                tname = str(t["name"])
                 tpath = t.get("path", f"tests/{tname}.rs")
                 tests[tname] = CargoTestTarget(name=tname, path=str(tpath))
     autotests = pkg.get("autotests", True)
@@ -206,7 +206,7 @@ def _resolve_features_and_deps(
     if isinstance(features_raw, dict):
         for key, val in features_raw.items():
             if isinstance(val, list) and all(isinstance(x, str) for x in val):
-                features[key] = tuple(val)
+                features[key] = tuple(map(str, val))
     optional_deps: list[str] = []
     for dep_table_name in ("dependencies", "dev-dependencies", "build-dependencies"):
         deps = manifest.get(dep_table_name)
@@ -247,7 +247,7 @@ def discover_workspace(repo_root: Path) -> list[CargoCrate]:
         pkg = manifest.get("package")
         if not isinstance(pkg, dict) or not isinstance(pkg.get("name"), str):
             continue
-        name = pkg["name"]
+        name = str(pkg["name"])
         lib = _resolve_lib(crate_dir, manifest)
         bins = _resolve_bins(crate_dir, manifest, pkg, name)
         tests = _resolve_tests(crate_dir, manifest, pkg)

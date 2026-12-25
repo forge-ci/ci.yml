@@ -118,7 +118,7 @@ def _uses_cache(job: dict[str, YamlValue], repo_root: Path | None) -> bool:
 
 def _command_text(job: dict[str, YamlValue], repo_root: Path | None) -> str:
     """The job's `run:` text plus, one level deep, each referenced `ci/*.py` script."""
-    runs = [s["run"] for s in steps_of(job) if isinstance(s.get("run"), str)]
+    runs = [str(s["run"]) for s in steps_of(job) if isinstance(s.get("run"), str)]
     parts = list(runs)
     if repo_root is not None:
         for script in sorted({m.group(1) for r in runs for m in _CI_SCRIPT.finditer(r)}):

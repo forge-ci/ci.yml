@@ -449,7 +449,9 @@ def janitor(  # noqa: C901
     # this only makes every janitor run -- scheduled, end-of-queue, or
     # manual -- report the drift. The budget-ratio CACHE-004 (`cache:budget`)
     # is deliberately excluded: it already has its own channel below.
-    live_drift = [f.message for f in report.findings if f.rule == "CACHE-004" and f.path.startswith("cache:family:")]
+    live_drift = [
+        f.message for f in report.findings if f.rule == "CACHE-004" and (f.path or "").startswith("cache:family:")
+    ]
     warning = "; ".join([*live_drift, *(w for w in (report.warning, budget.warning) if w)]) or None
     if warning:
         result = OpsResult(**{**result.__dict__, "warning": warning})

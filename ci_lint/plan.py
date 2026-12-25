@@ -311,9 +311,9 @@ def _compute_lane_digests(
     fast_platforms_payload: list[JsonValue] = [
         {"id": pid, "target": ci.platforms[pid].target} for pid in sorted(fast_platform_ids)
     ]
-    digests["fast"] = _lane_digest({"platforms": fast_platforms_payload, "suites": sorted(fast_suites), "env": env})
+    digests["fast"] = _lane_digest({"platforms": fast_platforms_payload, "suites": [*sorted(fast_suites)], "env": env})
 
-    digests["dylint"] = _lane_digest({"targets": sorted(dylint_targets), "env": env})
+    digests["dylint"] = _lane_digest({"targets": [*sorted(dylint_targets)], "env": env})
 
     for lane in platform_lanes:
         digests[f"platform:{lane.id}"] = _lane_digest(
@@ -321,7 +321,7 @@ def _compute_lane_digests(
                 "id": lane.id,
                 "target": lane.target,
                 "runs_on": lane.runs_on,
-                "suites": sorted(lane.suites),
+                "suites": [*sorted(lane.suites)],
                 "wheel": lane.wheel,
                 "env": env,
             }

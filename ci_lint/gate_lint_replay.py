@@ -268,7 +268,9 @@ def _collect(scan: _Scan, refs: Sequence[JobRef]) -> dict[str, _Hit]:
     hits: dict[str, _Hit] = {}
     for ref in refs:
         resolved = scan.resolve(ref)
-        for job_id in resolved.jobs if resolved is not None else ():
+        if resolved is None:
+            continue
+        for job_id in resolved.jobs:
             for step in _first_per_job(scan.lint_steps(resolved.workflow, job_id)):
                 hit = hits.setdefault(f"{step.workflow}:{step.job}", _Hit(step.workflow, step.job, step, []))
                 if ref.by not in hit.by:

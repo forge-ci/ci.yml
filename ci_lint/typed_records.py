@@ -282,7 +282,7 @@ def scan_source(path: str, source: str, root: Path | None = None) -> list[Record
     fields: set[int] = set()  # dataclass fields, already judged by the stricter field rule
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
-            if _offending(node.returns, ctx=ctx):
+            if node.returns is not None and _offending(node.returns, ctx=ctx):
                 out.append(RecordViolation(path, node.lineno, f"return of {node.name}()", ast.unparse(node.returns)))
             a = node.args
             for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs, *(x for x in (a.vararg, a.kwarg) if x)):

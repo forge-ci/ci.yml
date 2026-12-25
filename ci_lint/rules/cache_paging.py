@@ -39,7 +39,7 @@ from pathlib import Path
 from ci_lint.finding import Finding
 from ci_lint.repo_files import list_repo_files
 from ci_lint.workflow_scan import as_dict, as_list, load_composite_actions, load_workflows
-from ci_lint.yaml_io import LoadStatus
+from ci_lint.yaml_io import LoadStatus, YamlValue
 
 RULE = "CACHE-033"
 
@@ -122,7 +122,7 @@ def _python_script_findings(repo_root: Path) -> list[Finding]:
     return findings
 
 
-def _run_blocks(document: object) -> tuple[RunBlock, ...]:
+def _run_blocks(document: YamlValue) -> tuple[RunBlock, ...]:
     """Every `run:` block. Workflows nest them under `jobs.<id>.steps`; a
     composite action under `runs.steps`."""
 

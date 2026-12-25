@@ -670,7 +670,7 @@ def wheel_check_to_json_dict(report: WheelCheckReport) -> dict[str, JsonValue]:
         "generator": report.generator,
         "script_member": report.script_member,
         "native_member": report.native_member,
-        "findings": _findings_json(report.findings),
+        "findings": [*_findings_json(report.findings)],
     }
 
 
@@ -678,7 +678,7 @@ def installed_check_to_json_dict(report: InstalledCheckReport) -> dict[str, Json
     return {
         "cli_path": report.cli_path,
         "native_module_file": report.native_module_file,
-        "findings": _findings_json(report.findings),
+        "findings": [*_findings_json(report.findings)],
     }
 
 

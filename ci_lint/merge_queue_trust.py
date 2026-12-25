@@ -255,7 +255,7 @@ def decide_merge_group(
         credit = f" (lane inputs unchanged after {inexact.reason}: {result.detail})"
     raw_labels = pull.get("labels")
     labels = tuple(
-        label["name"]
+        str(label["name"])
         for label in (raw_labels if isinstance(raw_labels, list) else [])
         if isinstance(label, dict) and isinstance(label.get("name"), str)
     )

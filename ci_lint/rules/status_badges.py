@@ -118,7 +118,7 @@ def resolve_default_branch(repo_root: Path) -> str | None:
     return (text[len(prefix) :] or None) if text.startswith(prefix) else None
 
 
-def _branch_finding(path: str, line: int, what: str, ref: str, default: str | None, fix: str) -> Finding | None:
+def _branch_finding(path: str, line: int | None, what: str, ref: str, default: str | None, fix: str) -> Finding | None:
     if default is not None and ref == default:
         return None
     if default is None:

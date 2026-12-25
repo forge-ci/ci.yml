@@ -31,6 +31,7 @@ from __future__ import annotations
 
 import itertools
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -819,7 +820,7 @@ class _ScanOutcome:
     unparsed: bool
 
 
-def _documents_contain(loaded: list[object], *, recognise_identity: bool = False) -> _ScanOutcome:
+def _documents_contain(loaded: Sequence[object], *, recognise_identity: bool = False) -> _ScanOutcome:
     matched = False
     unparsed = False
     for item in loaded:

@@ -1107,7 +1107,7 @@ def _parse_allow(root: Cursor) -> AllowConfig:
                     )
                 )
                 continue
-            workflows_table[wf_name] = tuple(triggers)
+            workflows_table[wf_name] = tuple(map(str, triggers))
     workflows = StrTupleMap.of(workflows_table)
     actions = sub.list_str("actions")
     ss_raw = sub.table_("setup-soldr", required=True)

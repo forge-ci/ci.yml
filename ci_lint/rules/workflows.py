@@ -239,7 +239,7 @@ def _iter_uses(doc: dict[str, YamlValue], *, is_composite: bool) -> list[_UsesRe
         if isinstance(runs, dict):
             for i, step in enumerate(as_list(runs.get("steps"))):
                 if isinstance(step, dict) and isinstance(step.get("uses"), str):
-                    out.append(_UsesRef(step["uses"], f"runs.steps[{i}]"))
+                    out.append(_UsesRef(str(step["uses"]), f"runs.steps[{i}]"))
     else:
         for job_id, job in jobs_of(doc).items():
             for i, step in enumerate(steps_of(job)):

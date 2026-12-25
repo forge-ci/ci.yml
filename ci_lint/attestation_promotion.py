@@ -97,7 +97,7 @@ def _from_pr(repo: Path, inp: PromotionInput, pr: dict[str, JsonValue]) -> Promo
     association = pr.get("author_association")
     if not isinstance(association, str) or not _valid_labels(labels):
         return Promotion((), "malformed-pr")
-    names = tuple(p["name"] for p in labels if isinstance(p, dict) and isinstance(p.get("name"), str))
+    names = tuple(str(p["name"]) for p in labels if isinstance(p, dict) and isinstance(p.get("name"), str))
     trust = decide_trust(repo, TrustInput("pull_request", source, base_sha, association, inp.slug, inp.slug, names))
     if not trust.trusted:
         return Promotion((), f"untrusted:{trust.reason}")

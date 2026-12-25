@@ -51,7 +51,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import TypeAlias
+from typing import TypeAlias, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
@@ -506,7 +506,7 @@ def eligible_pool_groups(fetch: Fetch, settings: Settings) -> list[int]:
     if not isinstance(groups, list):
         raise ProbeError("malformed runner-group eligibility response")
     return [
-        group["id"]
+        cast("int", group["id"])
         for group in groups
         if isinstance(group, dict)
         and type(group.get("id")) is int
@@ -563,7 +563,7 @@ def probe(fetch: Fetch, settings: Settings, labels: list[str], fallback: str) ->
             what = "idle pool capacity"
         else:
             what = "pool capacity (a dispatcher starts the runner)"
-        return Decision(compact(labels), True, f"{what} ({counts})")
+        return Decision(compact([*labels]), True, f"{what} ({counts})")
     return Decision(fallback, False, f"not enough pool capacity ({counts})")
 
 
@@ -766,7 +766,7 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
             "repo": settings.repository,
             "ref": settings.git_ref,
             "event": settings.event,
-            "labels": wire_labels,
+            "labels": [*wire_labels],
             "job": settings.lease_job,
         }
         token = lease_identity(settings, fetch)

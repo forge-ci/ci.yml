@@ -287,7 +287,7 @@ def to_json_dict(report: DylintCoverageReport) -> dict[str, JsonValue]:
             }
             for s in report.sources
         ],
-        "covered_targets": sorted(report.covered_targets),
+        "covered_targets": [*sorted(report.covered_targets)],
         "findings": [
             {"rule": f.rule, "status": f.status.value, "path": f.path, "message": f.message, "fix": f.fix}
             for f in report.findings

@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.execution_pins import ExecutionPins, parse_execution_pins
@@ -144,7 +145,7 @@ def _jobs(raw: JsonValue, *, qualified: bool = False) -> tuple[_JobDocument, ...
     for group in groups:
         if not isinstance(group, dict) or not isinstance(group.get("jobs"), list):
             raise ValueError("workflow replay group is malformed")
-        for job in group["jobs"]:
+        for job in cast("list[JsonValue]", group["jobs"]):
             if not isinstance(job, dict):
                 raise ValueError("workflow replay job is malformed")
             key = job.get("key")

@@ -91,7 +91,7 @@ def trust_input(payload: dict[str, JsonValue], event: str, sha: str) -> TrustInp
     raw_labels = pr.get("labels")
     title = pr.get("title")
     labels = tuple(
-        label["name"]
+        str(label["name"])
         for label in (raw_labels if isinstance(raw_labels, list) else [])
         if isinstance(label, dict) and isinstance(label.get("name"), str)
     )
