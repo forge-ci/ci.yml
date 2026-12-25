@@ -161,7 +161,8 @@ runs:
         POOL_COUNT_ROOM: ${{ inputs.count-room }}
         POOL_LEASE_CLASS: ${{ inputs.lease-class }}
         POOL_LEASE_JOB: ${{ inputs.lease-job }}
-      run: uv run --no-project --script "${GITHUB_ACTION_PATH}/select_pool.py"
+      # exec: a cancel signal must reach the selector, which releases its reservation.
+      run: exec uv run --no-project --script "${GITHUB_ACTION_PATH}/select_pool.py"
     - name: Fall back to hosted runners
       id: fallback
       if: >-

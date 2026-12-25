@@ -971,7 +971,7 @@ class DellFirstDefaults(unittest.TestCase):
         def post(url, token, body, timeout):
             self.assertEqual(url, sp.ROUTE_URL)
             self.assertLessEqual(timeout, 3)
-            if now[0] >= 105:
+            if now[0] >= 69:
                 return grant
             return pending if now[0] == 0 else {k: v for k, v in pending.items() if k != "lease_id"}
 
@@ -983,7 +983,7 @@ class DellFirstDefaults(unittest.TestCase):
             decision = sp.select(self.route_settings(), FakeApi({"value": "signed-identity"}))
         self.assertTrue(decision.pool)
         self.assertEqual(json.loads(decision.runs_on), grant["runs_on"])
-        self.assertEqual(now[0], 105)
+        self.assertEqual(now[0], 69)
 
     def test_fork_is_hosted_even_with_legacy_trust_override(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -1047,7 +1047,7 @@ class DellFirstDefaults(unittest.TestCase):
             patch.object(sp.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)),
         ):
             decision = sp.select(self.route_settings(), FakeApi({"value": "signed-identity"}))
-        self.assertEqual(now[0], 117)
+        self.assertEqual(now[0], 78)
         self.assertFalse(decision.pool)
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"

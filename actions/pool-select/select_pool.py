@@ -60,6 +60,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import signal
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, replace
@@ -102,8 +103,9 @@ SIGNAL_ORIGIN = "https://signal.forge-ci.com"
 LEDGER_URL = f"{SIGNAL_ORIGIN}/v1/lease"
 ROUTE_URL = f"{SIGNAL_ORIGIN}/v2/route"
 LEDGER_AUDIENCE = "signal.forge-ci.com"
-# Keep the selector within its two-minute job and the ledger's 120-second lease.
-LEASE_WAIT_SECONDS = 114
+# The wait for a starting runner, shared by every pool-select step of one job.
+# Selector jobs commonly allow two minutes, set-up included (forge-ci/ci.yml#707).
+LEASE_WAIT_SECONDS = 75
 HOUSE_OWNERS = frozenset({"fastled", "forge-ci", "obs-rust", "talos-hq"})
 LEASE_ID = re.compile(r"[0-9a-f]{24}")
 STATUS_SCHEMA = "forge-ci.pool-status"
@@ -144,6 +146,7 @@ class Settings:
     lease_class: str = ""
     lease_job: str = ""  # the one job a reservation is for; "" reserves nothing
     job_id: str = ""
+    wait_s: float = LEASE_WAIT_SECONDS
     run_id: str = ""
     run_attempt: str = ""
     oidc_url: str = ""
@@ -927,7 +930,7 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
             "job": settings.lease_job,
         }
         token = lease_identity(settings, fetch)
-        decision = wait_for_route(token, body, fallback)
+        decision = wait_for_route(token, body, fallback, settings.wait_s)
         if privileged and not decision.pool:
             decision = replace(decision, runs_on=fallback)
     except (OSError, ValueError, ProbeError) as error:
@@ -941,8 +944,10 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
     return decision
 
 
-def wait_for_route(token: str, body: dict[str, JsonValue], fallback: str) -> Decision:
-    expires = time.monotonic() + LEASE_WAIT_SECONDS
+def wait_for_route(
+    token: str, body: dict[str, JsonValue], fallback: str, wait_s: float = LEASE_WAIT_SECONDS
+) -> Decision:
+    expires = time.monotonic() + wait_s
     pending = None
     try:
         while (remaining := expires - time.monotonic()) > 0:
@@ -1029,7 +1034,7 @@ def reserve_runner(
         ],
     }
     token = lease_identity(settings, fetch)
-    expires = clock() + LEASE_WAIT_SECONDS
+    expires = clock() + settings.wait_s
     pending = None
     try:
         while (remaining := expires - clock()) > 0:
@@ -1055,6 +1060,28 @@ def reserve_runner(
         return Decision(fallback, False, "reserved runner did not come online in time")
     finally:
         release_pending(pending, token, post)
+
+
+def wait_budget(env: dict[str, str], now: float) -> float:
+    """What is left of the job's wait budget: the first step records its start in
+    RUNNER_TEMP, which the runner empties for each job."""
+    directory = env.get("RUNNER_TEMP", "")
+    if not directory:
+        return LEASE_WAIT_SECONDS
+    key = "-".join(env.get(name, "") for name in ("GITHUB_RUN_ID", "GITHUB_RUN_ATTEMPT", "GITHUB_JOB"))
+    mark = Path(directory) / f"pool-select-started-{re.sub(r'[^A-Za-z0-9_-]', '_', key)}"
+    try:
+        started = float(mark.read_text(encoding="ascii"))
+    except (OSError, ValueError):
+        append(str(mark), str(now))
+        return LEASE_WAIT_SECONDS
+    # A spent budget still allows one request, so an immediate grant is taken.
+    return max(API_TIMEOUT, min(LEASE_WAIT_SECONDS, LEASE_WAIT_SECONDS - (now - started)))
+
+
+def cancelled(signum: int, _frame: object) -> None:
+    """Unwind on cancellation, so a pending reservation is released."""
+    raise SystemExit(128 + signum)
 
 
 def settings_from_env(env: dict[str, str]) -> Settings:
@@ -1165,8 +1192,11 @@ def publish_config_error(error: ConfigError, env: dict[str, str]) -> int:
 
 def main() -> int:
     env = dict(os.environ)
+    signal.signal(signal.SIGTERM, cancelled)
+    budget = wait_budget(env, time.time())
     try:
-        settings = replace(settings_from_env(env), private_repository=repository_is_private(env, github_fetch))
+        private = repository_is_private(env, github_fetch)
+        settings = replace(settings_from_env(env), private_repository=private, wait_s=budget)
         decision = select(settings, github_fetch)
     except ConfigError as error:
         return publish_config_error(error, env)
