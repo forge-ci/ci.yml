@@ -35,6 +35,7 @@ from ci_lint.rules.cache_stats_summary import check_gen_023
 from ci_lint.rules.cache_target_settings import check_cache_039
 from ci_lint.rules.cargo_registry_cache import check_cache_037
 from ci_lint.rules.ci_pre import check_group12
+from ci_lint.rules.command_scan import scan_repo
 from ci_lint.rules.complexity import check_complexity
 from ci_lint.rules.contract import check_ct_006, check_tag_001, check_tag_002
 from ci_lint.rules.cook_cache import check_group_cook_cache
@@ -42,12 +43,14 @@ from ci_lint.rules.cpp_ctest import check_cpp_001
 from ci_lint.rules.default_branch_skip import check_gen_021
 from ci_lint.rules.doc_claims import check_gen_010_static
 from ci_lint.rules.env_registry import check_gen_035
+from ci_lint.rules.fleet_build_config import check_fleet_build_config
 from ci_lint.rules.forge_first import check_run_007
 from ci_lint.rules.forge_quick import check_run_004, check_run_006
 from ci_lint.rules.full_label import check_gen_031
 from ci_lint.rules.ghapi_reread import check_ghapi_001
 from ci_lint.rules.host_sweeps import check_gen_030
 from ci_lint.rules.layout import check_group6
+from ci_lint.rules.lint_entrypoint import check_gen_039
 from ci_lint.rules.lint_job_tests import check_gen_019
 from ci_lint.rules.m2_22 import check_group_m2_22
 from ci_lint.rules.macos_signing import check_rel_006
@@ -378,6 +381,9 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_037(repo_root))
         all_findings.extend(check_rust_038(repo_root))
         all_findings.extend(check_rust_040(repo_root))
+        scan = scan_repo(repo_root)
+        all_findings.extend(check_fleet_build_config(repo_root, scan))
+        all_findings.extend(check_gen_039(repo_root, scan))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
         all_findings.extend(check_rel_006(repo_root))
