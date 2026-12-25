@@ -384,8 +384,12 @@ def status_group(value: JsonValue) -> StatusGroup:
     return StatusGroup(frozenset(str(label).casefold() for label in labels), online, busy)
 
 
-def org_entry(document: JsonValue, owner: str) -> dict[str, JsonValue]:
-    """The owner's fresh `ok` entry of a v1 pool status, or a fixed reason to run hosted."""
+def org_entry(document: JsonValue, owner: str, *, runner_sample: bool = True) -> dict[str, JsonValue]:
+    """The owner's fresh `ok` entry of a v1 pool status, or a fixed reason to run hosted.
+
+    ``runner_sample=False`` is for a caller that reads only ``dispatcher``: its host reports carry their own
+    ``age_s`` and are composed on every response, so a cached runner list does not age them (#660).
+    """
     if not isinstance(document, dict) or document.get("schema") != STATUS_SCHEMA:
         raise ProbeError("pool status has an unknown schema")
     if document.get("version") != STATUS_VERSION:
@@ -398,6 +402,8 @@ def org_entry(document: JsonValue, owner: str) -> dict[str, JsonValue]:
         raise ProbeError("pool status has no entry for this organization")
     if entry.get("state") != "ok":
         raise ProbeError("pool status reports an error for this organization")
+    if not runner_sample:
+        return entry
     age, server_max = entry.get("age_s"), document.get("max_age_s")
     limit = min(STATUS_MAX_AGE_S, server_max) if type(server_max) is int else STATUS_MAX_AGE_S
     if entry.get("stale") is True or not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= limit:
@@ -654,7 +660,7 @@ def select_merge_queue(settings: Settings, fetch: Fetch, fallback: str) -> Decis
         wanted = {label.casefold() for label in parse_labels(settings.labels)}
         if wanted != FORGE_POOL_LABELS or not onboarded(settings, wanted):
             return Decision(fallback, False, "repository is not onboarded for the priority pool")
-        entry = org_entry(fetch(status_url(settings), ""), settings.owner)
+        entry = org_entry(fetch(status_url(settings), ""), settings.owner, runner_sample=False)
         dispatcher = entry.get("dispatcher")
         if isinstance(dispatcher, dict) and dispatcher.get("state") == "ok":
             hosts = dispatcher.get("hosts")

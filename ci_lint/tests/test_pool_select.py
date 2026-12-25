@@ -1095,6 +1095,28 @@ class MergeQueuePriority(unittest.TestCase):
             ]}}},
         }
 
+    def test_stale_runner_sample_keeps_priority(self):
+        """Signal composes fresh dispatcher reports onto a cached runner sample (#660)."""
+        config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
+                          repository="forge-ci/example", labels=self.labels, fallback=self.labels)
+        status = self.pool_status()
+        status["orgs"]["forge-ci"].update(stale=True, age_s=45)
+        decision = sp.select(config, FakeApi(status))
+        self.assertTrue(decision.pool)
+        self.assertEqual(json.loads(decision.runs_on), ["self-hosted", "forge-pool-mq"])
+
+    def test_stale_dispatcher_report_or_org_error_keeps_fallback(self):
+        config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
+                          repository="forge-ci/example", labels=self.labels, fallback=self.labels)
+        stale_host = self.pool_status()
+        stale_host["orgs"]["forge-ci"]["dispatcher"]["hosts"][0]["age_s"] = sp.DISPATCHER_MAX_AGE_S + 1
+        errored = self.pool_status()
+        errored["orgs"]["forge-ci"]["state"] = "error"
+        for status in (stale_host, errored):
+            decision = sp.select(config, FakeApi(status))
+            self.assertFalse(decision.pool)
+            self.assertEqual(decision.runs_on, self.labels)
+
     def test_signal_outage_keeps_existing_fallback(self):
         config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
                           repository="forge-ci/example", labels=self.labels, fallback="ubuntu-24.04")
