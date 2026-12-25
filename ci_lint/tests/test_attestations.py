@@ -130,6 +130,52 @@ class DefinitionTest(unittest.TestCase):
         self.assertIn("undeclared gate(s) rust/all/nope", loaded.findings[0].message)
 
 
+WORKER_KEY = "0123456789abcdef" * 4
+REMOTE = f"remote:\n  repository: forge-ci/prooft\n  worker-keys: [{WORKER_KEY}]\n"
+
+
+class RemoteSectionTest(unittest.TestCase):
+    """prooft's `remote:` section (ci.yml#691, prooft#35)."""
+
+    def messages(self, section: str) -> list[str]:
+        return [f.message for f in parse_definition(DEFINITION + section).findings if f.rule == "GATE-010"]
+
+    def test_prooft_schema_is_accepted(self) -> None:
+        block = f"remote:\n  repository: o/r.x\n  worker-keys:\n    - '{WORKER_KEY}'\n    - {'f' * 64}\n"
+        for section in (REMOTE, block):
+            with self.subTest(section=section):
+                load = parse_definition(DEFINITION + section)
+                self.assertEqual(load.findings, [])
+                self.assertEqual(load.definition, parse_definition(DEFINITION).definition)
+
+    def test_malformed_sections_are_rejected(self) -> None:
+        repo = "  repository: o/r\n"
+        keys = f"  worker-keys: [{WORKER_KEY}]\n"
+        cases = (
+            ("remote:\n", "`remote` is not a mapping"),
+            ("remote: yes-please\n", "`remote` is not a mapping"),
+            (f"remote: [{WORKER_KEY}]\n", "`remote` is not a mapping"),
+            ("remote:\n" + repo + keys + "  trust: all\n", "unknown key(s) trust"),
+            ("remote:\n" + keys, "`remote.repository`"),
+            ("remote:\n  repository: just-a-name\n" + keys, "`remote.repository`"),
+            ("remote:\n  repository: a/b/c\n" + keys, "`remote.repository`"),
+            ("remote:\n  repository: 7\n" + keys, "`remote.repository`"),
+            ("remote:\n" + repo, "`remote.worker-keys`"),
+            ("remote:\n" + repo + "  worker-keys: []\n", "`remote.worker-keys`"),
+            ("remote:\n" + repo + f"  worker-keys: {WORKER_KEY}\n", "`remote.worker-keys`"),
+            ("remote:\n" + repo + f"  worker-keys: [{WORKER_KEY.upper()}]\n", "`remote.worker-keys`"),
+            ("remote:\n" + repo + f"  worker-keys: [{WORKER_KEY[:-1]}]\n", "`remote.worker-keys`"),
+            ("remote:\n" + repo + f"  worker-keys: [{WORKER_KEY}0]\n", "`remote.worker-keys`"),
+            ("remote:\n" + repo + f"  worker-keys: [{'1' * 64}]\n", "`remote.worker-keys`"),
+            ("remote:\n" + repo + f"  worker-keys: [{WORKER_KEY}, any]\n", "`remote.worker-keys`"),
+        )
+        for section, expected in cases:
+            with self.subTest(section=section):
+                found = self.messages(section)
+                self.assertTrue(any(expected in m for m in found), found)
+                self.assertFalse(any("top-level" in m for m in found), found)
+
+
 class FidelityTest(unittest.TestCase):
     """GATE-011 -- which lane kinds may prove which checks (zackees/ci.yml#202)."""
 
@@ -267,6 +313,27 @@ class VerifyTest(GitCase):
                 parsed = parse_trailers("Ci-Attestation: " + json.dumps(raw))
                 self.assertIsNone(parsed[0].attestation)
                 self.assertIsNotNone(parsed[0].error)
+
+
+class RemoteSkipsNothingTest(GitCase):
+    def test_a_remote_marker_alone_proves_no_gate(self) -> None:
+        loaded = parse_definition(DEFINITION + REMOTE)
+        self.assertEqual(loaded.findings, [])
+        definition = loaded.definition
+        assert definition is not None
+        self.commit("base")
+        self.commit("feature")
+        tree = _git(self.repo, "rev-parse", "HEAD^{tree}")
+        markers = tuple(
+            "Ci-Remote-Attestation: "
+            + json.dumps({"gate": gate.path, "tree": tree, "result": "0" * 64, "v": 1}, sort_keys=True)
+            for gate in definition.gates
+        )
+        result = verify_commit(self.repo, self.amend_with(*markers), definition)
+        self.assertEqual({s.state for s in result.statuses}, {MISSING})
+        jobs = tuple(entry.job for entry in definition.jobs)
+        decisions = decide_jobs(definition, jobs, head_trusted=True, commit=result)
+        self.assertEqual([d.skip for d in decisions], [False] * len(jobs))
 
 
 class KeysPriorityTest(GitCase):
