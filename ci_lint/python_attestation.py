@@ -2,7 +2,7 @@
 
 from pathlib import Path, PurePosixPath
 
-from ci_lint.attestations import VALID, VERSION, Definition, GateDef, load_definition, verify_commit
+from ci_lint.attestations import VERSION, Definition, GateDef, load_definition, verify_commit
 from ci_lint.finding import Finding
 from ci_lint.proc import run_captured
 from ci_lint.python_toolchain import (
@@ -52,8 +52,7 @@ def require_python_attestation(repo: Path, base: str, head: str) -> str | None:
     definition = Definition(VERSION, PYTHON_LINT, (), RULE)
     result = verify_commit(repo, head, definition, max_age_hours={})
     required = {gate.path for gate in PYTHON_LINT}
-    valid = {status.gate for status in result.statuses if status.state == VALID}
-    if required <= valid and not result.malformed:
+    if required <= set(result.valid) and not result.malformed:
         return None
     return (
         f"[{RULE}] Python inputs changed without valid client attestations for "

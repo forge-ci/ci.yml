@@ -1549,7 +1549,7 @@ def _valid_ci_attestation_gates(repo: Path, sha: str, *, base: str | None, confi
     commit = verify_gate_attestations(repo, sha, att_loaded.definition, max_age_hours=ages)
     if commit.malformed:
         return ()
-    return tuple(status.gate for status in commit.statuses if status.state == VALID)
+    return commit.valid
 
 
 def verify(

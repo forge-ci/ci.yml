@@ -71,6 +71,9 @@ CPP_OSES: tuple[str, ...] = ("linux", "windows", "macos", "freebsd", "android", 
 CPP_ARCHES: tuple[str, ...] = ("x64", "x86", "arm64", "armv7", "riscv64", "universal")
 _CPP_OS_ARCH = re.compile(rf"^(?:{'|'.join(CPP_OSES)})-(?:{'|'.join(CPP_ARCHES)})$")
 _TRAILER = re.compile(rf"^{TRAILER_KEY}:\s*(?P<body>\{{.*\}})\s*$", re.MULTILINE)
+# A record that was started (`{`) but never closed. Prose naming the key is not one.
+_CUT_OFF = re.compile(rf"^{TRAILER_KEY}:[ \t]*\{{(?:.*[^}}\s])?[ \t\r]*$", re.MULTILINE)
+_REMOTE_TRAILER = re.compile(r"^Ci-Remote-Attestation:\s*(?P<body>\{.*\})\s*$", re.MULTILINE)
 _JOB = re.compile(r"^[^/:]+:[^:]+$")
 # prooft's `remote:` section (prooft `policy.py`, `_remote`): who may sign a
 # `prooft remote` result. Keep these exactly as strict as prooft's.
@@ -454,6 +457,7 @@ def strip_trailers(message: str) -> str:
 
 VALID = "valid"
 MISSING = "missing"  # omitted: not run locally, so CI runs it
+DUPLICATE = "duplicate"
 
 
 @dataclass(frozen=True)
@@ -472,10 +476,16 @@ class CommitAttestations:
     malformed: tuple[str, ...]
 
     def state(self, gate: str) -> str:
-        for status in self.statuses:
-            if status.gate == gate:
-                return status.state
-        return MISSING
+        """`duplicate` outranks whatever the first record of the gate was judged."""
+        states = [s.state for s in self.statuses if s.gate == gate]
+        if DUPLICATE in states:
+            return DUPLICATE
+        return states[0] if states else MISSING
+
+    @property
+    def valid(self) -> tuple[str, ...]:
+        """The gates that count as proof. Read this, never `statuses`."""
+        return tuple(s.gate for s in self.statuses if s.state == VALID and self.state(s.gate) == VALID)
 
     @property
     def errors(self) -> tuple[GateStatus, ...]:
@@ -507,7 +517,7 @@ def verify_commit(  # noqa: C901
         if declared is None:
             statuses.append(GateStatus(att.gate, "undeclared", "not a gate in the definition"))
         elif seen[att.gate] > 1:
-            statuses.append(GateStatus(att.gate, "duplicate", "attested more than once"))
+            statuses.append(GateStatus(att.gate, DUPLICATE, "attested more than once"))
         elif att.compute_stamp() != att.stamp:
             statuses.append(GateStatus(att.gate, "bad-stamp", "stamp does not match the record"))
         elif att.tree != tree:
@@ -528,11 +538,38 @@ def verify_commit(  # noqa: C901
             )
         else:
             statuses.append(GateStatus(att.gate, VALID, f"{att.via} by lane {att.lane} on {att.host}"))
+    statuses.extend(
+        GateStatus(gate, DUPLICATE, "remote record repeated")
+        for gate in _repeated_remote_gates(message)
+        if definition.gate(gate) is not None
+    )
     attested = {s.gate for s in statuses}
     for gate in definition.gates:
         if gate.path not in attested:
             statuses.append(GateStatus(gate.path, MISSING, "omitted: not run locally"))
-    return CommitAttestations(sha, tuple(statuses), tuple(i.error for i in parsed if i.error))
+    cut_off = (f"malformed {TRAILER_KEY} trailer: the record is cut off" for _ in _CUT_OFF.finditer(message))
+    return CommitAttestations(sha, tuple(statuses), (*(i.error for i in parsed if i.error), *cut_off))
+
+
+def _repeated_remote_gates(message: str) -> tuple[str, ...]:
+    """Gates with a second well-formed `Ci-Remote-Attestation` record (prooft
+    reports them `duplicate`). ci-lint credits no remote record otherwise."""
+    seen: set[str] = set()
+    repeated: list[str] = []
+    for match in _REMOTE_TRAILER.finditer(message):
+        try:
+            raw: JsonValue = json.loads(match.group("body"))
+        except ValueError:
+            continue
+        if not isinstance(raw, dict) or raw.get("v") != 1:
+            continue
+        gate = raw.get("gate")
+        if not (isinstance(gate, str) and isinstance(raw.get("tree"), str) and isinstance(raw.get("evidence"), str)):
+            continue
+        if gate in seen:
+            repeated.append(gate)
+        seen.add(gate)
+    return tuple(repeated)
 
 
 @dataclass(frozen=True)

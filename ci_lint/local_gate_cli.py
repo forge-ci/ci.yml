@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from ci_lint.act_static import check_act_002, check_act_003
-from ci_lint.attestations import DEFINITION_FILE, VALID, Definition, definition_problems
+from ci_lint.attestations import DEFINITION_FILE, Definition, definition_problems
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import output_name as attestation_output_name
 from ci_lint.attestations import verify_commit as verify_attestations
@@ -322,7 +322,7 @@ def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definitio
         return VerifyOutcome(
             1, False, "tampered", f"[GATE-003] {inp.head_sha[:12]} rejected: {'; '.join(commit.malformed)}"
         )
-    valid_gates = tuple(status.gate for status in commit.statuses if status.state == VALID)
+    valid_gates = commit.valid
     if valid_gates:
         if inp.head_repo and inp.head_repo == inp.base_repo:
             notice = _python_push_notice(repo, inp.base_sha, inp.head_sha)

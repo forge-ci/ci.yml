@@ -109,7 +109,7 @@ def _report_required(args: argparse.Namespace, repo: Path, result: CommitAttesta
     gates = _required_gates(args)
     if not gates or args.mode == "off":
         return 0
-    attested = {status.gate for status in result.statuses if status.state == VALID}
+    attested = set(result.valid)
     missing = [gate for gate in gates if gate not in attested]
     if not missing:
         return 0
@@ -232,7 +232,8 @@ def _publish_keys(args: argparse.Namespace) -> int:
     # path order. Learned in the soldr pilot: 13 valid gates against 8 slots
     # dropped `rust/x86_64-unknown-linux-gnu/test` alphabetically.
     mapped = {gate for job in definition.jobs for gate in job.gates}
-    valid = sorted((s for s in result.statuses if s.state == VALID), key=lambda s: (s.gate not in mapped, s.gate))
+    proven = set(result.valid)
+    valid = sorted((s for s in result.statuses if s.gate in proven), key=lambda s: (s.gate not in mapped, s.gate))
     dropped = [s.gate for s in valid[args.slots :]]
     if dropped:
         message = (
