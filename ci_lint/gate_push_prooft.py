@@ -57,6 +57,7 @@ from pathlib import Path
 
 from ci_lint.python_attestation import check_gate_020
 from ci_lint.shell_lint import check_gate_021
+from ci_lint.input_audit import check_gate_022
 from ci_lint.finding import Finding, Status
 from ci_lint.mini_yaml import MiniYamlError, parse
 
@@ -353,4 +354,4 @@ def check_gate_019(repo_root: Path) -> list[Finding]:
 
 
 def check_push_prooft(repo_root: Path) -> list[Finding]:
-    return [*check_gate_014(repo_root), *check_gate_017(repo_root), *check_gate_019(repo_root), *check_gate_020(repo_root), *check_gate_021(repo_root)]
+    return [*check_gate_014(repo_root), *check_gate_017(repo_root), *check_gate_019(repo_root), *check_gate_020(repo_root), *check_gate_021(repo_root), *check_gate_022(repo_root)]
