@@ -7,6 +7,8 @@
 
 Ported and generalized from obs-rust/obs-studio `ci/select_mq_runner.py`.
 Signal routing uses the job's GitHub OIDC identity and defaults to Dell-first for house organizations.
+A reservation is one runner for one job, so it is made only when the step names that job
+(`lease-job`); without it the pool's own labels are selected and nothing is reserved.
 The legacy capacity probes remain available for consumers on older wiring:
 
 - `signal` (the default with no token): the tokenless read-only pool status
@@ -90,7 +92,8 @@ PRIVILEGED_FALLBACK = "ubuntu-24.04"
 FORGE_MQ_LABEL = "forge-pool-mq"
 DEFAULT_STATUS_URL = "https://signal.forge-ci.com/v1/pool"
 # Hosted reasons that waiting in a queue cannot cure.
-UNSERVED_REASONS = frozenset({"unsupported_labels", "ambiguous_lane", "hosted_lane"})
+# Plain pool labels: the Dells serve them even when no reservation class matches.
+STANDARD_POOL_LABELS = frozenset({"self-hosted", "forge-pool", "linux", "x64"})
 # `runs-on` of a refused selection. Callers write `outputs.runs-on || 'ubuntu-...'`,
 # so an empty output would let a job that ignores the failure run hosted. No
 # runner carries this label: such a job queues instead.
@@ -139,7 +142,8 @@ class Settings:
     status_url: str = ""
     count_room: str = "true"
     lease_class: str = ""
-    lease_job: str = ""
+    lease_job: str = ""  # the one job a reservation is for; "" reserves nothing
+    job_id: str = ""
     run_id: str = ""
     run_attempt: str = ""
     oidc_url: str = ""
@@ -560,7 +564,7 @@ def probe(fetch: Fetch, settings: Settings, labels: list[str], fallback: str) ->
     required = required_idle(settings.min_idle, settings.mode)
     source = resolve_source(settings)
     if source == "github" and not settings.token.strip():
-        warning("no token; using hosted runners")
+        warning(f"no token{hosted_note(settings)}")
         return Decision(fallback, False, "no runner probe token")
     if not settings.owner:
         raise ProbeError("repository owner is unknown")
@@ -644,6 +648,7 @@ def configuration_fault(settings: Settings) -> str:
     wanted = {label.casefold() for label in labels}
     source = settings.source.strip().casefold()
     route = source == "route" or (not source and settings.owner.casefold() in HOUSE_OWNERS)
+    reserves = bool(settings.lease_job)
     merge_queue = source == "merge-queue"
     if merge_queue and not (settings.owner.casefold() == "forge-ci" and merge_queue_reason(settings)):
         return ""
@@ -651,7 +656,9 @@ def configuration_fault(settings: Settings) -> str:
     if gated and not listed_onboarded(settings, wanted):
         line = f"onboarded-labels: '{compact([*labels])}'"
         return f"repository is not onboarded for the requested pool labels; {add}{line}"
-    return "" if merge_queue else identity_fault(settings, wanted, route, add)
+    if merge_queue or (not reserves and (route or source == "lease")):
+        return ""
+    return identity_fault(settings, wanted, route, add)
 
 
 def identity_fault(settings: Settings, wanted: set[str], route: bool, add: str) -> str:
@@ -680,6 +687,13 @@ def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_n
     return private_choice(settings, decision)
 
 
+def unserved(reason: str, labels: list[str]) -> bool:
+    """A hosted reason that waiting in a queue cannot cure."""
+    if reason == "unsupported_labels":
+        return not {label.casefold() for label in labels} <= STANDARD_POOL_LABELS
+    return reason == "hosted_lane"
+
+
 def private_choice(settings: Settings, decision: Decision) -> Decision:
     """Queue on our own labels when waiting can cure it; otherwise refuse."""
     try:
@@ -690,7 +704,7 @@ def private_choice(settings: Settings, decision: Decision) -> Decision:
         privileged_lane_requested(settings) and settings.event not in TRUSTED_EVENTS
     )
     bypassed = decision.reason.startswith("bypass active")
-    if decision.fault or unsafe or bypassed or not self_hosted(labels) or decision.reason in UNSERVED_REASONS:
+    if decision.fault or unsafe or bypassed or not self_hosted(labels) or unserved(decision.reason, labels):
         return replace(decision, refused=True)
     warning(f"{decision.reason}; private repository, so the job waits for {compact([*labels])}")
     return replace(decision, runs_on=compact([*labels]), pool=True, reason=f"queued on our runners ({decision.reason})")
@@ -723,10 +737,46 @@ def choose(settings: Settings, fetch: Fetch, now: Callable[[], datetime]) -> Dec
         return Decision(fallback, False, reason, note)
     if source == "merge-queue":
         return replace(select_merge_queue(settings, fetch, fallback), note=note)
-    if house_default and (settings.lease_job.casefold() == "ci-full" or "macos" in fallback.casefold()):
+    job = settings.lease_job or settings.job_id
+    if house_default and (job.casefold() == "ci-full" or "macos" in fallback.casefold()):
         return Decision(fallback, False, "hosted_lane", note)
-    decision = route_runner(settings, fetch, fallback) if route else probe_decision(settings, fetch, fallback)
+    decision = select_runner(settings, fetch, fallback, route)
     return replace(decision, note=note)
+
+
+def unreserved(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
+    """No job is named, so the output may feed several: select the pool's own
+    labels, which any number of jobs can queue on."""
+    try:
+        labels = parse_labels(settings.labels)
+        if not labels:
+            return Decision(fallback, False, "no pool labels configured")
+        wanted = {label.casefold() for label in labels}
+        if not onboarded(settings, wanted):
+            return Decision(fallback, False, "repository is not onboarded for the requested pool labels")
+        if wanted & PRIVILEGED_LANE_LABELS:
+            return Decision(fallback, False, "a privileged lane needs a reservation: name the job in lease-job")
+        capacity = signal_capacity(fetch, settings, wanted)
+        counts = f"online={capacity.online}, busy={capacity.busy}, room={capacity.room}"
+        if capacity.idle + capacity.room < 1:
+            return Decision(fallback, False, f"not enough pool capacity ({counts})")
+        return Decision(compact([*labels]), True, f"pool labels without a reservation: no lease-job ({counts})")
+    except Exception as error:  # noqa: BLE001 -- every failure falls back
+        reason = describe_error(error)
+        warning(f"{reason}{hosted_note(settings)}")
+        return Decision(fallback, False, reason)
+
+
+def hosted_note(settings: Settings) -> str:
+    """A private repository never runs hosted, so it is never told it will."""
+    return "" if settings.private_repository else "; using hosted runners"
+
+
+def select_runner(settings: Settings, fetch: Fetch, fallback: str, route: bool) -> Decision:
+    """Reserve only for a named job; every other selection is label based."""
+    if (route or settings.source.strip().casefold() == "lease") and not settings.lease_job:
+        return unreserved(settings, fetch, fallback)
+    return route_runner(settings, fetch, fallback) if route else probe_decision(settings, fetch, fallback)
 
 
 def merge_queue_reason(settings: Settings) -> str:
@@ -803,7 +853,7 @@ def probe_decision(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
         return probe(fetch, settings, labels, fallback)
     except Exception as error:  # noqa: BLE001 -- every failure falls back to hosted
         reason = describe_error(error)
-        warning(f"{reason}; using hosted runners")
+        warning(f"{reason}{hosted_note(settings)}")
         return Decision(fallback, False, reason)
 
 
@@ -884,7 +934,7 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
         timeout = isinstance(error, TimeoutError) or (
             isinstance(error, URLError) and isinstance(error.reason, TimeoutError)
         )
-        warning(f"{describe_error(error)}; using hosted runners")
+        warning(f"{describe_error(error)}{hosted_note(settings)}")
         return Decision(fallback, False, "signal_timeout" if timeout else "signal_route_failed")
     if re.fullmatch(r"[0-9]+", settings.run_id):
         decision = replace(decision, record_url=f"{SIGNAL_ORIGIN}/v2/decisions/{settings.run_id}")
@@ -1030,7 +1080,8 @@ def settings_from_env(env: dict[str, str]) -> Settings:
         status_url=env.get("POOL_STATUS_URL", ""),
         count_room=env.get("POOL_COUNT_ROOM", "true"),
         lease_class=env.get("POOL_LEASE_CLASS", "").strip(),
-        lease_job=env.get("POOL_LEASE_JOB", "").strip() or env.get("GITHUB_JOB", ""),
+        lease_job=env.get("POOL_LEASE_JOB", "").strip(),
+        job_id=env.get("GITHUB_JOB", ""),
         run_id=env.get("GITHUB_RUN_ID", ""),
         run_attempt=env.get("GITHUB_RUN_ATTEMPT", ""),
         git_ref=env.get("GITHUB_REF", ""),

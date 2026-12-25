@@ -1273,7 +1273,7 @@ A test that only runs when something names it -- a script with a `__main__` entr
 
 ## A pool-select step must be able to select the pool (GEN-040)
 
-Some mistakes in a pool-select step are not a lack of capacity: the step can never select the pool, so every job silently runs hosted, or, in a private repository, fails (forge-ci/ci.yml#703). `GEN-040` reports them in the pull request: `onboarded-labels` missing or unequal to `labels` where the selection requires it, `forge-pool` probed with no `token:` (`source: signal` without one), and Signal routing or a lease without `permissions: id-token: write` (a lease also needs `lease-class`). Expressions are not evaluated, and a reusable workflow is not judged on permissions it inherits.
+Some mistakes in a pool-select step are not a lack of capacity: the step can never select the pool, so every job silently runs hosted, or, in a private repository, fails (forge-ci/ci.yml#703). `GEN-040` reports them in the pull request: `onboarded-labels` missing or unequal to `labels` where the selection requires it, `forge-pool` probed with no `token:` (`source: signal` without one), and a reservation (`lease-job` set) without `permissions: id-token: write` (a lease also needs `lease-class`). It also reports a named reservation whose output feeds several jobs or a matrix: one reservation is one runner for one job (forge-ci/ci.yml#705). Expressions are not evaluated, and a reusable workflow is not judged on permissions it inherits.
 
 ## Environment-variable keys come from a declared registry (GEN-035)
 
