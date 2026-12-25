@@ -20,8 +20,6 @@ legacy checkers are GEN-004 too).
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import ast
 import re
 import shlex
@@ -29,6 +27,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.python_toolchain import (
     LEGACY_TOOLS,
@@ -40,11 +39,11 @@ from ci_lint.python_toolchain import (
 from ci_lint.repo_files import list_repo_files
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
+    ParsedYamlFile,
     as_dict,
     as_list,
     jobs_of,
     load_composite_actions,
-    ParsedYamlFile,
     load_workflows,
     steps_of,
 )
@@ -102,6 +101,7 @@ class LintToolHit:
     kind: str
     loc: str
 
+
 BARE_BANNED: frozenset[str] = frozenset(
     {
         "cargo",
@@ -117,9 +117,7 @@ BARE_BANNED: frozenset[str] = frozenset(
         "wget",
     }
 )
-LOCKED_SUBCOMMANDS: frozenset[str] = frozenset(
-    {"build", "test", "check", "clippy", "doc", "run", "nextest"}
-)
+LOCKED_SUBCOMMANDS: frozenset[str] = frozenset({"build", "test", "check", "clippy", "doc", "run", "nextest"})
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=")
 
 # A root-level `*.py` or anything under `ci/` -- shared by GEN-004's "follow
@@ -257,9 +255,7 @@ def check_tool_rules_workflows(repo_root: Path) -> list[Finding]:
             # excuses that one line's missing --locked (the RUST-015/016/017
             # convention); every other line of the step is still checked.
             raw = raw_cache.setdefault(path, raw_lines_of(repo_root / path))
-            kept = "\n".join(
-                ln for ln in run_text.splitlines() if not allowed(with_yaml_comment(ln, raw), TOOL_002)
-            )
+            kept = "\n".join(ln for ln in run_text.splitlines() if not allowed(with_yaml_comment(ln, raw), TOOL_002))
             step_findings = [f for f in step_findings if f.rule != TOOL_002] + [
                 f for f in _tool_findings_for_commands(find_commands(kept), path, loc) if f.rule == TOOL_002
             ]
@@ -357,9 +353,7 @@ def check_tool_rules_python(repo_root: Path) -> list[Finding]:
             if not remaining:
                 continue
             for f in _tool_findings_for_commands([remaining], rel, f"line {lineno}"):
-                findings.append(
-                    Finding(rule=f.rule, path=f.path, line=lineno, message=f.message, fix=f.fix)
-                )
+                findings.append(Finding(rule=f.rule, path=f.path, line=lineno, message=f.message, fix=f.fix))
     return findings
 
 
@@ -371,9 +365,7 @@ def _truthy(value: YamlValue) -> bool:
     return False
 
 
-def _iter_uses_with(
-    doc: dict[str, YamlValue], *, is_composite: bool
-) -> list[UsesStep]:
+def _iter_uses_with(doc: dict[str, YamlValue], *, is_composite: bool) -> list[UsesStep]:
     out: list[UsesStep] = []
     if is_composite:
         runs = doc.get("runs")
@@ -388,9 +380,7 @@ def _iter_uses_with(
                 uses = step.get("uses")
                 if isinstance(uses, str):
                     with_ = step.get("with")
-                    out.append(
-                        UsesStep(uses, f"jobs.{job_id}.steps[{i}]", with_ if isinstance(with_, dict) else {})
-                    )
+                    out.append(UsesStep(uses, f"jobs.{job_id}.steps[{i}]", with_ if isinstance(with_, dict) else {}))
     return out
 
 
@@ -487,9 +477,8 @@ def check_cache_009(ci: CiToml, repo_root: Path) -> list[Finding]:  # noqa: C901
                         Finding(
                             rule="CACHE-009",
                             path=path,
-                            message=f"{loc}: setup-soldr input '{key}' = {actual!r}, expected "
-                            f"'{expected}'",
-                            fix=f'set \'{key}: "{expected}"\' in {loc}\'s with: block',
+                            message=f"{loc}: setup-soldr input '{key}' = {actual!r}, expected '{expected}'",
+                            fix=f"set '{key}: \"{expected}\"' in {loc}'s with: block",
                         )
                     )
             for key, val in with_.items():
@@ -500,8 +489,7 @@ def check_cache_009(ci: CiToml, repo_root: Path) -> list[Finding]:  # noqa: C901
                             Finding(
                                 rule="CACHE-009",
                                 path=path,
-                                message=f"{loc}: input '{key}' = {val!r} enables retired cache "
-                                f"family '{retired}'",
+                                message=f"{loc}: input '{key}' = {val!r} enables retired cache family '{retired}'",
                                 fix=f"remove or disable '{key}' in {loc}'s with: block; the "
                                 f"'{retired}' cache family is retired (ci.toml [cache].retired)",
                             )
@@ -658,14 +646,16 @@ def _job_effective_commands(job: dict[str, YamlValue], repo_root: Path) -> list[
     return _follow_ci_scripts(commands, repo_root)
 
 
-_LINUX_POOL_LABELS: frozenset[str] = frozenset({
-    "forge-pool",
-    "forge-quick",
-    "dell",
-    "linux",
-    "linux-x64",
-    "linux-arm64",
-})
+_LINUX_POOL_LABELS: frozenset[str] = frozenset(
+    {
+        "forge-pool",
+        "forge-quick",
+        "dell",
+        "linux",
+        "linux-x64",
+        "linux-arm64",
+    }
+)
 _NON_LINUX_HINT_RE = re.compile(r"(?:^|[^a-z0-9])(?:macos|windows|darwin|win32)(?:[^a-z0-9]|$)")
 _NEEDS_RUNS_ON_RE = re.compile(r"\bneeds\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_-]*(?:runs[_-]on|pool|runner)\b")
 _FROM_JSON_POOL_RE = re.compile(
@@ -721,7 +711,6 @@ def check_rust_002(repo_root: Path) -> list[Finding]:  # noqa: C901
     dylint_jobs: list[WorkflowJob] = []
 
     for wj in _iter_workflow_jobs(repo_root):
-
         path = wj.path
 
         job_id = wj.job_id
@@ -1043,7 +1032,8 @@ def check_gen_004(repo_root: Path, ci: CiToml | None = None) -> list[Finding]:  
                 Finding(
                     rule="GEN-004",
                     path=fast_path,
-                    message=f"{names} does not invoke {missing_desc}" if len(lint_jobs) == 1
+                    message=f"{names} does not invoke {missing_desc}"
+                    if len(lint_jobs) == 1
                     else f"no job of {names} invokes {missing_desc}",
                     fix=f"add {missing_desc} to the run: steps of {names} (directly, or via a 'ci/*.py' "
                     "script it calls); a repo whose local gate replays jobs.fast under bosn runs them in "
@@ -1143,9 +1133,7 @@ def check_tool_003_workflows(repo_root: Path) -> list[Finding]:  # noqa: C901
                 if not isinstance(run_text, str):
                     continue
                 skip = job_no_sync or _env_no_sync(step.get("env"))
-                findings.extend(
-                    _tool_003_findings_for_run(run_text, wf.path, f"jobs.{job_id}.steps[{i}]", skip=skip)
-                )
+                findings.extend(_tool_003_findings_for_run(run_text, wf.path, f"jobs.{job_id}.steps[{i}]", skip=skip))
 
     for act in load_composite_actions(repo_root):
         if act.status != LoadStatus.OK:

@@ -395,7 +395,9 @@ def _select_run(  # noqa: C901
 def _check_jobs(api: _Api, req: ReuseRequest, runs: list[RunEvidence]) -> tuple[JobEvidence, ...]:  # noqa: C901
     by_name: dict[str, list[JobEvidence]] = {}
     for run in runs:
-        for raw in _paged(api, f"/repos/{req.repo}/actions/runs/{run.run_id}/jobs?filter=latest", "jobs", "too-many-jobs"):
+        for raw in _paged(
+            api, f"/repos/{req.repo}/actions/runs/{run.run_id}/jobs?filter=latest", "jobs", "too-many-jobs"
+        ):
             job = _as_dict(raw)
             name = _str(job.get("name"))
             job_id = _int(job.get("id"))
@@ -431,9 +433,7 @@ def _check_jobs(api: _Api, req: ReuseRequest, runs: list[RunEvidence]) -> tuple[
             # design, so the generic `required-job-not-success` sent the
             # reader hunting in the test suite instead of at the duplicate
             # name. Still fail-closed -- this is the same refusal, named.
-            detail = ", ".join(
-                f"id {j.job_id} concluded '{j.conclusion}'" for j in matches
-            )
+            detail = ", ".join(f"id {j.job_id} concluded '{j.conclusion}'" for j in matches)
             raise _Stop(
                 "ambiguous-required-job",
                 f"required job name '{name}' matches {len(matches)} different jobs in the proving "
@@ -553,10 +553,7 @@ def _decide(req: ReuseRequest, api: _Api | None) -> ReuseDecision:
         return ReuseDecision(
             req, False, stop.reason, stop.detail, pr, head_sha, tree, tuple(evidence), (), api.calls - start
         )
-    detail = (
-        f"{proof}; "
-        f"{len(jobs)} required job(s) green in run(s) {', '.join(str(r.run_id) for r in evidence)}"
-    )
+    detail = f"{proof}; {len(jobs)} required job(s) green in run(s) {', '.join(str(r.run_id) for r in evidence)}"
     return ReuseDecision(
         req, True, VERIFIED, detail, pr, head_sha, tree, tuple(evidence), jobs, api.calls - start, proving_sha
     )
@@ -812,14 +809,21 @@ def run_report(
                 break
             page += 1
     except _Stop as stop:
-        return ReuseReport(template.repo, workflow, since, until, min_runs, (), api.calls, f"{stop.reason}: {stop.detail}")
+        return ReuseReport(
+            template.repo, workflow, since, until, min_runs, (), api.calls, f"{stop.reason}: {stop.detail}"
+        )
 
     rows: list[ReportRow] = []
     for run in runs[:limit]:
         run_id = _int(run.get("id"))
         sha = _str(run.get("head_sha"))
         created_at = parse_time(run.get("created_at"))
-        if run_id is None or sha is None or created_at is None or _str(run.get("head_branch")) != template.default_branch:
+        if (
+            run_id is None
+            or sha is None
+            or created_at is None
+            or _str(run.get("head_branch")) != template.default_branch
+        ):
             continue
         req = replace(template, sha=sha, now=created_at, mode="shadow")
         decision = _decide(req, api)
@@ -870,7 +874,9 @@ def report_to_json_dict(report: ReuseReport) -> dict[str, JsonValue]:
         "would_reuse": would,
         "reuse_rate": round(would / report.decisive, 4) if report.decisive else 0.0,
         "safe_skip": report.count("safe-skip"),
-        "false_reuse_candidates": [r.run_url or str(r.run_id) for r in report.rows if r.outcome == "false-reuse-candidate"],
+        "false_reuse_candidates": [
+            r.run_url or str(r.run_id) for r in report.rows if r.outcome == "false-reuse-candidate"
+        ],
         "accepted_flaky": [r.run_url or str(r.run_id) for r in report.rows if r.outcome == "accepted-flaky"],
         "no_signal": report.count("no-signal"),
         "must_run_reasons": reasons,

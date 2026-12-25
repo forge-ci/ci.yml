@@ -17,15 +17,14 @@ import argparse
 import json
 import os
 import re
-import sys
 import subprocess
+import sys
 import time
-from datetime import datetime, timezone
 from dataclasses import dataclass, replace
+from datetime import datetime, timezone
 from pathlib import Path
 
-from ci_lint.python_attestation import require_python_attestation
-from ci_lint.hosted_attestations import job_decisions as _job_decisions, trust_input
+from ci_lint.act_static import check_act_002, check_act_003
 from ci_lint.attestations import DEFINITION_FILE, VALID, Definition
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import output_name as attestation_output_name
@@ -33,36 +32,22 @@ from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Status
 from ci_lint.first_pass import DEFAULT_MIN_PRS, DEFAULT_TARGET, collect, render_text
-from ci_lint.github_api import GitHubApiError, default_fetch, default_fetch_status
-from ci_lint.merge_queue_trust import decide_merge_group, merge_group_event
 from ci_lint.gate_bare_tools import check_no_bare_rust
 from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes
+from ci_lint.gate_publish import publish
 from ci_lint.gate_push_prooft import check_push_prooft
-from ci_lint.remote_only import check_gate_012
-from ci_lint.act_static import check_act_002, check_act_003
-from ci_lint.rules.cpp_ctest import check_cpp_001
-from ci_lint.rules.host_sweeps import check_gen_030
-from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
-from ci_lint.rules.pkg_sdist_pax import check_pkg_012
-from ci_lint.rules.pool_select_policy import check_gen_034
-from ci_lint.rules.release_forge_cache import check_rel_012
-from ci_lint.rules.release_sdist_gate import check_rel_011
-from ci_lint.rules.version_published import check_rel_014
-from ci_lint.schema import load_ci_toml
-from ci_lint.rules.script_tests import check_gate_018
-from ci_lint.rules.swatinem_ban import check_cache_025
-from ci_lint.rules.tools import CI_SCRIPT_RE
 from ci_lint.gate_trust import TrustDecision, TrustInput
 from ci_lint.gate_trust import decide as decide_trust
+from ci_lint.github_api import GitHubApiError, default_fetch, default_fetch_status
+from ci_lint.hosted_attestations import job_decisions as _job_decisions
+from ci_lint.hosted_attestations import trust_input
 from ci_lint.lane_cache import ToolVersions, lane_key, lookup, run_audit, simulate, tree_entries, tree_file
-from ci_lint.workflow_replay_runtime import query_execution_pins
-from ci_lint.gate_publish import publish
 from ci_lint.local_gate import (
+    WIP_PUSH_ENV,
     GateConfig,
     GitError,
-    _git,
     VerifyOutcome,
-    WIP_PUSH_ENV,
+    _git,
     check_gate_static,
     check_push,
     default_launcher,
@@ -73,6 +58,22 @@ from ci_lint.local_gate import (
     tampered_attestation_problems,
     verify,
 )
+from ci_lint.merge_queue_trust import decide_merge_group, merge_group_event
+from ci_lint.python_attestation import require_python_attestation
+from ci_lint.remote_only import check_gate_012
+from ci_lint.rules.cpp_ctest import check_cpp_001
+from ci_lint.rules.host_sweeps import check_gen_030
+from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
+from ci_lint.rules.pkg_sdist_pax import check_pkg_012
+from ci_lint.rules.pool_select_policy import check_gen_034
+from ci_lint.rules.release_forge_cache import check_rel_012
+from ci_lint.rules.release_sdist_gate import check_rel_011
+from ci_lint.rules.script_tests import check_gate_018
+from ci_lint.rules.swatinem_ban import check_cache_025
+from ci_lint.rules.tools import CI_SCRIPT_RE
+from ci_lint.rules.version_published import check_rel_014
+from ci_lint.schema import load_ci_toml
+from ci_lint.workflow_replay_runtime import query_execution_pins
 
 
 def _config(repo: Path, command: str) -> GateConfig | None:
@@ -104,8 +105,10 @@ REMOTE_TOOL_ENV = "CI_LINT_GATE_REMOTE_TOOL"
 _REMOTE_OFF = {"", "0", "off", "local", "false", "no"}
 # The hook probes `local-gate run --help` for this marker before a remote
 # run, so keep REMOTE_ENV in it (ci.yml#580).
-REMOTE_HELP = (f"{REMOTE_ENV}=<host> delegates the run to that fleet host through forge-ci/gh-runner's "
-               f"scripts/remote-gate.py ({REMOTE_TOOL_ENV} overrides the tool path)")
+REMOTE_HELP = (
+    f"{REMOTE_ENV}=<host> delegates the run to that fleet host through forge-ci/gh-runner's "
+    f"scripts/remote-gate.py ({REMOTE_TOOL_ENV} overrides the tool path)"
+)
 _REMOTE_TOOL = Path("gh-runner") / "scripts" / "remote-gate.py"
 
 
@@ -152,26 +155,36 @@ def _run_remote(repo: Path, host: str, args: argparse.Namespace) -> int:
     local branch to the attested head it returns (gh-runner#344)."""
     flags = [name for name in ("no_stamp", "force", "no_cache", "serial_heavy") if getattr(args, name)]
     if flags:
-        print(f"ci-lint local-gate run: {REMOTE_ENV}={host} does not support "
-              + ", ".join("--" + f.replace("_", "-") for f in flags)
-              + f"; unset {REMOTE_ENV} to run locally", file=sys.stderr)
+        print(
+            f"ci-lint local-gate run: {REMOTE_ENV}={host} does not support "
+            + ", ".join("--" + f.replace("_", "-") for f in flags)
+            + f"; unset {REMOTE_ENV} to run locally",
+            file=sys.stderr,
+        )
         return 2
     tool = _remote_tool(repo)
     if tool is None:
         explicit = os.environ.get(REMOTE_TOOL_ENV, "").strip()
-        why = f"{REMOTE_TOOL_ENV}={explicit} is not a file" if explicit else "none found at:\n" + "\n".join(
-            f"    {c}" for c in _remote_tool_candidates(repo))
-        print(f"ci-lint local-gate run: {REMOTE_ENV}={host} needs forge-ci/gh-runner's "
-              f"scripts/remote-gate.py; {why}\n"
-              f"  fix: export {REMOTE_TOOL_ENV}=/path/to/gh-runner/scripts/remote-gate.py\n"
-              "  or:  git clone https://github.com/forge-ci/gh-runner ~/.local/share/forge-ci/gh-runner\n"
-              f"  (not running the gate locally; unset {REMOTE_ENV} for a local run)", file=sys.stderr)
+        why = (
+            f"{REMOTE_TOOL_ENV}={explicit} is not a file"
+            if explicit
+            else "none found at:\n" + "\n".join(f"    {c}" for c in _remote_tool_candidates(repo))
+        )
+        print(
+            f"ci-lint local-gate run: {REMOTE_ENV}={host} needs forge-ci/gh-runner's "
+            f"scripts/remote-gate.py; {why}\n"
+            f"  fix: export {REMOTE_TOOL_ENV}=/path/to/gh-runner/scripts/remote-gate.py\n"
+            "  or:  git clone https://github.com/forge-ci/gh-runner ~/.local/share/forge-ci/gh-runner\n"
+            f"  (not running the gate locally; unset {REMOTE_ENV} for a local run)",
+            file=sys.stderr,
+        )
         return 2
     env = {k: v for k, v in os.environ.items() if k not in (REMOTE_ENV, REMOTE_TOOL_ENV)}
     print(f"ci-lint local-gate run: delegating to {host} via {tool}", file=sys.stderr, flush=True)
     try:
-        result = subprocess.run(["uv", "run", "--no-project", "python", str(tool), host, str(repo)],
-                                env=env, check=False)
+        result = subprocess.run(
+            ["uv", "run", "--no-project", "python", str(tool), host, str(repo)], env=env, check=False
+        )
     except OSError as err:
         print(f"ci-lint local-gate run: cannot start remote-gate: {err}", file=sys.stderr)
         return 2
@@ -186,8 +199,14 @@ def _cmd_run(args: argparse.Namespace) -> int:
     host = os.environ.get(REMOTE_ENV, "").strip()
     if host.lower() not in _REMOTE_OFF:
         return _run_remote(repo, host, args)
-    outcome = run_gate(repo, config, stamp=not args.no_stamp, force=args.force,
-                       use_cache=not args.no_cache, serial_heavy=args.serial_heavy)
+    outcome = run_gate(
+        repo,
+        config,
+        stamp=not args.no_stamp,
+        force=args.force,
+        use_cache=not args.no_cache,
+        serial_heavy=args.serial_heavy,
+    )
     print(outcome.message, file=sys.stderr if outcome.exit_code else sys.stdout)
     return outcome.exit_code
 
@@ -220,25 +239,29 @@ def _pr_base_config(repo: Path, config: GateConfig, base_sha: str | None) -> _Ba
         _git(repo, "cat-file", "-e", f"{base_sha}^{{commit}}")
     except GitError:
         return _BasePolicyResult(
-            error=VerifyOutcome(2, False, "base-unavailable",
-                                "[GATE-003] PR base commit is unavailable; fetch full history")
+            error=VerifyOutcome(
+                2, False, "base-unavailable", "[GATE-003] PR base commit is unavailable; fetch full history"
+            )
         )
     base_policy = load_gate_config_at(repo, base_sha)
     if base_policy.findings:
         return _BasePolicyResult(
-            error=VerifyOutcome(2, False, "invalid-base-policy",
-                                "\n".join(finding.render() for finding in base_policy.findings))
+            error=VerifyOutcome(
+                2, False, "invalid-base-policy", "\n".join(finding.render() for finding in base_policy.findings)
+            )
         )
     # Initial enrollment can have no base declaration. Once adopted, a
     # head cannot weaken mode or exemptions; the base owns both policies.
     return _BasePolicyResult(config=base_policy.config or config)
 
 
-def _verify_policy(repo: Path, config: GateConfig, inp: TrustInput, *,
-                   author: str | None, local_replay: bool) -> VerifyOutcome:
+def _verify_policy(
+    repo: Path, config: GateConfig, inp: TrustInput, *, author: str | None, local_replay: bool
+) -> VerifyOutcome:
     if local_replay:
-        return VerifyOutcome(0, False, "local-replay",
-                             "[GATE-003] local workflow replay: run checks before creating attestation")
+        return VerifyOutcome(
+            0, False, "local-replay", "[GATE-003] local workflow replay: run checks before creating attestation"
+        )
     is_pr = inp.event in ("pull_request", "pull_request_target")
     if is_pr:
         resolved = _pr_base_config(repo, config, inp.base_sha)
@@ -279,8 +302,9 @@ def _validate_base_commit(repo: Path, base_sha: str | None) -> VerifyOutcome | N
     try:
         _git(repo, "cat-file", "-e", f"{base_sha}^{{commit}}")
     except GitError:
-        return VerifyOutcome(2, False, "base-unavailable",
-                             "[GATE-003] PR base commit is unavailable; fetch full history")
+        return VerifyOutcome(
+            2, False, "base-unavailable", "[GATE-003] PR base commit is unavailable; fetch full history"
+        )
     return None
 
 
@@ -289,8 +313,9 @@ def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definitio
     ages = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
     commit = verify_attestations(repo, inp.head_sha, definition, max_age_hours=ages)
     if commit.malformed:
-        return VerifyOutcome(1, False, "tampered",
-                             f"[GATE-003] {inp.head_sha[:12]} rejected: {'; '.join(commit.malformed)}")
+        return VerifyOutcome(
+            1, False, "tampered", f"[GATE-003] {inp.head_sha[:12]} rejected: {'; '.join(commit.malformed)}"
+        )
     valid_gates = tuple(status.gate for status in commit.statuses if status.state == VALID)
     if valid_gates:
         if inp.head_repo and inp.head_repo == inp.base_repo:
@@ -298,28 +323,36 @@ def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definitio
             if notice is not None:
                 return VerifyOutcome(0, False, "python-lint-unattested", notice)
         return VerifyOutcome(
-            0, True, "attested",
+            0,
+            True,
+            "attested",
             f"[GATE-003] {inp.head_sha[:12]} attested: Ci-Attestation valid for {', '.join(valid_gates)}",
         )
     state = commit.errors[0].state if commit.errors else "missing"
     return VerifyOutcome(
-        0, False, state,
+        0,
+        False,
+        state,
         f"[GATE-003] {inp.head_sha[:12]} not attested ({state}): no valid Ci-Attestation trailer; CI will run the checks",
     )
 
 
 def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local_replay: bool) -> VerifyOutcome:
     if local_replay:
-        return VerifyOutcome(0, False, "local-replay",
-                             "[GATE-003] local workflow replay: run checks before creating attestation")
+        return VerifyOutcome(
+            0, False, "local-replay", "[GATE-003] local workflow replay: run checks before creating attestation"
+        )
     if inp.event not in ("pull_request", "pull_request_target"):
-        return VerifyOutcome(0, False, "not-applicable",
-                             f"[GATE-003] event '{inp.event}' is not a pull request; nothing to verify")
+        return VerifyOutcome(
+            0, False, "not-applicable", f"[GATE-003] event '{inp.event}' is not a pull request; nothing to verify"
+        )
     tampered = tampered_attestation_problems(repo, inp.head_sha)
     if tampered:
         detail = "; ".join(tampered)
         return VerifyOutcome(
-            1, False, "tampered",
+            1,
+            False,
+            "tampered",
             f"[GATE-003] {inp.head_sha[:12]} rejected: malformed or tampered Ci-Attestation trailer ({detail})",
         )
     base_err = _validate_base_commit(repo, inp.base_sha)
@@ -328,19 +361,23 @@ def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local
     assert inp.base_sha is not None
     base_policy = load_gate_config_at(repo, inp.base_sha)
     if base_policy.findings:
-        return VerifyOutcome(2, False, "invalid-base-policy",
-                             "\n".join(finding.render() for finding in base_policy.findings))
+        return VerifyOutcome(
+            2, False, "invalid-base-policy", "\n".join(finding.render() for finding in base_policy.findings)
+        )
     if base_policy.config is not None:
         return _verify_policy(repo, base_policy.config, inp, author=author, local_replay=local_replay)
     att_loaded = load_attestation_definition(repo, rev=inp.base_sha, lanes=None)
     if att_loaded is None or att_loaded.definition is None:
         return VerifyOutcome(
-            0, False, "missing",
+            0,
+            False,
+            "missing",
             f"[GATE-003] {inp.head_sha[:12]} not attested (no {DEFINITION_FILE} on base {inp.base_sha[:12]})",
         )
     if att_loaded.findings:
-        return VerifyOutcome(2, False, "invalid-base-policy",
-                             "\n".join(finding.render() for finding in att_loaded.findings))
+        return VerifyOutcome(
+            2, False, "invalid-base-policy", "\n".join(finding.render() for finding in att_loaded.findings)
+        )
     return _verify_standalone_commit(repo, inp, att_loaded.definition)
 
 
@@ -365,8 +402,16 @@ def _verify_context(args: argparse.Namespace, payload: dict[str, JsonValue]) -> 
     return _VerifyContext(event=event, sha=sha, author=author, candidate_base=candidate_base)
 
 
-def _append_trust_outputs(repo: Path, outcome: VerifyOutcome, event: str, payload: dict[str, JsonValue],
-                          policy_input: TrustInput, lines: list[str], *, local_replay: bool) -> None:
+def _append_trust_outputs(
+    repo: Path,
+    outcome: VerifyOutcome,
+    event: str,
+    payload: dict[str, JsonValue],
+    policy_input: TrustInput,
+    lines: list[str],
+    *,
+    local_replay: bool,
+) -> None:
     outcome_trust = _trust_decision(repo, event, payload, policy_input, local_replay=local_replay)
     decision, trust_inp = outcome_trust.decision, outcome_trust.input
     print(decision.render())
@@ -436,24 +481,34 @@ class _TrustOutcome:
     input: TrustInput  # the head the per-job GATE-010 decisions judge
 
 
-def _trust_decision(repo: Path, event: str, payload: dict[str, JsonValue], inp: TrustInput, *,
-                    local_replay: bool) -> _TrustOutcome:
+def _trust_decision(
+    repo: Path, event: str, payload: dict[str, JsonValue], inp: TrustInput, *, local_replay: bool
+) -> _TrustOutcome:
     if local_replay:
-        return _TrustOutcome(TrustDecision(False, False, "local-replay", "local execution never reuses a commit attestation"), inp)
+        return _TrustOutcome(
+            TrustDecision(False, False, "local-replay", "local execution never reuses a commit attestation"), inp
+        )
     if event == "merge_group":
         # #419: reuse only a single-PR, tree-identical, attested queue entry.
         group = decide_merge_group(
-            repo, event, merge_group_event(payload, os.environ.get("GITHUB_REPOSITORY")),
-            fetch=default_fetch_status, token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "")
+            repo,
+            event,
+            merge_group_event(payload, os.environ.get("GITHUB_REPOSITORY")),
+            fetch=default_fetch_status,
+            token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "",
+        )
         return _TrustOutcome(group.decision, group.pr_input or inp)
     return _TrustOutcome(decide_trust(repo, inp), inp)
 
 
 def _trust_input(args: argparse.Namespace, payload: dict[str, JsonValue], event: str, sha: str) -> TrustInput:
     inp = trust_input(payload, event, sha)
-    return replace(inp, base_sha=args.base_sha or inp.base_sha,
-                   author_association=args.author_association or inp.author_association,
-                   labels=tuple(args.label) if args.label else inp.labels)
+    return replace(
+        inp,
+        base_sha=args.base_sha or inp.base_sha,
+        author_association=args.author_association or inp.author_association,
+        labels=tuple(args.label) if args.label else inp.labels,
+    )
 
 
 def _cmd_lanes(args: argparse.Namespace) -> int:
@@ -482,8 +537,10 @@ def _cmd_lanes(args: argparse.Namespace) -> int:
         return 1 if audit.excluded_reads else 0
     if args.simulate:
         for sim in simulate(repo, config.lanes, config.run, config.source, commits=args.simulate):
-            print(f"{sim.lane:10} reusable {sim.reusable}/{sim.commits} ({sim.rate:.0%})  most often forced by: "
-                  + (", ".join(sim.top_triggers) or "-"))
+            print(
+                f"{sim.lane:10} reusable {sim.reusable}/{sim.commits} ({sim.rate:.0%})  most often forced by: "
+                + (", ".join(sim.top_triggers) or "-")
+            )
         return 0
     return _show_lane_cache(repo, config)
 
@@ -499,8 +556,15 @@ def _show_lane_cache(repo: Path, config: GateConfig) -> int:
         return 2
     for lane in config.lanes:
         query = config.replay.provider_query if config.replay else ()
-        key = lane_key(entries, lane, gate_run=(*config.run, *query), gate_source=config.source,
-                       versions=versions, provider=pins, ci_toml=ci_toml)
+        key = lane_key(
+            entries,
+            lane,
+            gate_run=(*config.run, *query),
+            gate_source=config.source,
+            versions=versions,
+            provider=pins,
+            ci_toml=ci_toml,
+        )
         hit = lookup(repo, lane, key.key)
         state = f"HIT (passed {hit.age_hours(time.time()):.1f} h ago in {hit.secs}s)" if hit else "miss"
         tools = ", ".join(f"{t.tool}={t.version}" for t in key.tools) or "none declared"
@@ -510,28 +574,45 @@ def _show_lane_cache(repo: Path, config: GateConfig) -> int:
 
 def _cmd_check_push(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
-    push = check_push(repo, sys.stdin.read(), wip_reason=os.environ.get(WIP_PUSH_ENV),
-                      remote=args.hook_args[0] if args.hook_args else None)
+    push = check_push(
+        repo,
+        sys.stdin.read(),
+        wip_reason=os.environ.get(WIP_PUSH_ENV),
+        remote=args.hook_args[0] if args.hook_args else None,
+    )
     code, problems = push.exit_code, push.problems
     for head in push.wip:
-        print(f"ci-lint local-gate: WIP push of an unattested head ({WIP_PUSH_ENV}="
-              f"{os.environ[WIP_PUSH_ENV].strip()!r}): {head}", file=sys.stderr)
+        print(
+            f"ci-lint local-gate: WIP push of an unattested head ({WIP_PUSH_ENV}="
+            f"{os.environ[WIP_PUSH_ENV].strip()!r}): {head}",
+            file=sys.stderr,
+        )
     if push.mode_defaulted:
-        print("ci-lint local-gate: notice: this repository's gate policy sets no `mode`, so it defaults to "
-              "shadow and this hook only warns about unattested heads (client-side attestation is optional)",
-              file=sys.stderr)
+        print(
+            "ci-lint local-gate: notice: this repository's gate policy sets no `mode`, so it defaults to "
+            "shadow and this hook only warns about unattested heads (client-side attestation is optional)",
+            file=sys.stderr,
+        )
     for head in push.shadow:
-        print(f"ci-lint local-gate: warning: unattested head pushed (mode = shadow; hosted CI runs the "
-              f"full suite): {head}", file=sys.stderr)
+        print(
+            f"ci-lint local-gate: warning: unattested head pushed (mode = shadow; hosted CI runs the "
+            f"full suite): {head}",
+            file=sys.stderr,
+        )
     for head in push.inert:
-        print(f"ci-lint local-gate: unattested head needs no gate (the gate would execute nothing here; "
-              f"hosted CI still runs the full suite): {head}", file=sys.stderr)
+        print(
+            f"ci-lint local-gate: unattested head needs no gate (the gate would execute nothing here; "
+            f"hosted CI still runs the full suite): {head}",
+            file=sys.stderr,
+        )
     if code:
         print("ci-lint local-gate: push refused (GATE-003):", file=sys.stderr)
         for problem in problems:
             print(f"  {problem}", file=sys.stderr)
-        print("  fix: resolve the invalid gate policy or tampered/expired attestation trailer, then push again",
-              file=sys.stderr)
+        print(
+            "  fix: resolve the invalid gate policy or tampered/expired attestation trailer, then push again",
+            file=sys.stderr,
+        )
     return code
 
 
@@ -546,19 +627,32 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     loaded = load_gate_config(repo)
     config, findings = loaded.config, loaded.findings
     if config is None and not findings:
-        print("ci-lint local-gate lint: no local gate declared (ci.toml [local.gate] or local-gate.toml [gate])", file=sys.stderr)
+        print(
+            "ci-lint local-gate lint: no local gate declared (ci.toml [local.gate] or local-gate.toml [gate])",
+            file=sys.stderr,
+        )
         return 1
     if config is not None:
-        findings = findings + check_gate_static(config, repo) + check_no_bare_rust(repo, config.run) + check_gate_012(repo)
+        findings = (
+            findings + check_gate_static(config, repo) + check_no_bare_rust(repo, config.run) + check_gate_012(repo)
+        )
         findings = findings + check_cache_025(repo)
         findings = findings + check_act_002(repo, (config.run, *(lane.run for lane in config.lanes)))
         findings = findings + check_act_003(repo)
-        findings = findings + check_gate_016(repo, config.run, config.lanes, gate_replay_jobs(config.replay),
-                                                  gate_replay_lanes(config.replay),
-                                                  full_run=config.full_run is not None)
+        findings = findings + check_gate_016(
+            repo,
+            config.run,
+            config.lanes,
+            gate_replay_jobs(config.replay),
+            gate_replay_lanes(config.replay),
+            full_run=config.full_run is not None,
+        )
         findings = findings + check_push_prooft(repo)
         gate_scripts = tuple(
-            tok for argv in (config.run, *(lane.run for lane in config.lanes)) for tok in argv if CI_SCRIPT_RE.match(tok)
+            tok
+            for argv in (config.run, *(lane.run for lane in config.lanes))
+            for tok in argv
+            if CI_SCRIPT_RE.match(tok)
         )
         findings = findings + check_cpp_001(repo, extra_scripts=gate_scripts)
         findings = findings + check_gen_030(repo)
@@ -591,8 +685,16 @@ def _cmd_first_pass(args: argparse.Namespace) -> int:
     if since.tzinfo is None:
         since = since.replace(tzinfo=timezone.utc)
     try:
-        report = collect(args.slug, args.workflow, since, default_fetch, token, target=args.target, min_prs=args.min_prs,
-                         limit=args.limit)
+        report = collect(
+            args.slug,
+            args.workflow,
+            since,
+            default_fetch,
+            token,
+            target=args.target,
+            min_prs=args.min_prs,
+            limit=args.limit,
+        )
     except GitHubApiError as exc:
         print(f"ci-lint local-gate first-pass: {exc}", file=sys.stderr)
         return 2
@@ -604,14 +706,16 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     p = sub.add_parser("local-gate", help="local gate first: run, attest, verify, hook (GATE-001..004, ci.yml#166)")
     lg = p.add_subparsers(dest="local_gate_command", required=True)
 
-    run = lg.add_parser("run", help="run the declared gate and stamp HEAD with a tree-bound Local-Gate trailer",
-                       description=REMOTE_HELP)
+    run = lg.add_parser(
+        "run", help="run the declared gate and stamp HEAD with a tree-bound Local-Gate trailer", description=REMOTE_HELP
+    )
     run.add_argument("--repo", default=".")
     run.add_argument("--no-stamp", action="store_true", help="run only; do not amend HEAD")
     run.add_argument("--force", action="store_true", help="run even when HEAD is already attested")
     run.add_argument("--no-cache", action="store_true", help="GATE-007: run every lane, ignoring cached passes")
-    run.add_argument("--serial-heavy", action="store_true",
-                     help="run heavy lane groups sequentially; requires declared lanes")
+    run.add_argument(
+        "--serial-heavy", action="store_true", help="run heavy lane groups sequentially; requires declared lanes"
+    )
     run.set_defaults(func=_cmd_run)
 
     push = lg.add_parser("push", help="validate and publish an exact stamped head; updates its existing PR")
@@ -626,10 +730,15 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     ver.add_argument("--event", help="event name (default: GITHUB_EVENT_NAME)")
     ver.add_argument("--author", help="PR author login (default: from the event payload)")
     ver.add_argument("--github-output", action="store_true", help="append attested=/state= to $GITHUB_OUTPUT")
-    ver.add_argument("--trust", action="store_true",
-                     help="GATE-008: also decide whether the attested head may skip [gate.trust].skip jobs "
-                     "(outputs trusted / would_trust / trust_reason)")
-    ver.add_argument("--base-sha", help="PR base commit (default: from GITHUB_EVENT_PATH); its declaration is the policy")
+    ver.add_argument(
+        "--trust",
+        action="store_true",
+        help="GATE-008: also decide whether the attested head may skip [gate.trust].skip jobs "
+        "(outputs trusted / would_trust / trust_reason)",
+    )
+    ver.add_argument(
+        "--base-sha", help="PR base commit (default: from GITHUB_EVENT_PATH); its declaration is the policy"
+    )
     ver.add_argument("--author-association", help="PR author association (default: from GITHUB_EVENT_PATH)")
     ver.add_argument("--label", action="append", help="PR label (repeatable; default: from GITHUB_EVENT_PATH)")
     ver.set_defaults(func=_cmd_verify)
@@ -642,9 +751,12 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     def add_install_args(parser: argparse.ArgumentParser) -> None:
         parser.add_argument("--repo", default=".")
         parser.add_argument("--launcher", help="command that runs ci-lint (default: this interpreter + this checkout)")
-        parser.add_argument("--force", action="store_true",
-                            help="replace an edited or custom pre-push hook (kept as pre-push.pre-ci-lint); "
-                                 "an unedited ci-lint hook is always refreshed")
+        parser.add_argument(
+            "--force",
+            action="store_true",
+            help="replace an edited or custom pre-push hook (kept as pre-push.pre-ci-lint); "
+            "an unedited ci-lint hook is always refreshed",
+        )
         parser.set_defaults(func=_cmd_install_hook)
 
     add_install_args(lg.add_parser("install-hook", help="install or refresh the pre-push hook"))
@@ -653,10 +765,15 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
 
     lanes = lg.add_parser("lanes", help="GATE-007: each lane's cache key and hit/miss for HEAD")
     lanes.add_argument("--repo", default=".")
-    lanes.add_argument("--simulate", type=int, metavar="N",
-                       help="replay the last N first-parent commits: how often would each lane's inputs be unchanged?")
-    lanes.add_argument("--audit", metavar="LANE",
-                       help="run LANE under strace and fail if it reads a file its exclusions drop (Linux)")
+    lanes.add_argument(
+        "--simulate",
+        type=int,
+        metavar="N",
+        help="replay the last N first-parent commits: how often would each lane's inputs be unchanged?",
+    )
+    lanes.add_argument(
+        "--audit", metavar="LANE", help="run LANE under strace and fail if it reads a file its exclusions drop (Linux)"
+    )
     lanes.set_defaults(func=_cmd_lanes)
 
     lint = lg.add_parser("lint", help="static GATE-001/002 for a repository with or without ci.toml")
@@ -665,10 +782,17 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
 
     fp = lg.add_parser("first-pass", help="live first-push pass rate of merged PRs (GATE-004)")
     fp.add_argument("--slug", required=True, help="owner/name")
-    fp.add_argument("--workflow", default="ci.yml",
-                    help="workflow file name (default: ci.yml); only PRs with a pull_request run of it are sampled")
-    fp.add_argument("--limit", type=int, default=0,
-                    help="keep only the newest N merged PRs (default 0: all, paginated); the total is always printed")
+    fp.add_argument(
+        "--workflow",
+        default="ci.yml",
+        help="workflow file name (default: ci.yml); only PRs with a pull_request run of it are sampled",
+    )
+    fp.add_argument(
+        "--limit",
+        type=int,
+        default=0,
+        help="keep only the newest N merged PRs (default 0: all, paginated); the total is always printed",
+    )
     fp.add_argument("--since", required=True, help="ISO date/time; PRs merged at or after it")
     fp.add_argument("--target", type=float, default=DEFAULT_TARGET)
     fp.add_argument("--min-prs", type=int, default=DEFAULT_MIN_PRS)

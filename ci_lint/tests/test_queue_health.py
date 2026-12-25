@@ -86,9 +86,7 @@ class FakeGitHub:
             return self._jobs(int(match.group(1)))
         if parts.path.endswith("/issues"):
             page = int(query.get("page", "1"))
-            found = [
-                {"number": i.number, "title": i.title, "body": i.body, "state": i.state} for i in self.issues
-            ]
+            found = [{"number": i.number, "title": i.title, "body": i.body, "state": i.state} for i in self.issues]
             return ApiResponse(200, found[(page - 1) * 100 : page * 100], self.remaining, 5000)
         return ApiResponse(200, {"default_branch": "main"}, self.remaining, 5000)
 
@@ -188,7 +186,9 @@ class VerdictTest(unittest.TestCase):
         report = _report(FakeGitHub(history(window_runs=5)))
         self.assertEqual(report.verdict, Verdict.INSUFFICIENT)
         self.assertFalse(report.confirmed)
-        self.assertEqual(plan_issue(report, read_tracked(Api(FakeGitHub([])), "o/r", "merge_group", "ci-health")).kind, "none")
+        self.assertEqual(
+            plan_issue(report, read_tracked(Api(FakeGitHub([])), "o/r", "merge_group", "ci-health")).kind, "none"
+        )
 
     def test_empty_window(self) -> None:
         report = _report(FakeGitHub([]))

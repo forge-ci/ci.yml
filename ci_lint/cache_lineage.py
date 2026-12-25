@@ -35,9 +35,7 @@ from pathlib import Path
 from ci_lint.proc import run_captured
 
 SHA_PREFIX_LEN = 10
-_LABEL = re.compile(
-    r"(?:^|-)m(?P<m>\d+)(?:-c(?P<c>\d+))?-(?P<sha>[0-9a-f]{10})(?:-pr-(?P<pr>\d+))?$"
-)
+_LABEL = re.compile(r"(?:^|-)m(?P<m>\d+)(?:-c(?P<c>\d+))?-(?P<sha>[0-9a-f]{10})(?:-pr-(?P<pr>\d+))?$")
 
 
 @dataclass(frozen=True)
@@ -114,8 +112,9 @@ def parse_key(key: str) -> KeyedEntry | None:
     if match.group("pr") is None:
         lineage = Lineage(main_ordinal=int(match.group("m")), sha=sha)
     else:
-        lineage = Lineage(main_ordinal=int(match.group("m")), sha=sha, pr=int(match.group("pr")),
-                          ordinal=int(match.group("c")))
+        lineage = Lineage(
+            main_ordinal=int(match.group("m")), sha=sha, pr=int(match.group("pr")), ordinal=int(match.group("c"))
+        )
     return KeyedEntry(key=key, family=family, lineage=lineage)
 
 
@@ -156,8 +155,9 @@ class Resolution:
     reason: str
 
 
-def resolve(repo: Path, head: Lineage, keys: list[str], *, family: str,
-            required_shas: frozenset[str] | None = None) -> Resolution:
+def resolve(
+    repo: Path, head: Lineage, keys: list[str], *, family: str, required_shas: frozenset[str] | None = None
+) -> Resolution:
     """The nearest ancestor of `head` among `keys` of `family`. Pre-filter
     by key (ancestor-defining labels), then confirm each candidate with
     `git merge-base --is-ancestor`. `required_shas` (10-hex prefixes)

@@ -86,7 +86,6 @@ FLEET_BURN_RUNS_PER_PAGE = 100
 RULE_WEIGHT = 10
 
 
-
 @dataclass(frozen=True)
 class RepoRef:
     full_name: str
@@ -248,27 +247,27 @@ def check_ci_toml(repo: str, status: int, text: str | None) -> CiTomlCheck:
         return CiTomlCheck(
             None,
             (
-            Finding(
-                rule="FLEET-001",
-                path=subject,
-                status=Status.NEEDS_REVIEW,
-                message="could not read ci.toml (network error)",
-                fix="re-run `ci-lint fleet scan` once the GitHub API is reachable",
-            ),
+                Finding(
+                    rule="FLEET-001",
+                    path=subject,
+                    status=Status.NEEDS_REVIEW,
+                    message="could not read ci.toml (network error)",
+                    fix="re-run `ci-lint fleet scan` once the GitHub API is reachable",
+                ),
             ),
         )
     if status == 404 or text is None:
         return CiTomlCheck(
             None,
             (
-            Finding(
-                rule="FLEET-001",
-                path=subject,
-                message="no ci.toml at the repository root: ci_lint cannot enforce the fleet policy here",
-                fix="adopt ci.toml schema 3: start from examples/rust-pypi-app/ci.toml (or the "
-                "zackees/template-python-rust-cmd reference), keep only this repository's real "
-                "platforms/suites, and run `python3 -m ci_lint precheck --local` until it is clean",
-            ),
+                Finding(
+                    rule="FLEET-001",
+                    path=subject,
+                    message="no ci.toml at the repository root: ci_lint cannot enforce the fleet policy here",
+                    fix="adopt ci.toml schema 3: start from examples/rust-pypi-app/ci.toml (or the "
+                    "zackees/template-python-rust-cmd reference), keep only this repository's real "
+                    "platforms/suites, and run `python3 -m ci_lint precheck --local` until it is clean",
+                ),
             ),
         )
     try:
@@ -277,12 +276,12 @@ def check_ci_toml(repo: str, status: int, text: str | None) -> CiTomlCheck:
         return CiTomlCheck(
             0,
             (
-            Finding(
-                rule="FLEET-001",
-                path="ci.toml",
-                message=f"ci.toml does not parse as TOML: {exc}",
-                fix="fix the TOML syntax, then run `python3 -m ci_lint precheck --local`",
-            ),
+                Finding(
+                    rule="FLEET-001",
+                    path="ci.toml",
+                    message=f"ci.toml does not parse as TOML: {exc}",
+                    fix="fix the TOML syntax, then run `python3 -m ci_lint precheck --local`",
+                ),
             ),
         )
     schema = doc.get("schema")
@@ -290,13 +289,13 @@ def check_ci_toml(repo: str, status: int, text: str | None) -> CiTomlCheck:
         return CiTomlCheck(
             (schema if isinstance(schema, int) else 0),
             (
-            Finding(
-                rule="FLEET-001",
-                path="ci.toml",
-                message=f"ci.toml declares schema = {schema!r}, not 3",
-                fix="migrate ci.toml to schema 3 (docs/ci-toml.md) and set `schema = 3`; the "
-                "schema-1 units/groups layout from proposal.md is superseded",
-            ),
+                Finding(
+                    rule="FLEET-001",
+                    path="ci.toml",
+                    message=f"ci.toml declares schema = {schema!r}, not 3",
+                    fix="migrate ci.toml to schema 3 (docs/ci-toml.md) and set `schema = 3`; the "
+                    "schema-1 units/groups layout from proposal.md is superseded",
+                ),
             ),
         )
     return CiTomlCheck(3, ())
@@ -308,8 +307,10 @@ def _fleet_run_001_findings(path: str, doc: dict[str, YamlValue]) -> list[Findin
         runs_on = job.get("runs-on")
         if is_sanctioned_self_hosted_runs_on(runs_on):
             continue
-        labels = [runs_on] if isinstance(runs_on, str) else (
-            [x for x in runs_on if isinstance(x, str)] if isinstance(runs_on, list) else []
+        labels = (
+            [runs_on]
+            if isinstance(runs_on, str)
+            else ([x for x in runs_on if isinstance(x, str)] if isinstance(runs_on, list) else [])
         )
         for label in labels:
             if "${{" in label or label in FLEET_RUNNERS or is_forge_pool_label(label):
@@ -319,8 +320,7 @@ def _fleet_run_001_findings(path: str, doc: dict[str, YamlValue]) -> list[Findin
                     rule="RUN-001",
                     path=path,
                     message=f"job '{job_id}' runs on '{label}', which is not a fleet runner label",
-                    fix=f"use an explicit fleet label from {sorted(FLEET_RUNNERS)} "
-                    "(never '-latest', never macos-13)",
+                    fix=f"use an explicit fleet label from {sorted(FLEET_RUNNERS)} (never '-latest', never macos-13)",
                 )
             )
     return findings
@@ -350,8 +350,7 @@ def check_workflows(repo_root: Path, *, private: bool = False) -> WorkflowCheck:
         findings.extend(_fleet_run_001_findings(wf.path, doc))
     if ".github/workflows/ci.yml" not in pr_entrypoints:
         unreadable_ci = any(
-            workflow.path == ".github/workflows/ci.yml" and workflow.status != LoadStatus.OK
-            for workflow in workflows
+            workflow.path == ".github/workflows/ci.yml" and workflow.status != LoadStatus.OK for workflow in workflows
         )
         findings.append(
             Finding(
@@ -361,12 +360,14 @@ def check_workflows(repo_root: Path, *, private: bool = False) -> WorkflowCheck:
                 message=(
                     "could not determine whether .github/workflows/ci.yml declares on.pull_request "
                     "because the workflow could not be parsed"
-                    if unreadable_ci else "no .github/workflows/ci.yml with an on.pull_request trigger"
+                    if unreadable_ci
+                    else "no .github/workflows/ci.yml with an on.pull_request trigger"
                 ),
                 fix=(
                     "parse .github/workflows/ci.yml successfully and re-run `ci-lint fleet scan` "
                     "before assessing its PR trigger"
-                    if unreadable_ci else "make .github/workflows/ci.yml the single ordinary-PR entry point "
+                    if unreadable_ci
+                    else "make .github/workflows/ci.yml the single ordinary-PR entry point "
                     "(on.pull_request), gated by the precheck plan"
                 ),
             )
@@ -394,13 +395,13 @@ def check_cache_usage(fetch_status: FetchStatusFn, token: str, repo: str) -> Cac
         return CacheUsageCheck(
             None,
             (
-            Finding(
-                rule="FLEET-002",
-                path=f"repo:{repo}",
-                status=Status.NEEDS_REVIEW,
-                message=f"could not read Actions cache usage ({what})",
-                fix="re-run with a token that can read this repository's Actions caches",
-            ),
+                Finding(
+                    rule="FLEET-002",
+                    path=f"repo:{repo}",
+                    status=Status.NEEDS_REVIEW,
+                    message=f"could not read Actions cache usage ({what})",
+                    fix="re-run with a token that can read this repository's Actions caches",
+                ),
             ),
         )
     size = result.body.get("active_caches_size_in_bytes")
@@ -410,14 +411,14 @@ def check_cache_usage(fetch_status: FetchStatusFn, token: str, repo: str) -> Cac
         return CacheUsageCheck(
             size,
             (
-            Finding(
-                rule="FLEET-002",
-                path=f"repo:{repo}",
-                message=f"Actions cache usage {size / 1024**3:.2f} GiB is at or above "
-                f"{int(FLEET_CACHE_WARN_FRACTION * 100)}% of the 10 GiB repository limit (eviction churn)",
-                fix="declare a [cache] budget in ci.toml and run `ci-lint cache audit`/`cache janitor` "
-                "to remove CACHE-008 entries (closed-PR, stale-base, retired families)",
-            ),
+                Finding(
+                    rule="FLEET-002",
+                    path=f"repo:{repo}",
+                    message=f"Actions cache usage {size / 1024**3:.2f} GiB is at or above "
+                    f"{int(FLEET_CACHE_WARN_FRACTION * 100)}% of the 10 GiB repository limit (eviction churn)",
+                    fix="declare a [cache] budget in ci.toml and run `ci-lint cache audit`/`cache janitor` "
+                    "to remove CACHE-008 entries (closed-PR, stale-base, retired families)",
+                ),
             ),
         )
     return CacheUsageCheck(size, ())

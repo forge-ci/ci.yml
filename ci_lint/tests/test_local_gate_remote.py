@@ -31,8 +31,7 @@ class RemoteOptInTest(unittest.TestCase):
         clean = {k: v for k, v in os.environ.items() if not k.startswith("CI_LINT_GATE_REMOTE")}
         with (
             patch.dict(os.environ, {**clean, **env}, clear=True),
-            patch("ci_lint.local_gate_cli.subprocess.run",
-                  return_value=subprocess.CompletedProcess([], 0)) as run,
+            patch("ci_lint.local_gate_cli.subprocess.run", return_value=subprocess.CompletedProcess([], 0)) as run,
             patch("ci_lint.local_gate_cli.run_gate", return_value=RunOutcome(0, "passed")) as gate,
         ):
             code = main(["local-gate", "run", "--repo", str(self.repo), *extra])
@@ -51,8 +50,9 @@ class RemoteOptInTest(unittest.TestCase):
         self.assertEqual(code, 0)
         gate.assert_not_called()
         argv = run.call_args.args[0]
-        self.assertEqual(argv, ["uv", "run", "--no-project", "python", str(self.tool),
-                                "dell-jw22zc3", str(self.repo.resolve())])
+        self.assertEqual(
+            argv, ["uv", "run", "--no-project", "python", str(self.tool), "dell-jw22zc3", str(self.repo.resolve())]
+        )
         self.assertNotIn("CI_LINT_GATE_REMOTE", run.call_args.kwargs["env"])
 
     def test_explicit_tool_path_and_failure_exit(self) -> None:
@@ -61,16 +61,16 @@ class RemoteOptInTest(unittest.TestCase):
         env = {"CI_LINT_GATE_REMOTE": "dell-jw22zc3", "CI_LINT_GATE_REMOTE_TOOL": str(other)}
         with (
             patch.dict(os.environ, env),
-            patch("ci_lint.local_gate_cli.subprocess.run",
-                  return_value=subprocess.CompletedProcess([], 7)) as run,
+            patch("ci_lint.local_gate_cli.subprocess.run", return_value=subprocess.CompletedProcess([], 7)) as run,
         ):
             code = main(["local-gate", "run", "--repo", str(self.repo)])
         self.assertEqual(code, 1)
         self.assertEqual(run.call_args.args[0][4], str(other))
 
     def test_missing_tool_and_unsupported_flags_are_usage_errors(self) -> None:
-        code, run, gate = self.run_cli({"CI_LINT_GATE_REMOTE": "dell-jw22zc3",
-                                        "CI_LINT_GATE_REMOTE_TOOL": str(self.tmp / "absent.py")})
+        code, run, gate = self.run_cli(
+            {"CI_LINT_GATE_REMOTE": "dell-jw22zc3", "CI_LINT_GATE_REMOTE_TOOL": str(self.tmp / "absent.py")}
+        )
         self.assertEqual(code, 2)
         run.assert_not_called()
         gate.assert_not_called()
@@ -94,6 +94,7 @@ class RemoteOptInTest(unittest.TestCase):
     def test_run_help_carries_the_remote_marker_the_hook_probes(self) -> None:
         import contextlib
         import io
+
         out = io.StringIO()
         with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
             main(["local-gate", "run", "--help"])
@@ -101,6 +102,7 @@ class RemoteOptInTest(unittest.TestCase):
 
     def test_hook_warns_when_its_ci_lint_predates_remote(self) -> None:
         from ci_lint.local_gate import hook_script
+
         old = self.tmp / "old-ci-lint"
         old.write_text("#!/bin/sh\necho 'usage: run'\n")
         old.chmod(0o755)

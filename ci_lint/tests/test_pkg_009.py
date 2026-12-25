@@ -62,7 +62,9 @@ class Pkg009Test(unittest.TestCase):
         self.assertEqual(1, len(self._run(steps, backend)))
 
     def test_no_extension_crate_clean(self) -> None:
-        self.assertEqual([], self._run("      - run: maturin build\n      - run: cargo build --workspace\n", base=False))
+        self.assertEqual(
+            [], self._run("      - run: maturin build\n      - run: cargo build --workspace\n", base=False)
+        )
 
     def test_allow_comment(self) -> None:
         steps = "      - run: maturin build\n      - run: cargo build --workspace  # ci-lint: allow PKG-009 measured\n"

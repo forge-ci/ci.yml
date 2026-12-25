@@ -13,12 +13,11 @@ right `path` for that match to work).
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 import tomllib
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding
 from ci_lint.rules.cache_static import _loaded_files
 from ci_lint.rules.tools import _iter_uses_with
@@ -52,11 +51,10 @@ def _check_pyproject_pin(repo_root: Path) -> list[Finding]:
                 Finding(
                     rule="RUST-013",
                     path="pyproject.toml",
-                    message=f"[build-system].requires pins '{entry.strip()}' exactly, instead of "
-                    "floating",
+                    message=f"[build-system].requires pins '{entry.strip()}' exactly, instead of floating",
                     fix="replace the exact 'soldr==X.Y.Z' pin in [build-system].requires with a "
                     "floor pin 'soldr>=X.Y.Z' (raise the floor only when a newer feature is needed), "
-                    "or add a [[exceptions]] entry for rule = \"RUST-013\", path = \"pyproject.toml\" "
+                    'or add a [[exceptions]] entry for rule = "RUST-013", path = "pyproject.toml" '
                     "recording the reason, owner, and an automated bump path",
                 )
             )
@@ -96,7 +94,7 @@ def _check_setup_soldr_version_input(repo_root: Path) -> list[Finding]:
                         f"version: {version!r} instead of floating",
                         fix=f"remove the literal 'version:' input at {loc} so setup-soldr resolves "
                         "the latest release (or pass a plan-derived expression), or add a "
-                        f"[[exceptions]] entry for rule = \"RUST-013\", path = \"{path}\" recording "
+                        f'[[exceptions]] entry for rule = "RUST-013", path = "{path}" recording '
                         "the reason, owner, and an automated bump path",
                     )
                 )

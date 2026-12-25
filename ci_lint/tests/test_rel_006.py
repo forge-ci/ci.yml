@@ -6,8 +6,8 @@ import unittest
 
 from ci_lint.finding import Status
 from ci_lint.rules.macos_signing import check_rel_006
-from ci_lint.tests.test_complexity import _Repo
 from ci_lint.tests.helpers import requires_yaml_tooling
+from ci_lint.tests.test_complexity import _Repo
 
 RELEASE_JOB = """\
   sign:
@@ -68,7 +68,7 @@ class Rel006Test(unittest.TestCase):
     def test_bare_secret_reference_without_action(self) -> None:
         text = (
             "on: pull_request\njobs:\n  build:\n    runs-on: macos-latest\n    environment: release\n"
-            "    steps:\n      - run: echo \"$K\"\n        env:\n          K: ${{ secrets.MACOS_NOTARY_API_KEY }}\n"
+            '    steps:\n      - run: echo "$K"\n        env:\n          K: ${{ secrets.MACOS_NOTARY_API_KEY }}\n'
         )
         findings = _run(text)
         self.assertEqual(1, len(findings))

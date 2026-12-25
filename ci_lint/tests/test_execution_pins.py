@@ -31,9 +31,12 @@ class ExecutionPinsTest(unittest.TestCase):
                 invalid[field] = True
                 with self.assertRaises(ValueError):
                     parse_execution_pins(invalid)
-        for invalid in ({**raw, "extra": 1}, {**raw, "interface_schema": 2},
-                        {**raw, "act_version": "0.2.89-act2.10"},
-                        {**raw, "act_binary_digest": "sha256:" + "A" * 64}):
+        for invalid in (
+            {**raw, "extra": 1},
+            {**raw, "interface_schema": 2},
+            {**raw, "act_version": "0.2.89-act2.10"},
+            {**raw, "act_binary_digest": "sha256:" + "A" * 64},
+        ):
             with self.assertRaises(ValueError):
                 parse_execution_pins(invalid)
 
@@ -49,7 +52,7 @@ class ExecutionPinsTest(unittest.TestCase):
             changed = replace(bound, execution_pins=replace(self.pins, runner_config_digest="sha256:" + "b" * 64))
             with self.assertRaisesRegex(ValueError, "changed"):
                 bind_execution_pins(repo, changed)
-            duplicate = '{"runners": {}, "runners": {"execution_pins": ' + json.dumps(asdict(self.pins)) + '}}'
+            duplicate = '{"runners": {}, "runners": {"execution_pins": ' + json.dumps(asdict(self.pins)) + "}}"
             for program in (f"print({duplicate!r})", "raise SystemExit(2)", "print('x' * 65537)"):
                 with self.assertRaises(ValueError):
                     bind_execution_pins(repo, replace(queried, provider_query=(sys.executable, "-c", program)))

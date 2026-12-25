@@ -66,9 +66,7 @@ from ci_lint.schema import CiToml
 # other's color codes sitting between a marker word and the text after
 # it, e.g. "Finished^[[0m `dev`" never matching "Finished `dev`").
 _ANSI_RE = re.compile(r"(?:\x1b\[|\^\[\[)[0-9;]*[A-Za-z]")
-_INVOCATION_LINE_RE = re.compile(
-    r"^.*\bsoldr (?:dylint|cargo dylint)\b.*--all-targets.*$", re.MULTILINE
-)
+_INVOCATION_LINE_RE = re.compile(r"^.*\bsoldr (?:dylint|cargo dylint)\b.*--all-targets.*$", re.MULTILINE)
 _TARGET_FLAG_RE = re.compile(r"--target\s+(\S+)")
 _TOOLCHAIN_RE = re.compile(r"Checking with toolchain `([^`]+)`")
 _FINISHED_RE = re.compile(r"\bFinished\b `[^`]+` profile")
@@ -147,9 +145,7 @@ def _load_results_json(path: Path, text: str) -> list[DylintPassResultRecord] | 
         if not isinstance(rc, int):
             raise DylintCoverageError(f"{path}: entry {i} has no integer 'returncode'")
         records.append(
-            DylintPassResultRecord(
-                shape=shape if isinstance(shape, str) else "", targets=tuple(targets), returncode=rc
-            )
+            DylintPassResultRecord(shape=shape if isinstance(shape, str) else "", targets=tuple(targets), returncode=rc)
         )
     return records
 
@@ -300,7 +296,7 @@ def to_json_dict(report: DylintCoverageReport) -> dict[str, JsonValue]:
 
 
 def render_text(report: DylintCoverageReport) -> str:
-    lines = [f"ci-lint dylint coverage: {len(report.required)} declared target(s), " f"{len(report.sources)} log source(s)"]
+    lines = [f"ci-lint dylint coverage: {len(report.required)} declared target(s), {len(report.sources)} log source(s)"]
     lines.append(f"{'platform':<16} {'target':<26} {'covered':>7}")
     for pid, target in ((r.platform_id, r.target) for r in report.required):
         lines.append(f"{pid:<16} {target:<26} {'yes' if target in report.covered_targets else 'no':>7}")

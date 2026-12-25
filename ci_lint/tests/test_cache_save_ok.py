@@ -35,8 +35,9 @@ class SaveOkTest(unittest.TestCase):
         for fam in ("ccache", "zccache"):
             pr = evaluate_save_ok(ci, SaveOkRequest(family=fam, flow="pr", event="pull_request"))
             self.assertEqual((False, 2), (pr.save, pr.rule), fam)
-            main = evaluate_save_ok(ci, SaveOkRequest(family=fam, flow="main", event="push",
-                                                      paths=("~/.ccache", "build/.zccache")))
+            main = evaluate_save_ok(
+                ci, SaveOkRequest(family=fam, flow="main", event="push", paths=("~/.ccache", "build/.zccache"))
+            )
             self.assertTrue(main.save, main.reason)
 
     # -- rule 11 ---------------------------------------------------------
@@ -68,9 +69,7 @@ class SaveOkTest(unittest.TestCase):
         # --pr given: this is explicitly PR-scoped (a delta, or an escalated
         # pr-base save) -- rule 2 ("a base-layer save on a non-writer flow")
         # must not fire; it gets past rule 2 into 3+.
-        r = evaluate_save_ok(
-            self.ci, self._base_req(flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000)
-        )
+        r = evaluate_save_ok(self.ci, self._base_req(flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000))
         self.assertNotEqual(2, r.rule)
 
     # -- rule 3 ------------------------------------------------------------
@@ -125,8 +124,12 @@ class SaveOkTest(unittest.TestCase):
         r = evaluate_save_ok(
             self.ci,
             self._base_req(
-                flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000,
-                base_key="restored-base-A", current_base_key="current-base-B",
+                flow="pr",
+                event="pull_request",
+                pr=42,
+                payload_bytes=5_000_000,
+                base_key="restored-base-A",
+                current_base_key="current-base-B",
             ),
         )
         self.assertFalse(r.save)
@@ -136,8 +139,12 @@ class SaveOkTest(unittest.TestCase):
         r = evaluate_save_ok(
             self.ci,
             self._base_req(
-                flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000,
-                base_key="same-base", current_base_key="same-base",
+                flow="pr",
+                event="pull_request",
+                pr=42,
+                payload_bytes=5_000_000,
+                base_key="same-base",
+                current_base_key="same-base",
             ),
         )
         self.assertTrue(r.save)
@@ -159,7 +166,11 @@ class SaveOkTest(unittest.TestCase):
         r = evaluate_save_ok(
             self.ci,
             self._base_req(
-                flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000, lockfile_changed=True,
+                flow="pr",
+                event="pull_request",
+                pr=42,
+                payload_bytes=5_000_000,
+                lockfile_changed=True,
             ),
         )
         self.assertFalse(r.save)
@@ -171,7 +182,11 @@ class SaveOkTest(unittest.TestCase):
         r = evaluate_save_ok(
             self.ci,
             self._base_req(
-                flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000, lockfile_changed=True,
+                flow="pr",
+                event="pull_request",
+                pr=42,
+                payload_bytes=5_000_000,
+                lockfile_changed=True,
                 tags=("ci-cache-save",),
             ),
         )
@@ -184,7 +199,11 @@ class SaveOkTest(unittest.TestCase):
         r = evaluate_save_ok(
             self.ci,
             self._base_req(
-                flow="pr", event="pull_request", pr=42, payload_bytes=5_000_000, lockfile_changed=True,
+                flow="pr",
+                event="pull_request",
+                pr=42,
+                payload_bytes=5_000_000,
+                lockfile_changed=True,
                 tags=("ci-cache-save", "ci-full"),
             ),
         )
@@ -205,7 +224,9 @@ class SaveOkTest(unittest.TestCase):
 
     def test_render_no_mentions_the_rule_number(self) -> None:
         r = evaluate_save_ok(self.ci, self._base_req(fork=True))
-        self.assertEqual("save: no (rule 1: the run is from a fork, or under act (local results never upload))", r.render())
+        self.assertEqual(
+            "save: no (rule 1: the run is from a fork, or under act (local results never upload))", r.render()
+        )
 
 
 if __name__ == "__main__":

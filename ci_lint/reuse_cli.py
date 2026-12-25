@@ -101,7 +101,9 @@ def _fetcher(args: argparse.Namespace) -> _MaybeFetcher:
 def _common_request(args: argparse.Namespace, command: str) -> _CommonRequest:
     repo = args.repo or os.environ.get("GITHUB_REPOSITORY") or ""
     if not REPO_RE.match(repo):
-        return _CommonRequest(None, _usage(command, f"--repo must be owner/name (got {repo!r}; or set GITHUB_REPOSITORY)"))
+        return _CommonRequest(
+            None, _usage(command, f"--repo must be owner/name (got {repo!r}; or set GITHUB_REPOSITORY)")
+        )
     workflows = tuple(normalize_workflow(w) for w in _dedupe(args.workflow))
     if not workflows:
         return _CommonRequest(None, _usage(command, "at least one --workflow <file> is required"))
@@ -122,7 +124,9 @@ def _common_request(args: argparse.Namespace, command: str) -> _CommonRequest:
         args.replay_table = table
     now = _now(args)
     if now is None:
-        return _CommonRequest(None, _usage(command, f"--now must be an ISO-8601 timestamp (got {getattr(args, 'now', None)!r})"))
+        return _CommonRequest(
+            None, _usage(command, f"--now must be an ISO-8601 timestamp (got {getattr(args, 'now', None)!r})")
+        )
     return _CommonRequest(
         ReuseRequest(
             repo=repo,
@@ -153,9 +157,7 @@ def _cmd_reuse_check(args: argparse.Namespace) -> int:
         return _usage("reuse-check", f"--sha must be a 40-hex commit SHA (got {sha!r}; or set GITHUB_SHA)")
     event_name = args.event_name if args.event_name is not None else os.environ.get("GITHUB_EVENT_NAME", "")
     ref = args.ref if args.ref is not None else os.environ.get("GITHUB_REF", "")
-    req = replace(
-        template, sha=sha, mode=args.mode, event_name=event_name, ref=ref, queue_evidence=args.queue_evidence
-    )
+    req = replace(template, sha=sha, mode=args.mode, event_name=event_name, ref=ref, queue_evidence=args.queue_evidence)
     got = _fetcher(args)
     fetch, token, table = got.fetch, got.token, got.table
     decision = decide(req, fetch, token)

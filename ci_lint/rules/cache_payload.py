@@ -21,8 +21,8 @@ from pathlib import Path
 
 from ci_lint.cache.payload_classify import classify_payload_paths
 from ci_lint.finding import Finding
-from ci_lint.rules.tools import _iter_uses_with
 from ci_lint.rules.cache_static import _is_cache_action_slug, _loaded_files
+from ci_lint.rules.tools import _iter_uses_with
 from ci_lint.schema import CiToml
 from ci_lint.yaml_io import YamlValue
 

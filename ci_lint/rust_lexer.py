@@ -384,9 +384,7 @@ def _match_bracket(code: str, open_index: int, open_ch: str, close_ch: str) -> i
     return None
 
 
-def _iter_bracket_spans(
-    code: str, start_re: re.Pattern[str], open_ch: str, close_ch: str
-) -> list[AttrSpan]:
+def _iter_bracket_spans(code: str, start_re: re.Pattern[str], open_ch: str, close_ch: str) -> list[AttrSpan]:
     spans: list[AttrSpan] = []
     for m in start_re.finditer(code):
         open_index = m.end() - 1

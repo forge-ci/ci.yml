@@ -17,8 +17,8 @@ from datetime import datetime
 
 from ci_lint.cache.audit import ClassifiedEntry, _shape, audit_classified, classify, infer_default_branch
 from ci_lint.cache.budget import effective_budget
-from ci_lint.cargo_messages import JsonValue
 from ci_lint.cache.github_cache import CacheApiError, delete_cache_by_id, delete_cache_by_key, list_caches
+from ci_lint.cargo_messages import JsonValue
 from ci_lint.github_api import DeleteFn, FetchFn, GraphQLFn
 from ci_lint.rules.cache_static import cardinality, family_footprint, parse_size, pr_budget_bytes
 from ci_lint.schema import CiToml
@@ -33,6 +33,8 @@ def _resolve_branch(default_branch: str | None, fetch: FetchFn, token: str, repo
     ceiling instead of growing an inline branch."""
 
     return infer_default_branch(fetch, token, repo) if default_branch is None else default_branch
+
+
 DEFAULT_STALE_DAYS = 5
 # zackees/ci.yml#23 section 4.3: the janitor never deletes an entry younger
 # than this, so a sweep cannot race the producer that just saved it or the
@@ -125,7 +127,9 @@ class LruEviction:
     reason: str
 
 
-def _apply(planned: list[DeletePlanEntry], *, delete: DeleteFn | None, token: str, repo: str, dry_run: bool) -> OpsResult:
+def _apply(
+    planned: list[DeletePlanEntry], *, delete: DeleteFn | None, token: str, repo: str, dry_run: bool
+) -> OpsResult:
     if dry_run or delete is None:
         return OpsResult(planned=tuple(planned), deleted=(), errors=(), dry_run=True)
     deleted: list[DeletePlanEntry] = []
@@ -140,8 +144,11 @@ def _apply(planned: list[DeletePlanEntry], *, delete: DeleteFn | None, token: st
         except CacheApiError as exc:
             errors.append(f"id={p.id} key={p.key!r}: {exc}")
     return OpsResult(
-        planned=tuple(planned), deleted=tuple(deleted), errors=tuple(errors),
-        dry_run=False, already_gone=tuple(already_gone),
+        planned=tuple(planned),
+        deleted=tuple(deleted),
+        errors=tuple(errors),
+        dry_run=False,
+        already_gone=tuple(already_gone),
     )
 
 
@@ -171,7 +178,9 @@ def _findings_to_plan(
         c = _finding_entry(f, index)
         if c is None or c.entry.id in out:
             continue
-        out[c.entry.id] = DeletePlanEntry(id=c.entry.id, key=c.entry.key, size_in_bytes=c.entry.size_in_bytes, reason=f"{f.rule}: {f.message}")
+        out[c.entry.id] = DeletePlanEntry(
+            id=c.entry.id, key=c.entry.key, size_in_bytes=c.entry.size_in_bytes, reason=f"{f.rule}: {f.message}"
+        )
     return tuple(out.values())
 
 
@@ -328,7 +337,9 @@ def _lru_evictions(
                 continue
             used += c.entry.size_in_bytes
             if used > budget:
-                out.append(LruEviction(c.entry.id, f"lru: family '{fam_id}' over its {budget}B footprint (evict = \"lru\")"))
+                out.append(
+                    LruEviction(c.entry.id, f"lru: family '{fam_id}' over its {budget}B footprint (evict = \"lru\")")
+                )
     return tuple(out)
 
 
@@ -371,7 +382,9 @@ def janitor(  # noqa: C901
     for c in classified:
         if c.entry.id in report.closed_pr_ids and c.entry.id not in plan:
             plan[c.entry.id] = DeletePlanEntry(
-                id=c.entry.id, key=c.entry.key, size_in_bytes=c.entry.size_in_bytes,
+                id=c.entry.id,
+                key=c.entry.key,
+                size_in_bytes=c.entry.size_in_bytes,
                 reason=f"closed PR: #{c.pr} is closed or merged",
             )
 
@@ -416,7 +429,9 @@ def janitor(  # noqa: C901
         for cache_id in budget.ids:
             c = by_id[cache_id]
             plan[cache_id] = DeletePlanEntry(
-                id=cache_id, key=c.entry.key, size_in_bytes=c.entry.size_in_bytes,
+                id=cache_id,
+                key=c.entry.key,
+                size_in_bytes=c.entry.size_in_bytes,
                 reason=f"budget: repo total over {eff.source} (LRU)",
             )
     # Budget evictions keep their least-recently-accessed order, after every
@@ -434,9 +449,7 @@ def janitor(  # noqa: C901
     # this only makes every janitor run -- scheduled, end-of-queue, or
     # manual -- report the drift. The budget-ratio CACHE-004 (`cache:budget`)
     # is deliberately excluded: it already has its own channel below.
-    live_drift = [
-        f.message for f in report.findings if f.rule == "CACHE-004" and f.path.startswith("cache:family:")
-    ]
+    live_drift = [f.message for f in report.findings if f.rule == "CACHE-004" and f.path.startswith("cache:family:")]
     warning = "; ".join([*live_drift, *(w for w in (report.warning, budget.warning) if w)]) or None
     if warning:
         result = OpsResult(**{**result.__dict__, "warning": warning})
@@ -507,7 +520,9 @@ def _budget_evictions(
     return BudgetEvictions(tuple(out), None)
 
 
-def heal(*, delete: DeleteFn | None, token: str, repo: str, key: str, ref: str | None = None, dry_run: bool = False) -> OpsResult:
+def heal(
+    *, delete: DeleteFn | None, token: str, repo: str, key: str, ref: str | None = None, dry_run: bool = False
+) -> OpsResult:
     """Delete exactly `key` -- no id lookup, no classification. A writer
     flow calls this right after restoring an unusable payload, so the
     save step that follows repopulates it (issue #6 §6's self-heal)."""
@@ -518,7 +533,10 @@ def heal(*, delete: DeleteFn | None, token: str, repo: str, key: str, ref: str |
     try:
         removed = delete_cache_by_key(delete, token, repo, key, ref)
         return OpsResult(
-            planned=planned, deleted=planned if removed else (), errors=(), dry_run=False,
+            planned=planned,
+            deleted=planned if removed else (),
+            errors=(),
+            dry_run=False,
             already_gone=() if removed else planned,
         )
     except CacheApiError as exc:
@@ -573,7 +591,9 @@ def preprune(
         if fam.lockfile:
             lockfile_total += steady
         source = "live" if fam_id in live_max and live_max[fam_id] >= declared_max else "declared"
-        lines.append(f"  {fam_id}: {source} size={size}B x {card} = {steady}B" + (" (lockfile)" if fam.lockfile else ""))
+        lines.append(
+            f"  {fam_id}: {source} size={size}B x {card} = {steady}B" + (" (lockfile)" if fam.lockfile else "")
+        )
 
     pr_budget = pr_budget_bytes(ci) or 0
     peak = lockfile_total if lockfile_changed else 0
@@ -593,7 +613,8 @@ def preprune(
 
     if not lockfile_changed or forecast <= budget_bytes:
         return OpsReport(
-            OpsResult(planned=(), deleted=(), errors=(), dry_run=dry_run), summary + "\n  under budget: nothing to preprune"
+            OpsResult(planned=(), deleted=(), errors=(), dry_run=dry_run),
+            summary + "\n  under budget: nothing to preprune",
         )
 
     lockfile_families = {fid for fid, fam in ci.cache.family.items() if fam.lockfile}
@@ -610,7 +631,12 @@ def preprune(
         if c is None or c.family_id not in lockfile_families:
             continue
         planned.append(
-            DeletePlanEntry(id=c.entry.id, key=c.entry.key, size_in_bytes=c.entry.size_in_bytes, reason=f"preprune ({f.rule}): {f.message}")
+            DeletePlanEntry(
+                id=c.entry.id,
+                key=c.entry.key,
+                size_in_bytes=c.entry.size_in_bytes,
+                reason=f"preprune ({f.rule}): {f.message}",
+            )
         )
     planned = planned[:max_deletes]
     result = _apply(planned, delete=delete, token=token, repo=repo, dry_run=dry_run)

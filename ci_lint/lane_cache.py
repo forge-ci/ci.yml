@@ -44,9 +44,9 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
+from ci_lint.execution_pins import ExecutionPins
 from ci_lint.finding import Finding, Status
 from ci_lint.freshness import DEFAULT_MAX_AGE_HOURS, fresh
-from ci_lint.execution_pins import ExecutionPins
 from ci_lint.globs import glob_to_regex
 from ci_lint.proc import run_captured
 from ci_lint.toml_cursor import Cursor, TomlValue
@@ -182,14 +182,20 @@ class LaneConfig:
     optional: bool = False
 
 
-def parse_lanes(raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]) -> tuple[LaneConfig, ...]:
+def parse_lanes(
+    raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]
+) -> tuple[LaneConfig, ...]:
     lanes: list[LaneConfig] = []
     for lane_id, body in raw.items():
         lane_path = f"{path}.{lane_id}"
         if not isinstance(body, dict):
             findings.append(
-                Finding(rule="CT-002", path=source, message=f"'{lane_path}' must be a table",
-                        fix=f"declare [{lane_path}] with run = [...]")
+                Finding(
+                    rule="CT-002",
+                    path=source,
+                    message=f"'{lane_path}' must be a table",
+                    fix=f"declare [{lane_path}] with run = [...]",
+                )
             )
             continue
         sub = Cursor(body, lane_path, findings, source)
@@ -205,15 +211,22 @@ def parse_lanes(raw: dict[str, TomlValue], *, path: str, source: str, findings: 
         sub.finish()
         if weight not in LANE_WEIGHTS:
             findings.append(
-                Finding(rule="GATE-007", path=source, message=f"'{lane_path}.weight' is {weight!r}",
-                        fix=f"set it to one of {', '.join(LANE_WEIGHTS)}")
+                Finding(
+                    rule="GATE-007",
+                    path=source,
+                    message=f"'{lane_path}.weight' is {weight!r}",
+                    fix=f"set it to one of {', '.join(LANE_WEIGHTS)}",
+                )
             )
             weight = "heavy"
         if group is not None and (not group.strip() or weight == "light"):
             findings.append(
-                Finding(rule="GATE-007", path=source,
-                        message=f"'{lane_path}.group' is {group!r} on a {weight} lane",
-                        fix="name a non-empty group, and only on heavy lanes (light lanes already run concurrently)")
+                Finding(
+                    rule="GATE-007",
+                    path=source,
+                    message=f"'{lane_path}.group' is {group!r} on a {weight} lane",
+                    fix="name a non-empty group, and only on heavy lanes (light lanes already run concurrently)",
+                )
             )
             group = None
         if not run:
@@ -533,8 +546,8 @@ def prune(directory: Path, *, keep: int) -> None:
 SOLDR_COMMANDS: frozenset[str] = frozenset({"soldr", "soldr.exe"})
 LANE_SHAPE_FIX = (
     "make every lane a slice of the one gate command (e.g. `<gate> --lane <id>`), so the union of the lanes is "
-    "the gate the remote jobs mirror -- or, for lint, a host soldr lane (`run = [\"soldr\", \"lint\", \"--check\"]`, "
-    "`tools = [\"soldr\"]`), which GATE-016 requires and GATE-007 accepts"
+    'the gate the remote jobs mirror -- or, for lint, a host soldr lane (`run = ["soldr", "lint", "--check"]`, '
+    '`tools = ["soldr"]`), which GATE-016 requires and GATE-007 accepts'
 )
 
 
@@ -556,8 +569,15 @@ def check_lanes_static(
     try:
         entries = tree_entries(repo_root, "HEAD")
     except subprocess.CalledProcessError:
-        return [Finding(rule="GATE-007", path=gate_source, status=Status.NEEDS_REVIEW,
-                        message="cannot list HEAD's tree to check lane exclusions", fix="run inside a git checkout")]
+        return [
+            Finding(
+                rule="GATE-007",
+                path=gate_source,
+                status=Status.NEEDS_REVIEW,
+                message="cannot list HEAD's tree to check lane exclusions",
+                fix="run inside a git checkout",
+            )
+        ]
     paths = {e.path for e in entries}
     for lane in lanes:
         if tuple(lane.run[: len(gate_run)]) != gate_run and not is_host_soldr_lane(lane.run):
@@ -593,12 +613,14 @@ def check_lanes_static(
                     path=gate_source,
                     status=Status.NEEDS_REVIEW,
                     message=f"lane '{lane.id}' declares no `tools`, so a tool upgrade cannot invalidate its cache",
-                    fix="list the executables the lane drives (e.g. tools = [\"soldr\", \"uv\"])",
+                    fix='list the executables the lane drives (e.g. tools = ["soldr", "uv"])',
                 )
             )
     ids = [lane.id for lane in lanes]
     if len(set(ids)) != len(ids):
-        findings.append(Finding(rule="GATE-007", path=gate_source, message="duplicate lane ids", fix="give each lane a unique id"))
+        findings.append(
+            Finding(rule="GATE-007", path=gate_source, message="duplicate lane ids", fix="give each lane a unique id")
+        )
     return findings
 
 
@@ -662,7 +684,6 @@ def simulate(
     return out
 
 
-
 # ── exclusion audit (design revision 4, #177) ────────────────────────────────
 
 
@@ -695,7 +716,7 @@ def audit_trace(
             continue
         for path in _TRACE_PATH.findall(line):
             if path.startswith(root):
-                rel = path[len(root):]
+                rel = path[len(root) :]
                 if rel in tracked:
                     opened.add(rel)
     mandatory = mandatory_paths(lane, gate_run, gate_source, tracked)
@@ -713,7 +734,16 @@ def run_audit(repo_root: Path, lane: LaneConfig, gate_run: tuple[str, ...], gate
     trace_file = cache_dir(repo_root).parent / f"audit-{lane.id}.trace"
     trace_file.parent.mkdir(parents=True, exist_ok=True)
     subprocess.run(
-        [strace, "-f", "-qq", "-e", "trace=openat,open,execve,stat,lstat,newfstatat,statx", "-o", str(trace_file), *lane.run],
+        [
+            strace,
+            "-f",
+            "-qq",
+            "-e",
+            "trace=openat,open,execve,stat,lstat,newfstatat,statx",
+            "-o",
+            str(trace_file),
+            *lane.run,
+        ],
         cwd=repo_root,
         check=False,
     )

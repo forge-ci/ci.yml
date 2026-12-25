@@ -209,8 +209,8 @@ Rules (the static `GEN-021` rule checks the first three):
 Pseudocode for a repository script (`ci/ci_ok.py`; one-line `run:` per `GEN-005`):
 
 ```python
-needs = json.loads(os.environ["RESULTS"])            # toJSON(needs)
-reused = os.environ.get("REUSE") == "true"           # exactly 'true', nothing else
+needs = json.loads(os.environ["RESULTS"])  # toJSON(needs)
+reused = os.environ.get("REUSE") == "true"  # exactly 'true', nothing else
 skippable = set(os.environ.get("REUSE_SKIPPABLE", "").split())
 failed = []
 for job_id, entry in needs.items():
@@ -220,13 +220,16 @@ for job_id, entry in needs.items():
     if result == "skipped" and reused and job_id in skippable:
         continue
     if result == "skipped" and job_id not in required_for_mode(os.environ["MODE"]):
-        continue                                     # the repository's existing tier logic
+        continue  # the repository's existing tier logic
     failed.append(f"{job_id}={result}")
 if failed:
-    print(f"::error::CI OK: {', '.join(failed)}"); sys.exit(1)
+    print(f"::error::CI OK: {', '.join(failed)}")
+    sys.exit(1)
 if reused:
-    print(f"::notice title=Verified reuse::skipped {' '.join(sorted(skippable))}; "
-          f"proof: PR #{os.environ['REUSE_PR']}, {os.environ['REUSE_RUN_URL']}, tree {os.environ['REUSE_TREE']}")
+    print(
+        f"::notice title=Verified reuse::skipped {' '.join(sorted(skippable))}; "
+        f"proof: PR #{os.environ['REUSE_PR']}, {os.environ['REUSE_RUN_URL']}, tree {os.environ['REUSE_TREE']}"
+    )
 ```
 
 ### 4.6 `ci-lint gate` integration (Phase 2)

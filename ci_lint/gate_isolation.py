@@ -44,8 +44,16 @@ from ci_lint.toml_cursor import Cursor, TomlValue
 from ci_lint.workflow_replay_config import ReplayConfig
 
 SELF_HOSTED_TOOL_REPOS: frozenset[str] = frozenset(
-    {"zackees/soldr", "zackees/zccache", "zackees/clud", "zackees/bosn",
-     "forge-ci/soldr", "forge-ci/zccache", "talos-hq/clud", "forge-ci/bosn"}
+    {
+        "zackees/soldr",
+        "zackees/zccache",
+        "zackees/clud",
+        "zackees/bosn",
+        "forge-ci/soldr",
+        "forge-ci/zccache",
+        "talos-hq/clud",
+        "forge-ci/bosn",
+    }
 )
 _ORIGIN_RE = re.compile(r"github\.com[:/](?P<slug>[^/]+/[^/]+?)(?:\.git)?/?$")
 
@@ -66,7 +74,9 @@ class IsolationConfig:
     proves_tree: bool = False
 
 
-def parse_isolation(raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]) -> IsolationConfig | None:
+def parse_isolation(
+    raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]
+) -> IsolationConfig | None:
     sub = Cursor(raw, path, findings, source)
     marker = sub.str_("marker")
     runner = sub.list_str("runner")
@@ -77,8 +87,12 @@ def parse_isolation(raw: dict[str, TomlValue], *, path: str, source: str, findin
         return None
     if not re.fullmatch(r"[A-Z_][A-Z0-9_]*", marker):
         findings.append(
-            Finding(rule="GATE-005", path=source, message=f"{path}.marker {marker!r} is not an environment variable name",
-                    fix="use an upper-case variable name such as SOLDR_TEST_ISOLATED")
+            Finding(
+                rule="GATE-005",
+                path=source,
+                message=f"{path}.marker {marker!r} is not an environment variable name",
+                fix="use an upper-case variable name such as SOLDR_TEST_ISOLATED",
+            )
         )
         return None
     return IsolationConfig(marker=marker, runner=runner, guard=guard, proves_tree=bool(proves_tree))
@@ -108,11 +122,23 @@ def _bosn_marker_findings(iso: IsolationConfig, repo_root: Path, source: str) ->
     task = tokens[tokens.index("--task") + 1] if "--task" in tokens[:-1] else None
     manifest = repo_root / "bosn.toml"
     if task is None:
-        return [Finding(rule="GATE-005", path=source, message="the bosn runner names no --task",
-                        fix="write the runner as ['bosn', 'run', '--task', '<task>']")]
+        return [
+            Finding(
+                rule="GATE-005",
+                path=source,
+                message="the bosn runner names no --task",
+                fix="write the runner as ['bosn', 'run', '--task', '<task>']",
+            )
+        ]
     if not manifest.is_file():
-        return [Finding(rule="GATE-005", path="bosn.toml", message="the isolation runner is bosn but bosn.toml is missing",
-                        fix=f"declare [task.{task}] in bosn.toml")]
+        return [
+            Finding(
+                rule="GATE-005",
+                path="bosn.toml",
+                message="the isolation runner is bosn but bosn.toml is missing",
+                fix=f"declare [task.{task}] in bosn.toml",
+            )
+        ]
     try:
         doc = tomllib.loads(manifest.read_text(encoding="utf-8"))
     except tomllib.TOMLDecodeError as exc:
@@ -120,8 +146,14 @@ def _bosn_marker_findings(iso: IsolationConfig, repo_root: Path, source: str) ->
     tasks = doc.get("task")
     spec = tasks.get(task) if isinstance(tasks, dict) else None
     if not isinstance(spec, dict):
-        return [Finding(rule="GATE-005", path="bosn.toml", message=f"bosn.toml has no [task.{task}]",
-                        fix=f"declare [task.{task}] running the test suite")]
+        return [
+            Finding(
+                rule="GATE-005",
+                path="bosn.toml",
+                message=f"bosn.toml has no [task.{task}]",
+                fix=f"declare [task.{task}] running the test suite",
+            )
+        ]
     cmd = spec.get("cmd")
     if isinstance(cmd, str) and f"{iso.marker}=" in cmd:
         return []
@@ -165,8 +197,9 @@ def _repo_mount_destination(doc: dict[str, TomlValue], stack_name: TomlValue) ->
     return "/repo"
 
 
-def _shared_replay(iso: IsolationConfig, gate_run: tuple[str, ...], replay: ReplayConfig | None,
-                   lanes: tuple[LaneConfig, ...]) -> bool:
+def _shared_replay(
+    iso: IsolationConfig, gate_run: tuple[str, ...], replay: ReplayConfig | None, lanes: tuple[LaneConfig, ...]
+) -> bool:
     """The shared runtime validates the original receipt for a direct runner.
 
     Its source and provider checks replace a repository's private receipt
@@ -176,15 +209,27 @@ def _shared_replay(iso: IsolationConfig, gate_run: tuple[str, ...], replay: Repl
     # Host soldr lanes (`soldr lint ...`, GATE-007/GATE-016) run nothing under
     # bosn, so they need no bosn receipt and are not part of the replay.
     replayed = [lane for lane in lanes if not is_host_soldr_lane(lane.run)]
-    return bool(_is_bosn_ci(iso.runner) and gate_run[:len(iso.runner)] == iso.runner
-                and replay is not None and replay.qualified and replay.provider_query
-                and replay.report_source == "stdout"
-                and {lane.id for lane in replayed}.issubset({lane for job in replay.jobs for lane in job.lanes})
-                and all(lane.run[:len(iso.runner)] == iso.runner for lane in replayed))
+    return bool(
+        _is_bosn_ci(iso.runner)
+        and gate_run[: len(iso.runner)] == iso.runner
+        and replay is not None
+        and replay.qualified
+        and replay.provider_query
+        and replay.report_source == "stdout"
+        and {lane.id for lane in replayed}.issubset({lane for job in replay.jobs for lane in job.lanes})
+        and all(lane.run[: len(iso.runner)] == iso.runner for lane in replayed)
+    )
 
 
-def check_isolation(isolation: IsolationConfig | None, gate_run: tuple[str, ...], repo_root: Path, source: str,
-                    *, replay: ReplayConfig | None = None, lanes: tuple[LaneConfig, ...] = ()) -> list[Finding]:
+def check_isolation(
+    isolation: IsolationConfig | None,
+    gate_run: tuple[str, ...],
+    repo_root: Path,
+    source: str,
+    *,
+    replay: ReplayConfig | None = None,
+    lanes: tuple[LaneConfig, ...] = (),
+) -> list[Finding]:
     if isolation is None:
         slug = origin_slug(repo_root)
         if slug in SELF_HOSTED_TOOL_REPOS:
@@ -203,8 +248,14 @@ def check_isolation(isolation: IsolationConfig | None, gate_run: tuple[str, ...]
     findings: list[Finding] = []
     guard = repo_root / iso.guard
     if not guard.is_file():
-        findings.append(Finding(rule="GATE-005", path=iso.guard, message="the isolation guard file does not exist",
-                                fix="point 'guard' at the file every test process passes through"))
+        findings.append(
+            Finding(
+                rule="GATE-005",
+                path=iso.guard,
+                message="the isolation guard file does not exist",
+                fix="point 'guard' at the file every test process passes through",
+            )
+        )
     else:
         text = guard.read_text(encoding="utf-8", errors="replace")
         missing = [name for name in (iso.marker, "CI") if not re.search(rf"\b{re.escape(name)}\b", text)]
@@ -259,7 +310,7 @@ def _bosn_entry_scripts(iso: IsolationConfig, repo_root: Path) -> list[Path]:
     prefix = _repo_mount_destination(doc, spec.get("stack") if isinstance(spec, dict) else None) + "/"
     out: list[Path] = []
     for token in re.split(r"[\s;&|]+", cmd):
-        rel = token[len(prefix):] if token.startswith(prefix) else token
+        rel = token[len(prefix) :] if token.startswith(prefix) else token
         if rel and (repo_root / rel).is_file():
             out.append(repo_root / rel)
     return out
@@ -296,23 +347,38 @@ def _tree_proof_findings(iso: IsolationConfig, gate_scripts: list[Path], repo_ro
         # dirty. The gate must check all three against itself.
         texts = [s.read_text(encoding="utf-8", errors="replace") for s in gate_scripts]
         if not any(all(f'"{field}"' in t for field in RUN_RECORD_FIELDS) for t in texts):
-            findings.append(Finding(
-                rule="GATE-009", path=source,
-                message="proves-tree is set with a `bosn ci run` runner, but the gate script never checks the run "
-                "record's workspace, sha and dirty fields",
-                fix="after `bosn ci run`, read its run record and require workspace == this worktree, sha == HEAD and "
-                "dirty == null"))
+            findings.append(
+                Finding(
+                    rule="GATE-009",
+                    path=source,
+                    message="proves-tree is set with a `bosn ci run` runner, but the gate script never checks the run "
+                    "record's workspace, sha and dirty fields",
+                    fix="after `bosn ci run`, read its run record and require workspace == this worktree, sha == HEAD and "
+                    "dirty == null",
+                )
+            )
         return findings
     if not any(NONCE_FILE in s.read_text(encoding="utf-8", errors="replace") for s in gate_scripts):
-        findings.append(Finding(rule="GATE-009", path=source,
-                                message=f"proves-tree is set but the gate script never writes {NONCE_FILE}",
-                                fix=f"write a fresh nonce to {NONCE_FILE} before the isolated run and require its echo"))
+        findings.append(
+            Finding(
+                rule="GATE-009",
+                path=source,
+                message=f"proves-tree is set but the gate script never writes {NONCE_FILE}",
+                fix=f"write a fresh nonce to {NONCE_FILE} before the isolated run and require its echo",
+            )
+        )
     entries = _bosn_entry_scripts(iso, repo_root) if iso.runner[0] == "bosn" else []
     if iso.runner[0] == "bosn" and not any(
         NONCE_FILE in e.read_text(encoding="utf-8", errors="replace")
-        and NONCE_ECHO in e.read_text(encoding="utf-8", errors="replace") for e in entries
+        and NONCE_ECHO in e.read_text(encoding="utf-8", errors="replace")
+        for e in entries
     ):
-        findings.append(Finding(rule="GATE-009", path="bosn.toml",
-                                message="proves-tree is set but the isolated task's entry script never echoes the nonce",
-                                fix=f"print `{NONCE_ECHO}<contents of {NONCE_FILE}>` from the mounted tree first thing"))
+        findings.append(
+            Finding(
+                rule="GATE-009",
+                path="bosn.toml",
+                message="proves-tree is set but the isolated task's entry script never echoes the nonce",
+                fix=f"print `{NONCE_ECHO}<contents of {NONCE_FILE}>` from the mounted tree first thing",
+            )
+        )
     return findings

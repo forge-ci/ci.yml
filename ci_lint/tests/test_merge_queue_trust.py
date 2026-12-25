@@ -41,8 +41,12 @@ class MergeGroupTest(TrustCase):
         self.queue = _git(self.repo, "commit-tree", self.tree, "-p", self.base, "-m", "Merge pull request #7")
 
     def event(self, **over: str) -> MergeGroupEvent:
-        fields = {"repo_slug": "o/r", "head_ref": f"refs/heads/gh-readonly-queue/main/pr-7-{self.base}",
-                  "head_sha": self.queue, "base_sha": self.base}
+        fields = {
+            "repo_slug": "o/r",
+            "head_ref": f"refs/heads/gh-readonly-queue/main/pr-7-{self.base}",
+            "head_sha": self.queue,
+            "base_sha": self.base,
+        }
         fields.update(over)
         return MergeGroupEvent(**fields)
 
@@ -69,26 +73,46 @@ class MergeGroupTest(TrustCase):
         self.base = moved_base
         return queue, tree
 
-    def fixtures(self, *, queue_tree: str | None = None, pr_state: str = "open",
-                 compare: str = "identical", parents: list[str] | None = None,
-                 queue: tuple[str, str] | None = None) -> dict[str, tuple[int, JsonValue]]:
+    def fixtures(
+        self,
+        *,
+        queue_tree: str | None = None,
+        pr_state: str = "open",
+        compare: str = "identical",
+        parents: list[str] | None = None,
+        queue: tuple[str, str] | None = None,
+    ) -> dict[str, tuple[int, JsonValue]]:
         head_sha, tree = queue if queue else (self.queue, queue_tree or self.tree)
         default_parents = [self.base, self.head] if queue else [self.base]
         return {
-            f"{API}/git/commits/{head_sha}": (200, {
-                "sha": head_sha, "tree": {"sha": tree},
-                "parents": [{"sha": p} for p in (parents or default_parents)]}),
+            f"{API}/git/commits/{head_sha}": (
+                200,
+                {"sha": head_sha, "tree": {"sha": tree}, "parents": [{"sha": p} for p in (parents or default_parents)]},
+            ),
             f"{API}/compare/main...{self.base}": (200, {"status": compare}),
-            f"{API}/pulls/7": (200, {"state": pr_state, "author_association": "OWNER", "labels": [],
-                                     "head": {"sha": self.head, "repo": {"full_name": "o/r"}},
-                                     "base": {"ref": "main", "repo": {"full_name": "o/r"}}}),
+            f"{API}/pulls/7": (
+                200,
+                {
+                    "state": pr_state,
+                    "author_association": "OWNER",
+                    "labels": [],
+                    "head": {"sha": self.head, "repo": {"full_name": "o/r"}},
+                    "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+                },
+            ),
             f"{API}/git/commits/{self.head}": (200, {"sha": self.head, "tree": {"sha": self.tree}}),
         }
 
-    def run_case(self, event_name: str = "merge_group", event: MergeGroupEvent | None = None,
-                 fetch: Replay | None = None):  # type: ignore[no-untyped-def]
-        return decide_merge_group(self.repo, event_name, event if event is not None else self.event(),
-                                  fetch=fetch or Replay(self.fixtures()), token="t")
+    def run_case(
+        self, event_name: str = "merge_group", event: MergeGroupEvent | None = None, fetch: Replay | None = None
+    ):  # type: ignore[no-untyped-def]
+        return decide_merge_group(
+            self.repo,
+            event_name,
+            event if event is not None else self.event(),
+            fetch=fetch or Replay(self.fixtures()),
+            token="t",
+        )
 
     def assertReason(self, result, reason: str) -> None:  # type: ignore[override,no-untyped-def]
         self.assertEqual(result.decision.reason, reason, result.decision.detail)
@@ -115,8 +139,9 @@ class MergeGroupTest(TrustCase):
     def test_multi_pr_group_fails_closed(self) -> None:
         # Ref base differs from the group base.
         other = "b" * 40
-        self.assertReason(self.run_case(event=self.event(head_ref=f"gh-readonly-queue/main/pr-7-{other}")),
-                          "multi-pr-group")
+        self.assertReason(
+            self.run_case(event=self.event(head_ref=f"gh-readonly-queue/main/pr-7-{other}")), "multi-pr-group"
+        )
         # Group base is an earlier queue entry, not on main, and the queue head
         # differs from the attested head under a lane input: no credit (#537).
         moved = self.moved_queue({"other.txt": "three\n"})
@@ -152,8 +177,9 @@ class MergeGroupTest(TrustCase):
         self.assertReason(result, "trusted")
         self.assertIn("lane inputs unchanged after tree-mismatch", result.decision.detail)
         # The same move queued behind an earlier entry is credited too.
-        result = self.run_case(event=self.event(head_sha=moved[0]),
-                               fetch=Replay(self.fixtures(queue=moved, compare="ahead")))
+        result = self.run_case(
+            event=self.event(head_sha=moved[0]), fetch=Replay(self.fixtures(queue=moved, compare="ahead"))
+        )
         self.assertReason(result, "trusted")
         self.assertIn("after multi-pr-group", result.decision.detail)
 
@@ -188,8 +214,9 @@ class MergeGroupTest(TrustCase):
 
     def test_audit_sample_and_shadow_follow_gate_008(self) -> None:
         trust = Path(self.repo, "local-gate.toml").read_text(encoding="utf-8")
-        self.base = self.commit("shadow", {"local-gate.toml": trust.replace('mode = "enforce"', 'mode = "shadow"')},
-                                lanes=None)
+        self.base = self.commit(
+            "shadow", {"local-gate.toml": trust.replace('mode = "enforce"', 'mode = "shadow"')}, lanes=None
+        )
         self.setUp_queue()
         result = self.run_case()
         self.assertEqual(result.decision.reason, "shadow")
@@ -198,8 +225,9 @@ class MergeGroupTest(TrustCase):
 
     def test_audit_sample_is_drawn_on_the_pr_head_like_gate_008(self) -> None:
         trust = Path(self.repo, "local-gate.toml").read_text(encoding="utf-8")
-        self.base = self.commit("audit", {"local-gate.toml": trust.replace("audit-rate = 0", "audit-rate = 2")},
-                                lanes=None)
+        self.base = self.commit(
+            "audit", {"local-gate.toml": trust.replace("audit-rate = 0", "audit-rate = 2")}, lanes=None
+        )
         for i in range(6):
             self.setUp_queue(f"v{i}\n")
             expected = audit_sampled(self.head, 2)

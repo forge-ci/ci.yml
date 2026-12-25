@@ -62,8 +62,10 @@ def _to_record(path: Path, index: int, item: object) -> BenchmarkRecord:
         raise PerfCompareError(f"{path}: benchmarks[{index}].name must be a non-empty string")
     if not isinstance(unit, str) or not unit:
         raise PerfCompareError(f"{path}: benchmarks[{index}].unit must be a non-empty string")
-    if not isinstance(samples_raw, list) or not samples_raw or not all(
-        isinstance(s, (int, float)) and not isinstance(s, bool) for s in samples_raw
+    if (
+        not isinstance(samples_raw, list)
+        or not samples_raw
+        or not all(isinstance(s, (int, float)) and not isinstance(s, bool) for s in samples_raw)
     ):
         raise PerfCompareError(f"{path}: benchmarks[{index}].samples must be a non-empty list of numbers")
     if not isinstance(median, (int, float)) or isinstance(median, bool):
@@ -88,9 +90,7 @@ def load_benchmark_file(path: Path) -> BenchmarkFile:
     raw_benchmarks = raw.get("benchmarks")
     if not isinstance(raw_benchmarks, list):
         raise PerfCompareError(f"{path}: missing 'benchmarks' array")
-    records = tuple(
-        _to_record(path, i, item) for i, item in enumerate(raw_benchmarks)
-    )
+    records = tuple(_to_record(path, i, item) for i, item in enumerate(raw_benchmarks))
     seen: set[str] = set()
     for r in records:
         if r.name in seen:
@@ -134,8 +134,12 @@ def compare(baseline: BenchmarkFile, current: BenchmarkFile, threshold_pct: floa
         regression = threshold_pct is not None and delta_pct is not None and delta_pct > threshold_pct
         deltas.append(
             BenchmarkDelta(
-                name=name, unit=c.unit, baseline_median=b.median, current_median=c.median,
-                delta_pct=delta_pct, regression=regression,
+                name=name,
+                unit=c.unit,
+                baseline_median=b.median,
+                current_median=c.median,
+                delta_pct=delta_pct,
+                regression=regression,
             )
         )
     return tuple(deltas)
@@ -195,5 +199,8 @@ def render_text(report: PerfCompareReport) -> str:
         lines.append(f"{d.name:<28} {d.unit:<8} {baseline_s:>12} {current_s:>12} {delta_s:>10}")
     n_regressions = sum(1 for d in report.deltas if d.regression)
     lines.append("")
-    lines.append(f"ci-lint perf compare: {n_regressions} regression(s) over threshold" + ("" if report.gating else " (non-gating)"))
+    lines.append(
+        f"ci-lint perf compare: {n_regressions} regression(s) over threshold"
+        + ("" if report.gating else " (non-gating)")
+    )
     return "\n".join(lines)

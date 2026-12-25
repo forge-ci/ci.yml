@@ -123,7 +123,7 @@ class LexerHelpersTest(unittest.TestCase):
     def test_rust_strip_comments_preserves_strings_and_lines(self) -> None:
         src = (
             'let url = "http://example.com"; // comment "SOLDR_FAKE"\n'
-            '/* outer /* nested */ still comment\n'
+            "/* outer /* nested */ still comment\n"
             '   env::var("SOLDR_BLOCK") */\n'
             'let raw = r#"// not a comment"#;\n'
             'let v = std::env::var("SOLDR_REAL");\n'
@@ -138,7 +138,7 @@ class LexerHelpersTest(unittest.TestCase):
 
     def test_rust_cfg_test_ranges_bounds_inline_mod_only(self) -> None:
         src = (
-            '#[cfg(test)]\nmod external;\n'
+            "#[cfg(test)]\nmod external;\n"
             '#[cfg(not(test))]\nfn prod() { std::env::var("SOLDR_PROD"); }\n'
             '#[cfg(test)]\nmod tests {\n    fn t() { std::env::var("SOLDR_TEST"); }\n}\n'
         )
@@ -208,8 +208,7 @@ class EnvSchemaTest(unittest.TestCase):
             _write(
                 root,
                 "ci.toml",
-                _BASE_CI_TOML
-                + '\n[env]\nregistry = ""\nprefixes = []\nmode = "bogus"\nextra_key = 1\n',
+                _BASE_CI_TOML + '\n[env]\nregistry = ""\nprefixes = []\nmode = "bogus"\nextra_key = 1\n',
             )
             loaded = load_ci_toml(root)
             rules = [f.rule for f in loaded.findings]
@@ -272,11 +271,11 @@ class RegistryLoaderTest(unittest.TestCase):
 class CrossLanguageScannerTest(unittest.TestCase):
     def test_rust_key_positions_comments_and_tests(self) -> None:
         src = (
-            'fn run() {\n'
+            "fn run() {\n"
             '    let _ = std::env::var("SOLDR_VAR");\n'
-            '    let _ = env::var_os(\n'
+            "    let _ = env::var_os(\n"
             '        "SOLDR_VAR_OS",\n'
-            '    );\n'
+            "    );\n"
             '    std::env::set_var("SOLDR_SET", "1");\n'
             '    std::env::remove_var("SOLDR_REM");\n'
             '    cmd.env("SOLDR_CMD", "1").env_remove("SOLDR_CMD_REM");\n'
@@ -285,11 +284,11 @@ class CrossLanguageScannerTest(unittest.TestCase):
             '    // std::env::var("SOLDR_IN_COMMENT")\n'
             '    /* cmd.env("SOLDR_IN_BLOCK", "1"); */\n'
             '    let _ = std::env::var("SOLDR_ALLOWED"); // ci-lint: allow GEN-035 legacy test\n'
-            '}\n'
-            '#[cfg(test)]\n'
-            'mod tests {\n'
+            "}\n"
+            "#[cfg(test)]\n"
+            "mod tests {\n"
             '    fn t() { let _ = std::env::var("SOLDR_IN_TEST"); }\n'
-            '}\n'
+            "}\n"
         )
         refs = scan_rust(src, "crates/app/src/lib.rs")
         keys = {r.key for r in refs}
@@ -315,8 +314,8 @@ class CrossLanguageScannerTest(unittest.TestCase):
     def test_python_key_positions_docstrings_and_fallback(self) -> None:
         src = (
             '"""Module docstring mentioning os.getenv("SOLDR_DOCSTRING")."""\n'
-            'import os\n'
-            'from os import environ as E, getenv\n'
+            "import os\n"
+            "from os import environ as E, getenv\n"
             'a = os.environ["SOLDR_SUB"]\n'
             'b = os.environ.get("SOLDR_GET")\n'
             'c = E.pop("SOLDR_POP", None)\n'
@@ -334,35 +333,35 @@ class CrossLanguageScannerTest(unittest.TestCase):
 
     def test_js_key_positions_and_comments(self) -> None:
         src = (
-            'const a = process.env.SOLDR_DOT;\n'
+            "const a = process.env.SOLDR_DOT;\n"
             'const b = process.env["SOLDR_DQ"];\n'
             "const c = process.env['SOLDR_SQ'];\n"
-            'const d = process.env[`SOLDR_TQ`];\n'
-            'const { SOLDR_DESTR, OTHER: x } = process.env;\n'
-            '// process.env.SOLDR_LINE_COMMENT\n'
+            "const d = process.env[`SOLDR_TQ`];\n"
+            "const { SOLDR_DESTR, OTHER: x } = process.env;\n"
+            "// process.env.SOLDR_LINE_COMMENT\n"
             '/* process.env["SOLDR_BLOCK_COMMENT"] */\n'
-            'const ok = process.env.SOLDR_ALLOWED; // ci-lint: allow GEN-035 compat\n'
+            "const ok = process.env.SOLDR_ALLOWED; // ci-lint: allow GEN-035 compat\n"
         )
         keys = {r.key for r in scan_js(src)}
         self.assertEqual({"SOLDR_DOT", "SOLDR_DQ", "SOLDR_SQ", "SOLDR_TQ", "SOLDR_DESTR", "OTHER"}, keys)
 
     def test_yaml_env_blocks_expressions_and_run_steps(self) -> None:
         src = (
-            'env:\n'
+            "env:\n"
             '  SOLDR_TOP: "1"\n'
             '  # SOLDR_COMMENTED: "1"\n'
             '  SOLDR_ALLOWED: "1"  # ci-lint: allow GEN-035 intentional\n'
-            'jobs:\n'
-            '  build:\n'
-            '    if: ${{ env.SOLDR_EXPR == \'1\' }}\n'
+            "jobs:\n"
+            "  build:\n"
+            "    if: ${{ env.SOLDR_EXPR == '1' }}\n"
             '    env: { SOLDR_INLINE: "yes" }\n'
-            '    steps:\n'
-            '      - run: export SOLDR_RUN_ONE=1\n'
-            '      - run: |\n'
+            "    steps:\n"
+            "      - run: export SOLDR_RUN_ONE=1\n"
+            "      - run: |\n"
             '          echo "${SOLDR_RUN_BLOCK}"\n'
             '          # echo "$SOLDR_RUN_COMMENT"\n'
-            '      - shell: pwsh\n'
-            '        run: echo $env:SOLDR_PWSH\n'
+            "      - shell: pwsh\n"
+            "        run: echo $env:SOLDR_PWSH\n"
         )
         keys = {r.key for r in scan_yaml(src)}
         self.assertEqual(
@@ -372,13 +371,13 @@ class CrossLanguageScannerTest(unittest.TestCase):
 
     def test_shell_key_positions_quotes_and_comments(self) -> None:
         src = (
-            '#!/usr/bin/env bash\n'
+            "#!/usr/bin/env bash\n"
             'echo "$SOLDR_BARE" "${SOLDR_BRACED:-fallback}"\n'
-            'export SOLDR_EXPORT=1\n'
-            'unset SOLDR_UNSET\n'
-            'SOLDR_INLINE_ASSIGN=1 soldr test\n'
+            "export SOLDR_EXPORT=1\n"
+            "unset SOLDR_UNSET\n"
+            "SOLDR_INLINE_ASSIGN=1 soldr test\n"
             "echo '$SOLDR_SINGLE_QUOTED'\n"
-            '# export SOLDR_COMMENT=1\n'
+            "# export SOLDR_COMMENT=1\n"
             'echo "$SOLDR_ALLOWED"  # ci-lint: allow GEN-035 debug\n'
         )
         keys = {r.key for r in scan_shell(src)}
@@ -407,11 +406,15 @@ class Gen035VerdictsTest(unittest.TestCase):
                 json.dumps([{"name": "SOLDR_KNOWN", "type": "bool", "owner": "owned", "visibility": "public"}]),
             )
             _write(root, "docs/ENV.md", "# Env\n- `SOLDR_KNOWN`\n")
-            _write(root, "src/lib.rs", 'fn f() { let _ = std::env::var("SOLDR_BAD_RS"); let _ = std::env::var("SOLDR_KNOWN"); }\n')
+            _write(
+                root,
+                "src/lib.rs",
+                'fn f() { let _ = std::env::var("SOLDR_BAD_RS"); let _ = std::env::var("SOLDR_KNOWN"); }\n',
+            )
             _write(root, "scripts/run.py", 'import os\nx = os.getenv("SOLDR_BAD_PY")\n')
-            _write(root, "action/index.ts", 'const x = process.env.SOLDR_BAD_TS;\n')
+            _write(root, "action/index.ts", "const x = process.env.SOLDR_BAD_TS;\n")
             _write(root, ".github/workflows/ci.yml", 'env:\n  SOLDR_BAD_YAML: "1"\n')
-            _write(root, "scripts/helper.sh", 'export SOLDR_BAD_SH=1\n')
+            _write(root, "scripts/helper.sh", "export SOLDR_BAD_SH=1\n")
             _write(root, "scripts/extless", '#!/bin/sh\necho "$SOLDR_BAD_SHEBANG"\n')
 
             res = scan_env_registry(self._env_cfg(), root)
@@ -453,22 +456,22 @@ class Gen035VerdictsTest(unittest.TestCase):
             _write(
                 root,
                 "crates/core/src/env.rs",
-                'pub enum EnvKey { CacheDir, RustupToolchain }\n'
+                "pub enum EnvKey { CacheDir, RustupToolchain }\n"
                 'pub fn read() { let _ = std::env::var("SOLDR_CACHE_DIR"); }\n',
             )
             _write(
                 root,
                 "crates/app/src/main.rs",
-                'fn bad() {\n'
+                "fn bad() {\n"
                 '    let _ = std::env::var("SOLDR_CACHE_DIR");\n'
                 '    let _ = std::env::var("RUSTUP_TOOLCHAIN");\n'
                 '    let _ = std::ffi::OsStr::new("UTF8");\n'
-                '    let _ = EnvKey::CacheDir;\n'
-                '}\n'
-                '#[cfg(test)]\n'
-                'mod tests {\n'
+                "    let _ = EnvKey::CacheDir;\n"
+                "}\n"
+                "#[cfg(test)]\n"
+                "mod tests {\n"
                 '    fn ok() { let _ = std::env::var("SOLDR_CACHE_DIR"); }\n'
-                '}\n',
+                "}\n",
             )
             _write(root, "crates/app/tests/integ.rs", 'fn ok() { let _ = std::env::var("SOLDR_CACHE_DIR"); }\n')
             _write(root, "crates/app/src/helper_tests.rs", 'fn ok() { let _ = std::env::var("SOLDR_CACHE_DIR"); }\n')
@@ -499,8 +502,7 @@ class Gen035VerdictsTest(unittest.TestCase):
             _write(
                 root,
                 "crates/app/src/lib.rs",
-                '// SOLDR_DEAD_KEY comment must not count as a reference\n'
-                'fn f() { let _ = EnvKey::RustEnum; }\n',
+                "// SOLDR_DEAD_KEY comment must not count as a reference\nfn f() { let _ = EnvKey::RustEnum; }\n",
             )
             _write(root, "app.py", 'import os\nos.getenv("SOLDR_LIVE_PUBLIC")\nos.getenv("SOLDR_UNDOC_PUBLIC")\n')
 
@@ -513,7 +515,9 @@ class Gen035VerdictsTest(unittest.TestCase):
             messages = [f.message for f in reviews]
             self.assertEqual(2, len(reviews), messages)
             self.assertTrue(any("SOLDR_DEAD_KEY" in m and "no code reference" in m for m in messages))
-            self.assertTrue(any("SOLDR_UNDOC_PUBLIC" in m and "missing from the repository's env docs" in m for m in messages))
+            self.assertTrue(
+                any("SOLDR_UNDOC_PUBLIC" in m and "missing from the repository's env docs" in m for m in messages)
+            )
 
     def test_allow_comment_requires_reason(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -522,7 +526,7 @@ class Gen035VerdictsTest(unittest.TestCase):
             _write(
                 root,
                 "a.py",
-                'import os\n'
+                "import os\n"
                 'x = os.getenv("SOLDR_OK")  # ci-lint: allow GEN-035 temporary migration\n'
                 'y = os.getenv("SOLDR_NO_REASON")  # ci-lint: allow GEN-035\n',
             )
@@ -611,7 +615,9 @@ class Gen035RatchetTest(unittest.TestCase):
             root = Path(tmp)
             _write(root, "docs/env.json", "[]")
             _write(root, "a.py", 'import os\nx = os.getenv("SOLDR_X")\n')
-            cfg = EnvConfig(registry="docs/env.json", prefixes=("SOLDR_",), mode="ratchet", base_ref="origin/nonexistent")
+            cfg = EnvConfig(
+                registry="docs/env.json", prefixes=("SOLDR_",), mode="ratchet", base_ref="origin/nonexistent"
+            )
             res = scan_env_registry(cfg, root)
             reviews = [f for f in res.findings if f.status == Status.NEEDS_REVIEW]
             self.assertEqual(1, len(reviews))
@@ -685,7 +691,11 @@ class Gen035FixtureTest(unittest.TestCase):
         )
         self.assertEqual(2, len(reviews))
         self.assertTrue(any("SOLDR_DEAD_KEY" in f.message and "no code reference" in f.message for f in reviews))
-        self.assertTrue(any("SOLDR_DEAD_KEY" in f.message and "missing from the repository's env docs" in f.message for f in reviews))
+        self.assertTrue(
+            any(
+                "SOLDR_DEAD_KEY" in f.message and "missing from the repository's env docs" in f.message for f in reviews
+            )
+        )
 
 
 if __name__ == "__main__":

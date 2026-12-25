@@ -12,19 +12,17 @@ not resolve to a valid thing" -- documented as a decision in docs/ci-toml.md.
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 import tomllib
-from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.cache.families import ALLOWED_VIA_VALUES
 from ci_lint.finding import Finding
 from ci_lint.local_gate import GateConfig, parse_gate_table
 from ci_lint.queue_health_config import HealthConfig, parse_health
-from ci_lint.toml_cursor import Cursor, StrMap, StrTupleMap, TomlValue
+from ci_lint.toml_cursor import Cursor, StrMap, StrTupleMap
 
 LINTER_RE = re.compile(rf"^{repo_identity.CI_YML_RE}@([0-9a-fA-F]{{40}})$", re.IGNORECASE)
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
@@ -374,6 +372,7 @@ def profile_excludes_rule(profile: str, rule: str) -> bool:
     family = rule.split("-", 1)[0]
     return family in PROFILE_EXCLUDED_FAMILIES.get(profile, frozenset())
 
+
 _MAX_AGE_HOURS_MAX = 168.0
 
 
@@ -568,9 +567,7 @@ def _parse_platforms(root: Cursor) -> PlatformIndex:
         group = sub.str_("group")
         wheel = sub.str_("wheel", required=False)
         sub.finish()
-        out[pid] = Platform(
-            id=pid, target=target or "", runs_on=runs_on or "", group=group or "", wheel=wheel
-        )
+        out[pid] = Platform(id=pid, target=target or "", runs_on=runs_on or "", group=group or "", wheel=wheel)
     return out
 
 
@@ -664,9 +661,7 @@ def _parse_suites(root: Cursor) -> SuiteIndex:
         kind = sub.str_("kind", required=False)
         gating = sub.bool_("gating", required=False, default=True)
         sub.finish()
-        out[sid] = Suite(
-            id=sid, run=run, required=bool(required), cache=cache, kind=kind, gating=bool(gating)
-        )
+        out[sid] = Suite(id=sid, run=run, required=bool(required), cache=cache, kind=kind, gating=bool(gating))
     return out
 
 
@@ -772,7 +767,7 @@ def _parse_cache_shapes(root: Cursor, fsub: Cursor, fam_id: str) -> tuple[CacheS
                     message=f"'cache.family.{fam_id}.shapes.{scope}.max' is not a size "
                     f"({shape_max!r}); a shape with an unusable ceiling would be silently "
                     "dropped from the family's footprint and understate CACHE-004",
-                    fix=f"write 'max = \"1500MB\"' (a number and one of B/KB/MB/GB)",
+                    fix="write 'max = \"1500MB\"' (a number and one of B/KB/MB/GB)",
                 )
             )
         elif shape_max:
@@ -844,7 +839,7 @@ def _parse_forge_budget(root: Cursor, sub: Cursor) -> str | None:
                 rule="CT-002",
                 path=root.source,
                 message=f"'cache.forge-budget' is not a parseable size ({forge_budget!r})",
-                fix='set \'cache.forge-budget\' to a number + unit, e.g. "50GB"',
+                fix="set 'cache.forge-budget' to a number + unit, e.g. \"50GB\"",
             )
         )
     return forge_budget
@@ -925,8 +920,7 @@ def _parse_cache(root: Cursor) -> CacheConfig:
                 Finding(
                     rule="CT-002",
                     path=root.source,
-                    message=f"'cache.family.{fam_id}.via' = {via!r} is not one of "
-                    f"{sorted(ALLOWED_VIA_VALUES)}",
+                    message=f"'cache.family.{fam_id}.via' = {via!r} is not one of {sorted(ALLOWED_VIA_VALUES)}",
                     fix=f"set 'cache.family.{fam_id}.via' to a recognized value (see docs/ci-toml.md's "
                     "cache-family table) -- a new setup-soldr-owned family needs a new "
                     "ci_lint.cache.families.FamilyShape entry, cited against setup-soldr's source, "
@@ -941,8 +935,7 @@ def _parse_cache(root: Cursor) -> CacheConfig:
                 Finding(
                     rule="CT-002",
                     path=root.source,
-                    message=f"'cache.family.{fam_id}.per' = {per!r} is not one of "
-                    f"{sorted(CACHE_FAMILY_PER_VALUES)}",
+                    message=f"'cache.family.{fam_id}.per' = {per!r} is not one of {sorted(CACHE_FAMILY_PER_VALUES)}",
                     fix=f"set 'cache.family.{fam_id}.per' to one of: "
                     + ", ".join(sorted(CACHE_FAMILY_PER_VALUES))
                     + " (or omit it, which defaults to 'none')",
@@ -977,15 +970,31 @@ def _parse_cache(root: Cursor) -> CacheConfig:
         shapes = _parse_cache_shapes(root, fsub, fam_id)
         fsub.finish()
         family[fam_id] = CacheFamily(
-            id=fam_id, via=via, max=max_, lockfile=bool(lockfile), per=per, min=min_, key=key or None,
-            evict=evict, promote=promote, prefix=literal, shapes=tuple(shapes),
+            id=fam_id,
+            via=via,
+            max=max_,
+            lockfile=bool(lockfile),
+            per=per,
+            min=min_,
+            key=key or None,
+            evict=evict,
+            promote=promote,
+            prefix=literal,
+            shapes=tuple(shapes),
         )
     promote = _parse_cache_promote(root, sub)
     share = _parse_cache_share(root, sub, family)
     sub.finish()
     return CacheConfig(
-        budget=budget, write_on=write_on, never=never, retired=retired, pr=pr, family=family,
-        promote=promote, share=share, forge_budget=forge_budget,
+        budget=budget,
+        write_on=write_on,
+        never=never,
+        retired=retired,
+        pr=pr,
+        family=family,
+        promote=promote,
+        share=share,
+        forge_budget=forge_budget,
     )
 
 
@@ -1014,9 +1023,7 @@ def _parse_cache_promote(root: Cursor, sub: Cursor) -> CachePromote:
     return CachePromote(mode=mode, max_age_hours=168.0 if hours is None else hours)
 
 
-def _parse_cache_share(
-    root: Cursor, sub: Cursor, family: CacheFamilyIndex
-) -> tuple[CacheShare, ...]:
+def _parse_cache_share(root: Cursor, sub: Cursor, family: CacheFamilyIndex) -> tuple[CacheShare, ...]:
     """`[cache.share.<family-id>]` -- the scope each named family is shared
     over. A share entry must name a family this ci.toml declares: a scope
     for a family that does not exist describes nothing."""
@@ -1202,24 +1209,27 @@ def _parse_reuse_required_jobs(root: Cursor, sub: Cursor) -> tuple[str, ...] | N
         return None
     if isinstance(raw, str):
         _reuse_finding(
-            root, sub, "required-jobs",
-            f"the only accepted string is \"plan\", got {raw!r}",
-            "set 'reuse.default-branch.required-jobs' to \"plan\" or to an array of exact "
-            "job display names",
+            root,
+            sub,
+            "required-jobs",
+            f'the only accepted string is "plan", got {raw!r}',
+            "set 'reuse.default-branch.required-jobs' to \"plan\" or to an array of exact job display names",
         )
         return None
     if not raw or any(not j.strip() for j in raw):
         _reuse_finding(
-            root, sub, "required-jobs",
-            f"must be \"plan\" or a non-empty array of unique non-empty job display names, "
-            f"got {list(raw)!r}",
-            "set 'reuse.default-branch.required-jobs' to \"plan\" or to an array of exact "
-            "job display names",
+            root,
+            sub,
+            "required-jobs",
+            f'must be "plan" or a non-empty array of unique non-empty job display names, got {list(raw)!r}',
+            "set 'reuse.default-branch.required-jobs' to \"plan\" or to an array of exact job display names",
         )
         return None
     if len(set(raw)) != len(raw):
         _reuse_finding(
-            root, sub, "required-jobs",
+            root,
+            sub,
+            "required-jobs",
             f"has duplicate entries: {list(raw)!r}",
             "list each proving job display name exactly once",
         )
@@ -1243,7 +1253,9 @@ def _parse_reuse(root: Cursor) -> ReuseConfig:
     mode = sub.str_("mode", required=False, default="off") or "off"
     if mode not in _REUSE_MODES:
         _reuse_finding(
-            root, sub, "mode",
+            root,
+            sub,
+            "mode",
             f"must be one of {', '.join(repr(m) for m in _REUSE_MODES)}, got {mode!r}",
             f"set 'reuse.default-branch.mode' to one of {', '.join(repr(m) for m in _REUSE_MODES)}",
         )
@@ -1252,7 +1264,9 @@ def _parse_reuse(root: Cursor) -> ReuseConfig:
     workflows = sub.list_str("workflows", required=False, default=("ci.yml",))
     if not workflows or any(not w.strip() for w in workflows):
         _reuse_finding(
-            root, sub, "workflows",
+            root,
+            sub,
+            "workflows",
             f"must be a non-empty array of non-empty workflow file names, got {list(workflows)!r}",
             "set 'reuse.default-branch.workflows' to a non-empty array such as [\"ci.yml\"]",
         )
@@ -1266,7 +1280,9 @@ def _parse_reuse(root: Cursor) -> ReuseConfig:
     max_age_hours = 24.0 if max_age is None else max_age
     if not 0 < max_age_hours <= _MAX_AGE_HOURS_MAX:
         _reuse_finding(
-            root, sub, "max-age-hours",
+            root,
+            sub,
+            "max-age-hours",
             f"must satisfy 0 < x <= {_MAX_AGE_HOURS_MAX:g}, got {max_age_hours!r}",
             f"set 'reuse.default-branch.max-age-hours' to a number in (0, {_MAX_AGE_HOURS_MAX:g}]",
         )
@@ -1292,7 +1308,9 @@ def _parse_env_paths(root: Cursor, sub: Cursor, key: str) -> tuple[str, ...]:
     cleaned = tuple(v.strip() for v in values)
     if any(not v for v in cleaned):
         _reuse_finding(
-            root, sub, key,
+            root,
+            sub,
+            key,
             f"entries must be non-empty repo-relative paths, got {list(values)!r}",
             f"set '{sub.key_path(key)}' to a non-empty path or array of paths",
         )
@@ -1308,21 +1326,27 @@ def _parse_env(root: Cursor) -> EnvConfig | None:
     registry = (sub.str_("registry", required=True) or "").strip()
     if raw.get("registry") is not None and isinstance(raw.get("registry"), str) and not registry:
         _reuse_finding(
-            root, sub, "registry",
+            root,
+            sub,
+            "registry",
             "must be a non-empty repo-relative path to the JSON registry",
             "set 'env.registry' to e.g. \"docs/env.json\"",
         )
     prefixes = sub.list_str("prefixes", required=True)
     if raw.get("prefixes") is not None and (not prefixes or any(not p.strip() for p in prefixes)):
         _reuse_finding(
-            root, sub, "prefixes",
+            root,
+            sub,
+            "prefixes",
             f"must be a non-empty array of non-empty key prefixes, got {list(prefixes)!r}",
-            "set 'env.prefixes' to e.g. [\"SOLDR_\", \"ZCCACHE_\"]",
+            'set \'env.prefixes\' to e.g. ["SOLDR_", "ZCCACHE_"]',
         )
     mode = sub.str_("mode", required=False, default="enforce") or "enforce"
     if mode not in ENV_MODES:
         _reuse_finding(
-            root, sub, "mode",
+            root,
+            sub,
+            "mode",
             f"must be one of {', '.join(repr(m) for m in ENV_MODES)}, got {mode!r}",
             f"set 'env.mode' to one of {', '.join(repr(m) for m in ENV_MODES)}",
         )
@@ -1330,7 +1354,9 @@ def _parse_env(root: Cursor) -> EnvConfig | None:
     base_ref = (sub.str_("base-ref", required=False, default="origin/main") or "").strip()
     if not base_ref:
         _reuse_finding(
-            root, sub, "base-ref",
+            root,
+            sub,
+            "base-ref",
             "must be a non-empty git ref",
             "set 'env.base-ref' to e.g. \"origin/main\"",
         )
@@ -1372,7 +1398,10 @@ def _parse_release(root: Cursor, publish: Cursor) -> ReleaseDecl | None:
         mode = "report"
     if version_from is not None and version_from not in RELEASE_VERSION_SOURCES:
         _reuse_finding(
-            root, sub, "version-from", f"got {version_from!r}",
+            root,
+            sub,
+            "version-from",
+            f"got {version_from!r}",
             f"set it to one of {', '.join(RELEASE_VERSION_SOURCES)}",
         )
         version_from = None
@@ -1416,11 +1445,14 @@ def _parse_exceptions(root: Cursor) -> tuple[ExceptionEntry, ...]:
         artifact = sub.str_("artifact") if rule == "REL-009" else None
         sub.finish()
         if rule == "REL-009" and (not reason.strip() or re.search(r"^\s*$|[*?]", artifact or "")):
-            root.findings.append(Finding(
-                rule="CT-002", path=root.source,
-                message=f"'exceptions[{idx}]' needs a specific artifact and a written reason",
-                fix="copy the exact REL-009 artifact identity and explain the deviation",
-            ))
+            root.findings.append(
+                Finding(
+                    rule="CT-002",
+                    path=root.source,
+                    message=f"'exceptions[{idx}]' needs a specific artifact and a written reason",
+                    fix="copy the exact REL-009 artifact identity and explain the deviation",
+                )
+            )
         if issue and not URL_RE.match(issue):
             root.findings.append(
                 Finding(
@@ -1631,13 +1663,12 @@ def _validate_cross_refs(ci: CiToml) -> list[Finding]:  # noqa: C901
             bad(
                 f"'rust.public-role' must be one of {', '.join(repr(r) for r in RUST_PUBLIC_ROLES)}, "
                 f"got {ci.rust.public_role!r}",
-                "set 'rust.public-role' to \"amalgam\" (default) or \"library\"",
+                'set \'rust.public-role\' to "amalgam" (default) or "library"',
             )
         elif ci.rust.public_role == "library" and ci.profile != "rust-library":
             bad(
                 f"'rust.public-role' = \"library\" requires profile 'rust-library', got {ci.profile!r}",
-                "remove 'rust.public-role' (a shipped app's public crate is a re-export amalgam), "
-                "or fix 'profile'",
+                "remove 'rust.public-role' (a shipped app's public crate is a re-export amalgam), or fix 'profile'",
             )
 
     # profile requirements (section A)
@@ -1645,7 +1676,7 @@ def _validate_cross_refs(ci: CiToml) -> list[Finding]:  # noqa: C901
         if ci.python is None:
             bad(
                 "profile 'rust-pypi-app' requires a [python] table",
-                "add [python] with backend = \"soldr\" and [python.cli]",
+                'add [python] with backend = "soldr" and [python.cli]',
             )
         elif ci.python.backend != "soldr":
             bad(
@@ -1685,8 +1716,7 @@ def _validate_cross_refs(ci: CiToml) -> list[Finding]:  # noqa: C901
                 bad(
                     f"'reuse.default-branch.workflows' names {wf!r}, which is not declared in "
                     f"'[allow].workflows' ({', '.join(sorted(ci.allow.workflows)) or 'none'})",
-                    f"add '{wf}' to '[allow.workflows]' in {source}, or drop it from "
-                    "'reuse.default-branch.workflows'",
+                    f"add '{wf}' to '[allow.workflows]' in {source}, or drop it from 'reuse.default-branch.workflows'",
                 )
 
     return out

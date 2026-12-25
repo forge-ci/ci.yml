@@ -297,11 +297,7 @@ def _sdist_include_patterns(pyproject: dict[str, TomlValue]) -> list[str] | None
             if not isinstance(path, str) or not path.strip():
                 continue
             fmt = entry.get("format")
-            applies = (
-                fmt is None
-                or fmt == "sdist"
-                or (isinstance(fmt, list) and "sdist" in fmt)
-            )
+            applies = fmt is None or fmt == "sdist" or (isinstance(fmt, list) and "sdist" in fmt)
             if applies:
                 patterns.append(path.strip().lstrip("./"))
     return patterns
@@ -422,12 +418,12 @@ def _check_nested_workspace_sdist_include(repo_root: Path, pyproject: dict[str, 
                 message=(
                     f"Cargo.toml references local path dependency `{nested.dep_path}` inside nested "
                     f"Cargo workspace `{nested.manifest}`, but `[tool.maturin].include` omits "
-                    f"`{nested.manifest}` for `format = \"sdist\"`; offline builds from the sdist "
+                    f'`{nested.manifest}` for `format = "sdist"`; offline builds from the sdist '
                     "cannot resolve workspace inheritance"
                 ),
                 fix=(
                     f'add `{{ path = "{nested.manifest}", format = "sdist" }}` (and any referenced '
-                    f'crate sources under `{ws_dir}/`) to `[tool.maturin].include` in '
+                    f"crate sources under `{ws_dir}/`) to `[tool.maturin].include` in "
                     f"pyproject.toml ({POLICY})"
                 ),
             )

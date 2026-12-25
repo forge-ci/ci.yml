@@ -20,7 +20,8 @@ from ci_lint.attestations import JobDecision
 from ci_lint.cache.audit import AuditError, infer_default_branch, run_audit
 from ci_lint.cache.audit import render_text as render_cache_audit_text
 from ci_lint.cache.audit import to_json_dict as cache_audit_to_json_dict
-from ci_lint.cache.budget import is_forge_ci_env, run_budget as cache_run_budget
+from ci_lint.cache.budget import is_forge_ci_env
+from ci_lint.cache.budget import run_budget as cache_run_budget
 from ci_lint.cache.delta import (
     DeltaError,
     StaleBaseError,
@@ -52,16 +53,36 @@ from ci_lint.cargo_scan import discover_workspace
 from ci_lint.example_drift import ExampleDriftError, compute_example_drift
 from ci_lint.example_drift import render_text as render_example_drift_text
 from ci_lint.example_drift import to_json_dict as example_drift_to_json_dict
+from ci_lint.exceptions import apply_exceptions
 from ci_lint.fbuild_coverage import FbuildCoverageError, check_coverage_preserved, load_coverage_set
 from ci_lint.fbuild_coverage import render_text as render_fbuild_coverage_text
 from ci_lint.fbuild_coverage import to_json_dict as fbuild_coverage_to_json_dict
 from ci_lint.finding import Finding, Status
 from ci_lint.fleet_cli import register as register_fleet
 from ci_lint.gh_repo_cache import register as register_gh_cache
-from ci_lint.github_api import GitHubApiError, default_delete, default_fetch, default_fetch_status, default_graphql
-from ci_lint.github_api import default_write, HttpResult
+from ci_lint.github_api import (
+    GitHubApiError,
+    HttpResult,
+    default_delete,
+    default_fetch,
+    default_fetch_status,
+    default_graphql,
+    default_write,
+)
 from ci_lint.hosted_attestations import verified_jobs, verified_merge_group_jobs
 from ci_lint.local_gate_cli import register as register_local_gate
+from ci_lint.merge_policy import (
+    RolloutError,
+)
+from ci_lint.merge_policy import (
+    render_text as render_merge_policy,
+)
+from ci_lint.merge_policy import (
+    rollout as run_merge_rollout,
+)
+from ci_lint.merge_policy import (
+    to_json_dict as merge_policy_to_json_dict,
+)
 from ci_lint.perf import (
     PERF_SCHEMA_VERSION,
     PerfCompareError,
@@ -95,6 +116,7 @@ from ci_lint.publish_oidc import (
 from ci_lint.publish_oidc import render as render_oidc_check
 from ci_lint.publish_oidc import to_json_dict as oidc_check_to_json_dict
 from ci_lint.py_lint import register as register_py
+from ci_lint.queue_health_cli import register as register_queue_health
 from ci_lint.release import (
     ReleaseVerifyError,
     verify_readback,
@@ -105,7 +127,6 @@ from ci_lint.release import (
 from ci_lint.release import render_text as render_release_verify_text
 from ci_lint.release import to_json_dict as release_verify_to_json_dict
 from ci_lint.release_resume import register as register_release_resume
-from ci_lint.queue_health_cli import register as register_queue_health
 from ci_lint.remote_only import register as register_remote_only
 from ci_lint.reuse import ReuseResult, compute_reuse, empty_result
 from ci_lint.reuse_cli import register as register_reuse
@@ -117,8 +138,8 @@ from ci_lint.rules.cache_payload import (
 from ci_lint.rules.cache_static import check_cache_003_setup_uv
 from ci_lint.rules.cache_static import parse_size as cache_parse_size
 from ci_lint.rules.complexity import register as register_complexity
-from ci_lint.rules.env_registry import register as register_env_registry
 from ci_lint.rules.contract import extract_bracket_tokens
+from ci_lint.rules.env_registry import register as register_env_registry
 from ci_lint.rules.version_published import Sources, check_rel_014_published
 from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage
 from ci_lint.runtime.dylint import render_text as render_dylint_coverage_text
@@ -158,19 +179,12 @@ from ci_lint.runtime.wheel import (
     soldr_requires_floor,
     wheel_check_to_json_dict,
 )
-from ci_lint.exceptions import apply_exceptions
 from ci_lint.schema import CiToml, load_ci_toml
 from ci_lint.selftest import run_selftest
 from ci_lint.settings_audit import DEFAULT_GATE_CHECK_NAME
 from ci_lint.settings_audit import render_text as render_settings_audit_text
 from ci_lint.settings_audit import run_audit as run_settings_audit
 from ci_lint.settings_audit import to_json_dict as settings_audit_to_json_dict
-from ci_lint.merge_policy import (
-    RolloutError,
-    render_text as render_merge_policy,
-    rollout as run_merge_rollout,
-    to_json_dict as merge_policy_to_json_dict,
-)
 
 
 @dataclass(frozen=True)
@@ -273,9 +287,7 @@ def _compute_reuse_for_plan(plan: Plan, event_name: str, event: GitHubEvent) -> 
     return result
 
 
-def _plan_github_output_lines(
-    plan: Plan, reuse_result: ReuseResult | None, pr_number: int | None = None
-) -> list[str]:
+def _plan_github_output_lines(plan: Plan, reuse_result: ReuseResult | None, pr_number: int | None = None) -> list[str]:
     payload = plan.to_json_dict()
     compact = json.dumps(payload, separators=(",", ":"))
     platforms_json = json.dumps([p.id for p in plan.platforms])
@@ -318,9 +330,7 @@ def _plan_github_output_lines(
             for key, entry in reuse_result.reuse.items()
             if key.startswith("platform:") and entry is not None
         }
-        platform_lanes_todo = [
-            pl.to_json_dict() for pl in plan.platform_lanes if pl.id not in reused_platform_ids
-        ]
+        platform_lanes_todo = [pl.to_json_dict() for pl in plan.platform_lanes if pl.id not in reused_platform_ids]
         reuse_json = json.dumps(reuse_result.to_json_dict(), separators=(",", ":"))
         platform_lanes_todo_json = json.dumps(platform_lanes_todo, separators=(",", ":"))
         fast_reused = reuse_result.reuse.get("fast") is not None
@@ -338,9 +348,7 @@ def _plan_github_output_lines(
     return lines
 
 
-def _write_plan_github_output(
-    plan: Plan, reuse_result: ReuseResult | None, pr_number: int | None = None
-) -> None:
+def _write_plan_github_output(plan: Plan, reuse_result: ReuseResult | None, pr_number: int | None = None) -> None:
     gh_out = os.environ.get("GITHUB_OUTPUT")
     if not gh_out:
         return
@@ -374,7 +382,11 @@ def _live_cache_findings(ci: CiToml | None, *, default_branch: str | None) -> li
         ]
     try:
         report = run_audit(
-            ci, fetch=default_fetch, graphql=default_graphql, token=token, repo=repo_slug,
+            ci,
+            fetch=default_fetch,
+            graphql=default_graphql,
+            token=token,
+            repo=repo_slug,
             default_branch=default_branch,
         )
     except AuditError as exc:
@@ -594,9 +606,7 @@ def _cmd_dylint_coverage(args: argparse.Namespace) -> int:
         print(f"ci-lint dylint coverage: {exc}", file=sys.stderr)
         return 2
     print(
-        json.dumps(dylint_coverage_to_json_dict(report), indent=2)
-        if args.json
-        else render_dylint_coverage_text(report)
+        json.dumps(dylint_coverage_to_json_dict(report), indent=2) if args.json else render_dylint_coverage_text(report)
     )
     return 1 if report.findings else 0
 
@@ -650,22 +660,22 @@ def _cmd_wheel_installed(args: argparse.Namespace) -> int:
     if ci is None:
         return 1
     report = check_installed(ci, repo_root, Path(args.venv))
-    print(
-        json.dumps(installed_check_to_json_dict(report), indent=2)
-        if args.json
-        else render_installed_check(report)
-    )
+    print(json.dumps(installed_check_to_json_dict(report), indent=2) if args.json else render_installed_check(report))
     return 1 if any(f.status == Status.VIOLATION for f in report.findings) else 0
 
 
-def _attested_gate_jobs(args: argparse.Namespace, payload: dict[str, JsonValue],
-                        needs: dict[str, JsonValue]) -> tuple[JobDecision, ...]:
+def _attested_gate_jobs(
+    args: argparse.Namespace, payload: dict[str, JsonValue], needs: dict[str, JsonValue]
+) -> tuple[JobDecision, ...]:
     if not getattr(args, "attested_workflow", None):
         return ()
     try:
         return verified_jobs(
-            Path(args.repo).resolve(), args.attested_workflow, payload,
-            event=os.environ.get("GITHUB_EVENT_NAME", ""), needs=needs,
+            Path(args.repo).resolve(),
+            args.attested_workflow,
+            payload,
+            event=os.environ.get("GITHUB_EVENT_NAME", ""),
+            needs=needs,
             local_replay=os.environ.get("ACT", "").strip().lower() == "true",
         )
     except (OSError, ValueError) as exc:
@@ -673,17 +683,22 @@ def _attested_gate_jobs(args: argparse.Namespace, payload: dict[str, JsonValue],
         return ()
 
 
-def _queue_gate_jobs(args: argparse.Namespace, payload: dict[str, JsonValue],
-                     needs: dict[str, JsonValue]) -> QueueReuse | None:
+def _queue_gate_jobs(
+    args: argparse.Namespace, payload: dict[str, JsonValue], needs: dict[str, JsonValue]
+) -> QueueReuse | None:
     """#419 clause 5: merge_group skips need the aggregator's own GET-only re-derivation."""
     if not getattr(args, "attested_workflow", None):
         return None
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     try:
         return verified_merge_group_jobs(
-            Path(args.repo).resolve(), args.attested_workflow, payload,
-            event=os.environ.get("GITHUB_EVENT_NAME", ""), needs=needs,
-            fetch=default_fetch_status if token else None, token=token,
+            Path(args.repo).resolve(),
+            args.attested_workflow,
+            payload,
+            event=os.environ.get("GITHUB_EVENT_NAME", ""),
+            needs=needs,
+            fetch=default_fetch_status if token else None,
+            token=token,
             repo_slug=os.environ.get("GITHUB_REPOSITORY"),
             local_replay=os.environ.get("ACT", "").strip().lower() == "true",
         )
@@ -694,8 +709,14 @@ def _queue_gate_jobs(args: argparse.Namespace, payload: dict[str, JsonValue],
 def _gate_plan(args: argparse.Namespace, needs: dict[str, JsonValue]) -> dict[str, JsonValue]:
     if args.workflow_plan:
         from ci_lint.workflow_gate import build_plan
-        return build_plan(Path(args.repo).resolve(), args.workflow_plan, args.gate_job,
-                          needs, event=os.environ.get("GITHUB_EVENT_NAME", ""))
+
+        return build_plan(
+            Path(args.repo).resolve(),
+            args.workflow_plan,
+            args.gate_job,
+            needs,
+            event=os.environ.get("GITHUB_EVENT_NAME", ""),
+        )
     with open(args.plan, encoding="utf-8") as fh:
         plan = json.load(fh)
     if not isinstance(plan, dict):
@@ -752,7 +773,6 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     repo_slug = os.environ.get("GITHUB_REPOSITORY")
     fetch = default_fetch if token and repo_slug else None
 
-
     report = compute_gate(
         plan,
         needs,
@@ -775,6 +795,7 @@ def _cmd_gate(args: argparse.Namespace) -> int:
 
 def _native_gate_jobs(args: argparse.Namespace, needs: dict[str, JsonValue]):
     from ci_lint.workflow_job_names import WorkflowJobNames
+
     if not args.workflow_plan:
         return None
     return WorkflowJobNames.from_gate(Path(args.repo).resolve(), args.workflow_plan, args.gate_job, needs)
@@ -821,9 +842,7 @@ def _resolve_unspecified_branch(token: str, repo_slug: str, cmd: str, repo_root:
     return None
 
 
-def _require_default_branch(
-    explicit: str | None, token: str, repo_slug: str, cmd: str, repo_root: Path
-) -> str | None:
+def _require_default_branch(explicit: str | None, token: str, repo_slug: str, cmd: str, repo_root: Path) -> str | None:
     """#491: infer the default branch (#425) instead of assuming `main`; a
     repo on `master` would otherwise be judged against the wrong branch.
     Unspecified and uninferable -> `main` if it exists, else `master`; an
@@ -874,7 +893,9 @@ def _cmd_audit(args: argparse.Namespace) -> int:
         repo_root=repo_root,
     )
     report = replace(report, findings=report.findings + tuple(_live_release_findings(repo_root, ci)))
-    print(json.dumps(settings_audit_to_json_dict(report), indent=2) if args.json else render_settings_audit_text(report))
+    print(
+        json.dumps(settings_audit_to_json_dict(report), indent=2) if args.json else render_settings_audit_text(report)
+    )
     return 1 if any(f.status == Status.VIOLATION for f in report.findings) else 0
 
 
@@ -945,7 +966,7 @@ def _cmd_publish_oidc_check(args: argparse.Namespace) -> int:
     if ci.publish.pypi is None or ci.publish.pypi.mode != "mock":
         print(
             "ci-lint publish oidc-check: refusing to run -- ci.toml [publish].pypi.mode must be "
-            f"\"mock\" (got {ci.publish.pypi.mode if ci.publish.pypi else None!r})",
+            f'"mock" (got {ci.publish.pypi.mode if ci.publish.pypi else None!r})',
             file=sys.stderr,
         )
         return 2
@@ -1017,11 +1038,15 @@ def _cmd_release_verify(args: argparse.Namespace) -> int:
     if args.readback:
         extra_findings.extend(verify_readback(Path(args.dist), Path(args.readback), report.artifacts))
     if args.resume:
-        extra_findings.extend(verify_resume(Path(args.dist), Path(args.resume), report.artifacts, candidate_sha=args.sha))
+        extra_findings.extend(
+            verify_resume(Path(args.dist), Path(args.resume), report.artifacts, candidate_sha=args.sha)
+        )
     if extra_findings:
         report = replace(report, findings=report.findings + tuple(extra_findings))
     manifest_path = write_release_manifest(report, Path(args.dist))
-    print(json.dumps(release_verify_to_json_dict(report), indent=2) if args.json else render_release_verify_text(report))
+    print(
+        json.dumps(release_verify_to_json_dict(report), indent=2) if args.json else render_release_verify_text(report)
+    )
     print(f"ci-lint release verify: wrote {manifest_path}", file=sys.stderr)
     return 1 if any(f.status == Status.VIOLATION for f in report.findings) else 0
 
@@ -1081,9 +1106,7 @@ def _cmd_rust_toolchain_build_check(args: argparse.Namespace) -> int:
         print(f"ci-lint rust toolchain-build-check: {exc}", file=sys.stderr)
         return 2
     print(
-        json.dumps(toolchain_build_to_json_dict(report), indent=2)
-        if args.json
-        else render_toolchain_build_text(report)
+        json.dumps(toolchain_build_to_json_dict(report), indent=2) if args.json else render_toolchain_build_text(report)
     )
     return 1 if any(f.status == Status.VIOLATION for f in report.findings) else 0
 
@@ -1118,9 +1141,7 @@ def _cmd_cache_key(args: argparse.Namespace) -> int:
             if not args.platform:
                 print("ci-lint cache key: --pr requires --platform", file=sys.stderr)
                 return 2
-            key = build_delta_key(
-                family_id=args.family, platform_id=args.platform, pr=args.pr, base_key=args.base_key
-            )
+            key = build_delta_key(family_id=args.family, platform_id=args.platform, pr=args.pr, base_key=args.base_key)
         else:
             key = build_family_key(ci, args.family, platform_id=args.platform, repo_root=repo_root).key
     except CacheKeyError as exc:
@@ -1186,8 +1207,14 @@ def _cmd_cache_payload_check(args: argparse.Namespace) -> int:
     findings = check_cache_007_manifest(paths, manifest_path=args.manifest)
     if args.json:
         payload = [
-            {"rule": f.rule, "status": f.status.value, "path": f.path, "line": f.line,
-             "message": f.message, "fix": f.fix}
+            {
+                "rule": f.rule,
+                "status": f.status.value,
+                "path": f.path,
+                "line": f.line,
+                "message": f.message,
+                "fix": f.fix,
+            }
             for f in findings
         ]
         print(json.dumps(payload, indent=2))
@@ -1225,7 +1252,11 @@ def _cmd_cache_audit(args: argparse.Namespace) -> int:
     token, repo_slug = creds.token, creds.repo_slug
     try:
         report = run_audit(
-            ci, fetch=default_fetch, graphql=default_graphql, token=token, repo=repo_slug,
+            ci,
+            fetch=default_fetch,
+            graphql=default_graphql,
+            token=token,
+            repo=repo_slug,
             default_branch=args.default_branch,
         )
     except AuditError as exc:
@@ -1295,8 +1326,15 @@ def _cmd_cache_trim(args: argparse.Namespace) -> int:
     token, repo_slug = creds.token, creds.repo_slug
     delete_fn = None if args.dry_run else default_delete
     result = cache_trim(
-        ci, fetch=default_fetch, graphql=default_graphql, delete=delete_fn, token=token, repo=repo_slug,
-        max_deletes=args.max_deletes, dry_run=args.dry_run, default_branch=args.default_branch,
+        ci,
+        fetch=default_fetch,
+        graphql=default_graphql,
+        delete=delete_fn,
+        token=token,
+        repo=repo_slug,
+        max_deletes=args.max_deletes,
+        dry_run=args.dry_run,
+        default_branch=args.default_branch,
     )
     print(json.dumps(result.to_json_dict(), indent=2) if args.json else result.render())
     return 1 if result.errors else 0
@@ -1335,9 +1373,17 @@ def _cmd_cache_janitor(args: argparse.Namespace) -> int:
     token, repo_slug = creds.token, creds.repo_slug
     delete_fn = None if args.dry_run else default_delete
     janitor_report = cache_janitor(
-        ci, fetch=default_fetch, graphql=default_graphql, delete=delete_fn, token=token, repo=repo_slug,
-        max_deletes=args.max_deletes, dry_run=args.dry_run, stale_days=args.stale_days,
-        default_branch=args.default_branch, enforce_budget=args.enforce_budget,
+        ci,
+        fetch=default_fetch,
+        graphql=default_graphql,
+        delete=delete_fn,
+        token=token,
+        repo=repo_slug,
+        max_deletes=args.max_deletes,
+        dry_run=args.dry_run,
+        stale_days=args.stale_days,
+        default_branch=args.default_branch,
+        enforce_budget=args.enforce_budget,
         forge_ci=_resolve_forge_ci_flag(args),
     )
     result, table = janitor_report.result, janitor_report.text
@@ -1370,8 +1416,15 @@ def _cmd_cache_budget(args: argparse.Namespace) -> int:
     if default_branch is None:
         return 1
     verdict = cache_run_budget(
-        ci, fetch=default_fetch, token=token, repo=repo_slug, event_name=event_name, ref=ref,
-        pr_number=pr_number, default_branch=default_branch, forge_ci=_resolve_forge_ci_flag(args),
+        ci,
+        fetch=default_fetch,
+        token=token,
+        repo=repo_slug,
+        event_name=event_name,
+        ref=ref,
+        pr_number=pr_number,
+        default_branch=default_branch,
+        forge_ci=_resolve_forge_ci_flag(args),
     )
     # [cache.pr] mode "none": an ungated setup-uv saves a PR entry on every
     # push. Report the cause from the workflow files, not just the live
@@ -1420,9 +1473,17 @@ def _cmd_cache_preprune(args: argparse.Namespace) -> int:
     token, repo_slug = creds.token, creds.repo_slug
     delete_fn = None if args.dry_run else default_delete
     preprune_report = cache_preprune(
-        ci, fetch=default_fetch, graphql=default_graphql, delete=delete_fn, token=token, repo=repo_slug,
-        lockfile_changed=args.lockfile_changed, max_deletes=args.max_deletes, dry_run=args.dry_run,
-        default_branch=args.default_branch, forge_ci=_resolve_forge_ci_flag(args),
+        ci,
+        fetch=default_fetch,
+        graphql=default_graphql,
+        delete=delete_fn,
+        token=token,
+        repo=repo_slug,
+        lockfile_changed=args.lockfile_changed,
+        max_deletes=args.max_deletes,
+        dry_run=args.dry_run,
+        default_branch=args.default_branch,
+        forge_ci=_resolve_forge_ci_flag(args),
     )
     result, summary = preprune_report.result, preprune_report.text
     if args.json:
@@ -1575,8 +1636,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--log",
         action="append",
         default=[],
-        help="a Dylint job log (gh run view --job <id> --log) or ci/dylint.py's --results-out JSON; "
-        "repeatable",
+        help="a Dylint job log (gh run view --job <id> --log) or ci/dylint.py's --results-out JSON; repeatable",
     )
     p_dylint_coverage.add_argument("--json", action="store_true")
     p_dylint_coverage.set_defaults(func=_cmd_dylint_coverage)
@@ -1629,8 +1689,11 @@ def build_parser() -> argparse.ArgumentParser:
     gate_plan.add_argument("--workflow-plan", help="derive native job selection from this workflow basename")
     p_gate.add_argument("--gate-job", default="ci-ok", help="native aggregation job whose needs define coverage")
     p_gate.add_argument("--needs", required=True)
-    p_gate.add_argument("--attested-workflow", default=None,
-                        help="workflow basename whose skipped jobs must be reverified from the PR base policy and head attestations")
+    p_gate.add_argument(
+        "--attested-workflow",
+        default=None,
+        help="workflow basename whose skipped jobs must be reverified from the PR base policy and head attestations",
+    )
     p_gate.add_argument(
         "--reuse",
         default=None,
@@ -1657,7 +1720,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_selftest = sub.add_parser("selftest", help="run ci_lint's own unittest suite")
     p_selftest.set_defaults(func=_cmd_selftest)
 
-    p_cache = sub.add_parser("cache", help="cache runtime: key, save-ok, audit, trim, janitor, budget, heal, preprune, delta")
+    p_cache = sub.add_parser(
+        "cache", help="cache runtime: key, save-ok, audit, trim, janitor, budget, heal, preprune, delta"
+    )
     cache_sub = p_cache.add_subparsers(dest="cache_command", required=True)
 
     p_cache_key = cache_sub.add_parser("key", help="build a cache key for a declared family, or a PR delta key")
@@ -1689,7 +1754,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_save_ok.add_argument("--tags", default=None)
     p_cache_save_ok.add_argument("--rerun-saved", action="store_true")
     p_cache_save_ok.add_argument(
-        "--path", action="append", default=None,
+        "--path",
+        action="append",
+        default=None,
         help="a path the save would archive (repeatable); rule 11 refuses a CMake build tree",
     )
     p_cache_save_ok.add_argument("--json", action="store_true")
@@ -1739,11 +1806,15 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_cache_save_check.add_argument("--run-url", default=None, help="the run's html_url, for finding messages")
     p_cache_save_check.add_argument(
-        "--unusable-threshold", type=int, default=2,
+        "--unusable-threshold",
+        type=int,
+        default=2,
         help="CACHE-012: consecutive unusable-restore logs required to fire (default: 2)",
     )
     p_cache_save_check.add_argument(
-        "--guard-freeze-threshold", type=int, default=3,
+        "--guard-freeze-threshold",
+        type=int,
+        default=3,
         help="CACHE-026: consecutive default-branch logs whose cache guard disabled writes "
         "required to fire (default: 3; pass default-branch logs only, oldest-first)",
     )
@@ -1774,7 +1845,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_trim.set_defaults(func=_cmd_cache_trim)
 
     p_cache_janitor = cache_sub.add_parser(
-        "janitor", help="delete closed-PR entries, CACHE-001/003/005/006/009, LRU overflow, repo-wide LRU down to [cache].budget and stale entries (10-min grace, newest restored entry kept); prints a before/after table"
+        "janitor",
+        help="delete closed-PR entries, CACHE-001/003/005/006/009, LRU overflow, repo-wide LRU down to [cache].budget and stale entries (10-min grace, newest restored entry kept); prints a before/after table",
     )
     p_cache_janitor.add_argument("--repo", default=".")
     p_cache_janitor.add_argument(
@@ -1785,7 +1857,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_janitor.add_argument("--max-deletes", type=int, default=100)
     p_cache_janitor.add_argument("--stale-days", type=int, default=5)
     p_cache_janitor.add_argument(
-        "--no-enforce-budget", dest="enforce_budget", action="store_false",
+        "--no-enforce-budget",
+        dest="enforce_budget",
+        action="store_false",
         help="skip the repo-wide LRU pass that keeps the total under [cache].budget (#405)",
     )
     p_cache_janitor.add_argument("--dry-run", action="store_true")
@@ -1794,11 +1868,14 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_janitor.set_defaults(func=_cmd_cache_janitor)
 
     p_cache_budget = cache_sub.add_parser(
-        "budget", help="live budget verdict: warn-only in PR context (except the PR's own pr-<N> entries), "
-        "hard fail on the default branch/schedule/dispatch when over budget"
+        "budget",
+        help="live budget verdict: warn-only in PR context (except the PR's own pr-<N> entries), "
+        "hard fail on the default branch/schedule/dispatch when over budget",
     )
     p_cache_budget.add_argument("--repo", default=".")
-    p_cache_budget.add_argument("--default-branch", default=None, help="default: inferred (#425); unresolvable is an error (#491)")
+    p_cache_budget.add_argument(
+        "--default-branch", default=None, help="default: inferred (#425); unresolvable is an error (#491)"
+    )
     p_cache_budget.add_argument("--event-name", default=None, help="default: $GITHUB_EVENT_NAME")
     p_cache_budget.add_argument("--ref", default=None, help="default: $GITHUB_REF")
     p_cache_budget.add_argument("--event", default=None, help="event JSON (default: $GITHUB_EVENT_PATH)")
@@ -1815,7 +1892,9 @@ def build_parser() -> argparse.ArgumentParser:
     p_cache_heal.add_argument("--json", action="store_true")
     p_cache_heal.set_defaults(func=_cmd_cache_heal)
 
-    p_cache_preprune = cache_sub.add_parser("preprune", help="forecast the lockfile-change peak with live sizes; prune if over budget")
+    p_cache_preprune = cache_sub.add_parser(
+        "preprune", help="forecast the lockfile-change peak with live sizes; prune if over budget"
+    )
     p_cache_preprune.add_argument("--repo", default=".")
     p_cache_preprune.add_argument("--default-branch", default=None, help="default: inferred (#425); see cache audit")
     p_cache_preprune.add_argument("--lockfile-changed", action="store_true")
@@ -1864,7 +1943,9 @@ def build_parser() -> argparse.ArgumentParser:
         "(auto-merge policing; distinct from 'cache audit')",
     )
     p_audit.add_argument("--repo", default=".")
-    p_audit.add_argument("--default-branch", default=None, help="default: inferred (#425); unresolvable is an error (#491)")
+    p_audit.add_argument(
+        "--default-branch", default=None, help="default: inferred (#425); unresolvable is an error (#491)"
+    )
     p_audit.add_argument(
         "--gate-check-name",
         default=DEFAULT_GATE_CHECK_NAME,

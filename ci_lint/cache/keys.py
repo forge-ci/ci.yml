@@ -88,9 +88,7 @@ def build_family_key(ci: CiToml, family_id: str, *, platform_id: str | None, rep
         raise CacheKeyError(f"'{family_id}' is not declared in [cache.family]")
     prefix = resolve_prefix(fam.via, family_id)
     if prefix is None:
-        raise CacheKeyError(
-            f"[cache.family.{family_id}].via = {fam.via!r} is not a recognized via value"
-        )
+        raise CacheKeyError(f"[cache.family.{family_id}].via = {fam.via!r} is not a recognized via value")
     if not is_ci_lint_keyed(fam.via):
         return FamilyKey(family=family_id, prefix=prefix, components=())
     components = tuple(

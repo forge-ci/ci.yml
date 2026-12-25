@@ -26,9 +26,15 @@ class FirstHeadOutcome:
     cohort_size: int = 0
 
     def to_json_dict(self) -> dict[str, JsonValue]:
-        return {"head_sha": self.head_sha, "outcome": self.outcome,
-                "reason": self.reason, "attested": self.attested,
-                "created_at": self.created_at, "run_ids": list(self.run_ids), "cohort_size": self.cohort_size}
+        return {
+            "head_sha": self.head_sha,
+            "outcome": self.outcome,
+            "reason": self.reason,
+            "attested": self.attested,
+            "created_at": self.created_at,
+            "run_ids": list(self.run_ids),
+            "cohort_size": self.cohort_size,
+        }
 
 
 @dataclass(frozen=True)
@@ -61,10 +67,16 @@ class FirstHeadSummary:
         return (self.passed + self.failed) / total if total else None
 
     def to_json_dict(self) -> dict[str, JsonValue]:
-        return {"passed": self.passed, "failed": self.failed, "unknown": self.unknown,
-                "known_rate": self.known_rate, "coverage": self.coverage,
-                "attested_passed": self.attested_passed, "attested_failed": self.attested_failed,
-                "attested_unknown": self.attested_unknown}
+        return {
+            "passed": self.passed,
+            "failed": self.failed,
+            "unknown": self.unknown,
+            "known_rate": self.known_rate,
+            "coverage": self.coverage,
+            "attested_passed": self.attested_passed,
+            "attested_failed": self.attested_failed,
+            "attested_unknown": self.attested_unknown,
+        }
 
 
 def summarize(samples: Sequence[PrFirstHead]) -> FirstHeadSummary:
@@ -114,7 +126,9 @@ def _select(runs: Sequence[RunSample]) -> FirstHeadSelection:
     if len(heads) != 1:
         return FirstHeadSelection("", (), "ambiguous-first-head")
     sha = next(iter(heads))
-    return FirstHeadSelection(sha, tuple(sample.run for sample in timed if sample.at == first), created_at=first.isoformat())
+    return FirstHeadSelection(
+        sha, tuple(sample.run for sample in timed if sample.at == first), created_at=first.isoformat()
+    )
 
 
 def _unknown_reason(runs: Sequence[RunSample]) -> str:
@@ -131,7 +145,9 @@ def _unknown_reason(runs: Sequence[RunSample]) -> str:
 
 def _outcome(selected: FirstHeadSelection, outcome: Outcome, reason: str) -> FirstHeadOutcome:
     return FirstHeadOutcome(
-        selected.head_sha, outcome, reason,
+        selected.head_sha,
+        outcome,
+        reason,
         attested=any(run.attested for run in selected.runs),
         created_at=selected.created_at,
         run_ids=tuple(run.run_id for run in selected.runs if run.run_id is not None),
@@ -152,8 +168,10 @@ def classify_first_head(runs: Sequence[RunSample]) -> FirstHeadOutcome:
     selected = _select(runs)
     if selected.reason:
         return FirstHeadOutcome("", "unknown", selected.reason)
-    if any(run.attempt_known and run.attempt == 1 and run.status == "completed"
-           and run.conclusion in FAILED_CONCLUSIONS for run in selected.runs):
+    if any(
+        run.attempt_known and run.attempt == 1 and run.status == "completed" and run.conclusion in FAILED_CONCLUSIONS
+        for run in selected.runs
+    ):
         return _outcome(selected, "fail", "failed-conclusion")
     reason = _unknown_reason(selected.runs)
     if reason:

@@ -34,8 +34,13 @@ class PythonAttestationTests(TestCase):
 
     def stamp(self, gate: str = "python/all/lint", lane: str = "py-static") -> str:
         proof = make(
-            gate, tree=self.git("rev-parse", "HEAD^{tree}"), parents=(self.base,),
-            lane=lane, key="", via="run", secs=1,
+            gate,
+            tree=self.git("rev-parse", "HEAD^{tree}"),
+            parents=(self.base,),
+            lane=lane,
+            key="",
+            via="run",
+            secs=1,
         )
         self.git("commit", "--amend", "-qm", f"Python change\n\n{proof.trailer()}")
         return self.git("rev-parse", "HEAD")
@@ -48,8 +53,15 @@ class PythonAttestationTests(TestCase):
         attested = self.stamp()
         self.assertIsNotNone(require_python_attestation(self.root, self.base, attested))
         proofs = [
-            make(gate, tree=self.git("rev-parse", "HEAD^{tree}"), parents=(self.base,),
-                 lane="py-static", key="", via="run", secs=1).trailer()
+            make(
+                gate,
+                tree=self.git("rev-parse", "HEAD^{tree}"),
+                parents=(self.base,),
+                lane="py-static",
+                key="",
+                via="run",
+                secs=1,
+            ).trailer()
             for gate in STANDARD_GATES
         ]
         for count in (2, 3):
@@ -79,9 +91,10 @@ class PythonAttestationTests(TestCase):
         # Once a repo opts into ci-attestations.yml, all three gates are required.
         self.commit("ci-attestations.yml", "version: 1\ngates:\n  python/all/lint: {lane: py-static}\n")
         self.assertEqual([finding.rule for finding in check_gate_020(self.root)], ["GATE-020"])
-        self.commit("ci-attestations.yml", "version: 1\ngates:\n" + "".join(
-            f"  {gate}: {{lane: py-static}}\n" for gate in STANDARD_GATES
-        ))
+        self.commit(
+            "ci-attestations.yml",
+            "version: 1\ngates:\n" + "".join(f"  {gate}: {{lane: py-static}}\n" for gate in STANDARD_GATES),
+        )
         self.assertEqual(check_gate_020(self.root), [])
 
     def test_python_repo_checks_toolchain_without_requiring_ci_attestations(self) -> None:
@@ -90,10 +103,13 @@ class PythonAttestationTests(TestCase):
         self.assertFalse(any(f.path == "ci-attestations.yml" for f in findings))
 
     def test_detects_legacy_commands_but_not_inactive_dependencies(self) -> None:
-        self.commit("pyproject.toml", "[tool.basedpyright]\n[tool.ruff.lint]\nselect = ['I']\n"
-                    "[dependency-groups]\ndev = ['mypy']\n")
-        self.commit("lint", "uv run --with pylint python -m pylint src\n"
-                    "ruff check .\nruff format --check .\nbasedpyright\n")
+        self.commit(
+            "pyproject.toml",
+            "[tool.basedpyright]\n[tool.ruff.lint]\nselect = ['I']\n[dependency-groups]\ndev = ['mypy']\n",
+        )
+        self.commit(
+            "lint", "uv run --with pylint python -m pylint src\nruff check .\nruff format --check .\nbasedpyright\n"
+        )
         messages = " ".join(f.message for f in check_gate_020(self.root))
         self.assertIn("primary Python lint uses pylint", messages)
         self.assertNotIn("primary Python lint uses mypy", messages)

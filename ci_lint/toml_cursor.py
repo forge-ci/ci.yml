@@ -14,7 +14,7 @@ from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from typing import TypeVar
 
-from ci_lint.finding import Finding, Status
+from ci_lint.finding import Finding
 
 TomlValue = None | bool | int | float | str | list["TomlValue"] | dict[str, "TomlValue"]
 
@@ -195,9 +195,7 @@ class Cursor:
             return default
         return float(value)
 
-    def list_str(
-        self, key: str, *, required: bool = True, default: tuple[str, ...] = ()
-    ) -> tuple[str, ...]:
+    def list_str(self, key: str, *, required: bool = True, default: tuple[str, ...] = ()) -> tuple[str, ...]:
         if key not in self._remaining:
             if required:
                 self._missing(key, "an array of strings")
@@ -225,9 +223,7 @@ class Cursor:
         self._ct002(key, "a string or an array of strings", value)
         return default
 
-    def list_str_list(
-        self, key: str, *, required: bool = True
-    ) -> tuple[tuple[str, ...], ...]:
+    def list_str_list(self, key: str, *, required: bool = True) -> tuple[tuple[str, ...], ...]:
         """A field like `ship = [[], ["json"]]`: an array of string arrays."""
 
         if key not in self._remaining:
@@ -261,9 +257,7 @@ class Cursor:
             return StrMap()
         return StrMap(tuple(StrEntry(k, str(v)) for k, v in value.items()))
 
-    def dict_str_list_str(
-        self, key: str, *, required: bool = True
-    ) -> StrTupleMap:
+    def dict_str_list_str(self, key: str, *, required: bool = True) -> StrTupleMap:
         """A table whose values are each an array of strings, e.g.
         `[allow].permissions`: `{ "actions: write" = ["precheck"] }` (round-4B)."""
 
@@ -304,9 +298,7 @@ class Cursor:
             return None
         return value
 
-    def raw_table_of_tables(
-        self, key: str, *, required: bool = True
-    ) -> tuple[NamedTable, ...]:
+    def raw_table_of_tables(self, key: str, *, required: bool = True) -> tuple[NamedTable, ...]:
         """Pop a table whose values are all themselves tables (e.g. [platforms])."""
 
         raw = self.table_(key, required=required)

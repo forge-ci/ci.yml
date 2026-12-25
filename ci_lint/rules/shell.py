@@ -137,9 +137,7 @@ def _nested(doc: object, *keys: str) -> object:
     return cur
 
 
-def _check_steps(
-    findings: list[Finding], path: str, job_prefix: str, steps: list[dict[str, YamlValue]]
-) -> None:
+def _check_steps(findings: list[Finding], path: str, job_prefix: str, steps: list[dict[str, YamlValue]]) -> None:
     for i, step in enumerate(steps):
         loc = f"{job_prefix}.steps[{i}]"
         run_text = step.get("run")

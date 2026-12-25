@@ -35,12 +35,14 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import quote
 
+from ci_lint.cargo_messages import JsonValue
 from ci_lint.gate_trust import TrustDecision, TrustInput, decide
 from ci_lint.github_api import FetchStatusFn, GitHubApiError
-from ci_lint.cargo_messages import JsonValue
 
 _API = "https://api.github.com"
-_QUEUE_REF = re.compile(r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<pr>[1-9][0-9]*)-(?P<sha>[0-9a-f]{40})$")
+_QUEUE_REF = re.compile(
+    r"^(?:refs/heads/)?gh-readonly-queue/(?P<base>.+)/pr-(?P<pr>[1-9][0-9]*)-(?P<sha>[0-9a-f]{40})$"
+)
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 
 
@@ -82,8 +84,9 @@ def merge_group_event(payload: dict[str, JsonValue], repo_slug: str | None) -> M
     slug = repo_obj.get("full_name") if isinstance(repo_obj, dict) else None
     slug = slug if isinstance(slug, str) else repo_slug
     head_ref, head_sha, base_sha = (group.get(k) for k in ("head_ref", "head_sha", "base_sha"))
-    if not (isinstance(slug, str) and isinstance(head_ref, str) and isinstance(head_sha, str)
-            and isinstance(base_sha, str)):
+    if not (
+        isinstance(slug, str) and isinstance(head_ref, str) and isinstance(head_sha, str) and isinstance(base_sha, str)
+    ):
         return None
     return MergeGroupEvent(slug, head_ref, head_sha, base_sha)
 
@@ -140,8 +143,9 @@ class _GroupFacts:
     queue_tree: str = ""
 
 
-def _read_group(event: MergeGroupEvent, ref: QueueRef, *, fetch: FetchStatusFn,
-                token: str) -> _GroupFacts | MergeGroupDecision:
+def _read_group(
+    event: MergeGroupEvent, ref: QueueRef, *, fetch: FetchStatusFn, token: str
+) -> _GroupFacts | MergeGroupDecision:
     """GET-only clauses 1-2: one PR in the group, identical trees."""
 
     slug = event.repo_slug
@@ -150,24 +154,33 @@ def _read_group(event: MergeGroupEvent, ref: QueueRef, *, fetch: FetchStatusFn,
         parents = queue_commit.get("parents")
         parent_shas = [_text(p, "sha") for p in parents] if isinstance(parents, list) else []
         if parent_shas[:1] != [event.base_sha] or len(parent_shas) > 2:
-            return _no("multi-pr-group", f"queue head {event.head_sha[:12]} is not one commit on the group base", ref.pr)
+            return _no(
+                "multi-pr-group", f"queue head {event.head_sha[:12]} is not one commit on the group base", ref.pr
+            )
         compare = _get(fetch, token, f"/repos/{slug}/compare/{quote(ref.base, safe='')}...{event.base_sha}")
         inexact: _Inexact | None = None
         if compare.get("status") not in ("identical", "behind"):
-            inexact = _Inexact("multi-pr-group",
-                               f"group base {event.base_sha[:12]} is not on {ref.base} "
-                               f"(an earlier queue entry precedes PR #{ref.pr})")
+            inexact = _Inexact(
+                "multi-pr-group",
+                f"group base {event.base_sha[:12]} is not on {ref.base} (an earlier queue entry precedes PR #{ref.pr})",
+            )
         pull = _get(fetch, token, f"/repos/{slug}/pulls/{ref.pr}")
         pr_head = _text(pull, "head", "sha")
-        if pull.get("state") != "open" or _text(pull, "base", "ref") != ref.base or pr_head is None \
-                or not _SHA.match(pr_head):
+        if (
+            pull.get("state") != "open"
+            or _text(pull, "base", "ref") != ref.base
+            or pr_head is None
+            or not _SHA.match(pr_head)
+        ):
             return _no("queue-pr-mismatch", f"PR #{ref.pr} is not an open PR into {ref.base}", ref.pr)
         # A merge-method queue commit's second parent is the merged PR head. Any
         # other second parent is a different commit folded into the group.
         if len(parent_shas) == 2 and parent_shas[1] != pr_head:
-            return _no("multi-pr-group",
-                       f"queue head {event.head_sha[:12]} merges {str(parent_shas[1])[:12]}, not PR #{ref.pr} head",
-                       ref.pr)
+            return _no(
+                "multi-pr-group",
+                f"queue head {event.head_sha[:12]} merges {str(parent_shas[1])[:12]}, not PR #{ref.pr} head",
+                ref.pr,
+            )
         pr_commit = _get(fetch, token, f"/repos/{slug}/git/commits/{pr_head}")
     except _Unreadable as exc:
         return _no("queue-unreadable", f"GitHub API unreadable, failing closed: {exc}", ref.pr)
@@ -175,13 +188,15 @@ def _read_group(event: MergeGroupEvent, ref: QueueRef, *, fetch: FetchStatusFn,
     if queue_tree is None or pr_tree is None:
         return _no("queue-unreadable", "a commit's tree is missing from the API response", ref.pr)
     if queue_tree != pr_tree and inexact is None:
-        inexact = _Inexact("tree-mismatch",
-                           f"queue tree {queue_tree[:12]} != PR #{ref.pr} head tree {pr_tree[:12]}; the base moved")
+        inexact = _Inexact(
+            "tree-mismatch", f"queue tree {queue_tree[:12]} != PR #{ref.pr} head tree {pr_tree[:12]}; the base moved"
+        )
     return _GroupFacts(pull, pr_head, pr_tree, inexact, queue_tree)
 
 
-def lane_inputs_unchanged(repo: Path, policy_rev: str, pr_head: str, queue_head: str, *,
-                          pr_tree: str, queue_tree: str) -> InputCredit:
+def lane_inputs_unchanged(
+    repo: Path, policy_rev: str, pr_head: str, queue_head: str, *, pr_tree: str, queue_tree: str
+) -> InputCredit:
     """#537: True when no path that differs between the attested PR head and
     the queue head is an input of any lane declared at `policy_rev`, or a
     trust surface. Any doubt (no lanes, an unreadable diff) is False."""
@@ -211,8 +226,9 @@ def lane_inputs_unchanged(repo: Path, policy_rev: str, pr_head: str, queue_head:
     return InputCredit(True, f"{len(changed)} path(s) differ from the attested head, none a lane input or surface")
 
 
-def decide_merge_group(repo: Path, event_name: str, event: MergeGroupEvent | None, *,
-                       fetch: FetchStatusFn, token: str) -> MergeGroupDecision:
+def decide_merge_group(
+    repo: Path, event_name: str, event: MergeGroupEvent | None, *, fetch: FetchStatusFn, token: str
+) -> MergeGroupDecision:
     if event_name != "merge_group":
         return _no("not-merge-group", f"event '{event_name}' never reuses through the merge-queue path")
     if event is None:
@@ -231,14 +247,18 @@ def decide_merge_group(repo: Path, event_name: str, event: MergeGroupEvent | Non
     credit = ""
     if facts.inexact is not None:
         inexact = facts.inexact
-        result = lane_inputs_unchanged(repo, event.base_sha, pr_head, event.head_sha,
-                                       pr_tree=pr_tree, queue_tree=facts.queue_tree)
+        result = lane_inputs_unchanged(
+            repo, event.base_sha, pr_head, event.head_sha, pr_tree=pr_tree, queue_tree=facts.queue_tree
+        )
         if not result.unchanged:
             return _no(inexact.reason, f"{inexact.detail}; {result.detail}, run everything", ref.pr)
         credit = f" (lane inputs unchanged after {inexact.reason}: {result.detail})"
     raw_labels = pull.get("labels")
-    labels = tuple(label["name"] for label in (raw_labels if isinstance(raw_labels, list) else [])
-                   if isinstance(label, dict) and isinstance(label.get("name"), str))
+    labels = tuple(
+        label["name"]
+        for label in (raw_labels if isinstance(raw_labels, list) else [])
+        if isinstance(label, dict) and isinstance(label.get("name"), str)
+    )
     pr_input = TrustInput(
         event="pull_request",
         head_sha=pr_head,
@@ -252,5 +272,6 @@ def decide_merge_group(repo: Path, event_name: str, event: MergeGroupEvent | Non
     inner = decide(repo, pr_input)
     relation = "== queue tree" if not credit else "inputs == queue inputs"
     detail = f"PR #{ref.pr} head {pr_head[:12]} tree {pr_tree[:12]} {relation}{credit}: {inner.detail}"
-    return MergeGroupDecision(TrustDecision(inner.trusted, inner.would_trust, inner.reason, detail), pr_input, ref.pr,
-                              pr_tree)
+    return MergeGroupDecision(
+        TrustDecision(inner.trusted, inner.would_trust, inner.reason, detail), pr_input, ref.pr, pr_tree
+    )

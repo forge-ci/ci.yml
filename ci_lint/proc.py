@@ -79,4 +79,3 @@ def run_captured(
             stdout=out.read().decode("utf-8", errors="replace"),
             stderr=err.read().decode("utf-8", errors="replace"),
         )
-

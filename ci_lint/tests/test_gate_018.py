@@ -45,8 +45,12 @@ class Gate015Test(unittest.TestCase):
         self.assertEqual(self.rules(root, (("bash", "ci/gate.sh"),)), [])
 
     def test_workflow_naming_it_passes(self):
-        root = self.repo({"tests/lanes_test.py": SCRIPT,
-                          ".github/workflows/ci.yml": "jobs: {t: {steps: [{run: python tests/lanes_test.py}]}}\n"})
+        root = self.repo(
+            {
+                "tests/lanes_test.py": SCRIPT,
+                ".github/workflows/ci.yml": "jobs: {t: {steps: [{run: python tests/lanes_test.py}]}}\n",
+            }
+        )
         self.assertEqual(self.rules(root), [])
 
     def test_gate_without_it_is_a_violation(self):
@@ -54,8 +58,12 @@ class Gate015Test(unittest.TestCase):
         self.assertEqual(self.rules(root, (("pytest", "-q", "tests"),)), [("tests/lanes_test.py", "GATE-018")])
 
     def test_collected_tests_and_allow_comment_pass(self):
-        root = self.repo({"tests/test_x.py": COLLECTED,
-                          "tests/slow_test.py": "# ci-lint: allow GATE-018 manual benchmark\n" + SCRIPT})
+        root = self.repo(
+            {
+                "tests/test_x.py": COLLECTED,
+                "tests/slow_test.py": "# ci-lint: allow GATE-018 manual benchmark\n" + SCRIPT,
+            }
+        )
         self.assertEqual(self.rules(root, (("pytest",),)), [])
 
 

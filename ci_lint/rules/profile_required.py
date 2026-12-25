@@ -30,7 +30,6 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.schema import CiToml
-from ci_lint.yaml_io import YamlValue
 from ci_lint.workflow_scan import (
     as_dict,
     jobs_of,
@@ -38,6 +37,7 @@ from ci_lint.workflow_scan import (
     load_workflows,
     steps_of,
 )
+from ci_lint.yaml_io import YamlValue
 
 
 def _run_prefix(run_cmd: str) -> str | None:

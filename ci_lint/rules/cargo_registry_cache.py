@@ -22,11 +22,10 @@ Left candidate: the LF-normalised lockfile hash, the registry family's
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.cache_static import _is_cache_action_slug, _loaded_files
 from ci_lint.rules.tools import _iter_uses_with
@@ -59,7 +58,7 @@ def cargo_home_subpath(path: str) -> str | None:
     m = _CARGO_HOME_RE.match(p)
     if m is None:
         return None
-    return p[m.end():].strip("/")
+    return p[m.end() :].strip("/")
 
 
 def _allowed(sub: str) -> bool:
@@ -88,18 +87,41 @@ def _key_findings(key: str, location: str) -> list[Finding]:
                 else:
                     extra_files = True
     unresolved = [e for e in exprs if e not in ("runner.os", "runner.arch") and not e.startswith("hashFiles(")]
-    missing = [n for n, ok in (("runner.os", has_os), ("runner.arch", has_arch), ("hashFiles('**/Cargo.lock')", lock_hash)) if not ok]
+    missing = [
+        n
+        for n, ok in (("runner.os", has_os), ("runner.arch", has_arch), ("hashFiles('**/Cargo.lock')", lock_hash))
+        if not ok
+    ]
     if extra_files:
-        return [Finding(rule=RULE, path=location, fix=_FIX_KEY,
-                        message=f"cargo registry cache key '{key}' hashes files besides Cargo.lock; downloaded .crate files depend only on the lockfile")]
+        return [
+            Finding(
+                rule=RULE,
+                path=location,
+                fix=_FIX_KEY,
+                message=f"cargo registry cache key '{key}' hashes files besides Cargo.lock; downloaded .crate files depend only on the lockfile",
+            )
+        ]
     if unresolved:
         what = f"lacks {', '.join(missing)} and " if missing else ""
-        return [Finding(rule=RULE, path=location, fix=_FIX_KEY, status=Status.NEEDS_REVIEW,
-                        message=f"cargo registry cache key '{key}' {what}carries expression(s) "
-                        f"{', '.join(unresolved)} that cannot be resolved statically -- confirm the key is exactly <os>-<arch>-<lockhash>")]
+        return [
+            Finding(
+                rule=RULE,
+                path=location,
+                fix=_FIX_KEY,
+                status=Status.NEEDS_REVIEW,
+                message=f"cargo registry cache key '{key}' {what}carries expression(s) "
+                f"{', '.join(unresolved)} that cannot be resolved statically -- confirm the key is exactly <os>-<arch>-<lockhash>",
+            )
+        ]
     if missing:
-        return [Finding(rule=RULE, path=location, fix=_FIX_KEY,
-                        message=f"cargo registry cache key '{key}' lacks {', '.join(missing)}")]
+        return [
+            Finding(
+                rule=RULE,
+                path=location,
+                fix=_FIX_KEY,
+                message=f"cargo registry cache key '{key}' lacks {', '.join(missing)}",
+            )
+        ]
     return []
 
 
@@ -116,13 +138,17 @@ def check_cache_037(ci: CiToml, repo_root: Path) -> list[Finding]:
             slug = step.uses.split("@", 1)[0]
             location = f"{path}#{step.loc}"
             if repo_identity.is_setup_soldr(slug) and _truthy(step.with_.get("cargo-registry-cache")):
-                findings.append(Finding(
-                    rule=RULE, path=location, status=Status.NEEDS_REVIEW,
-                    message="setup-soldr cargo-registry-cache: setup-soldr v0.9.86 still saves registry/src/ and "
-                    "git/checkouts/ and keys on the toolchain digest (policy-rust.md #121, interim item 5)",
-                    fix="keep cargo-registry-cache through setup-soldr; this clears once setup-soldr ships the "
-                    "downloads-only payload and <os>-<arch>-<lockhash> key",
-                ))
+                findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=location,
+                        status=Status.NEEDS_REVIEW,
+                        message="setup-soldr cargo-registry-cache: setup-soldr v0.9.86 still saves registry/src/ and "
+                        "git/checkouts/ and keys on the toolchain digest (policy-rust.md #121, interim item 5)",
+                        fix="keep cargo-registry-cache through setup-soldr; this clears once setup-soldr ships the "
+                        "downloads-only payload and <os>-<arch>-<lockhash> key",
+                    )
+                )
                 continue
             if not _is_cache_action_slug(slug):
                 continue
@@ -132,11 +158,15 @@ def check_cache_037(ci: CiToml, repo_root: Path) -> list[Finding]:
             for raw, sub in subs:
                 if not _allowed(sub):
                     shown = sub or "(whole cargo home)"
-                    findings.append(Finding(
-                        rule=RULE, path=location, fix=_FIX_PAYLOAD,
-                        message=f"cargo-home cache path '{raw}' ({shown}) is beyond registry/index, "
-                        "registry/cache, .global-cache and git/db",
-                    ))
+                    findings.append(
+                        Finding(
+                            rule=RULE,
+                            path=location,
+                            fix=_FIX_PAYLOAD,
+                            message=f"cargo-home cache path '{raw}' ({shown}) is beyond registry/index, "
+                            "registry/cache, .global-cache and git/db",
+                        )
+                    )
             if any(s.startswith("registry") or s == "" for _, s in subs):
                 key = step.with_.get("key")
                 if isinstance(key, str):

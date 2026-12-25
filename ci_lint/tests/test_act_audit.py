@@ -27,8 +27,15 @@ def _record(rid: int, key: str, size: int, *, complete: bool = True, used_at: in
     # Match the exact key order _RECORD_RE expects.
     return (
         '{"id":%d,"key":"%s","version":"%s","cacheSize":%d,"complete":%s,"usedAt":%d,"createdAt":%d}'
-        % (obj["id"], obj["key"], obj["version"], obj["cacheSize"],
-           "true" if obj["complete"] else "false", obj["usedAt"], obj["createdAt"])
+        % (
+            obj["id"],
+            obj["key"],
+            obj["version"],
+            obj["cacheSize"],
+            "true" if obj["complete"] else "false",
+            obj["usedAt"],
+            obj["createdAt"],
+        )
     ).encode()
 
 

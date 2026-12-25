@@ -100,7 +100,9 @@ def load(name: str) -> Table:
     return json.loads((DIR / name).read_text(encoding="utf-8"))
 
 
-def req(sha: str = SHA_1643, now: str = "2026-09-30T16:18:16Z", jobs: tuple[str, ...] = SHARDED, **kw: object) -> ReuseRequest:
+def req(
+    sha: str = SHA_1643, now: str = "2026-09-30T16:18:16Z", jobs: tuple[str, ...] = SHARDED, **kw: object
+) -> ReuseRequest:
     base = ReuseRequest(
         repo=REPO,
         sha=sha,
@@ -133,8 +135,9 @@ def ci_run(table: Table) -> dict[str, object]:
 
 class VerifiedTest(unittest.TestCase):
     def test_evidence_output_escapes_lines_and_preserves_shadow_decision(self) -> None:
-        decision = replace(run(load("clud-pr1643.json"), req(mode="shadow")),
-                           detail="untrusted text\nreuse=true\n\"quoted\" λ")
+        decision = replace(
+            run(load("clud-pr1643.json"), req(mode="shadow")), detail='untrusted text\nreuse=true\n"quoted" λ'
+        )
         lines = github_output_lines(decision)
         evidence = next(line.split("=", 1)[1] for line in lines if line.startswith("evidence_json="))
         self.assertEqual(len(evidence.splitlines()), 1)
@@ -396,7 +399,9 @@ class FailClosedTest(unittest.TestCase):
         self.assertReason(table, "newest-run-not-success")
 
     def test_no_run_of_the_named_workflow(self) -> None:
-        self.assertReason(load("clud-pr1643.json"), "no-successful-run", req(workflows=(".github/workflows/other.yml",)))
+        self.assertReason(
+            load("clud-pr1643.json"), "no-successful-run", req(workflows=(".github/workflows/other.yml",))
+        )
 
     def test_newer_run_still_in_progress(self) -> None:
         table = load("clud-pr1643.json")
@@ -452,7 +457,9 @@ class FailClosedTest(unittest.TestCase):
     def test_renamed_required_job_fails_closed(self) -> None:
         # PR #1575 predates clud's unit sharding: the current job names are
         # not in its run, so a rename can never silently widen reuse.
-        self.assertReason(load("clud-pr1575.json"), "required-job-missing", req(SHA_1575, "2026-09-29T21:11:10Z", SHARDED))
+        self.assertReason(
+            load("clud-pr1575.json"), "required-job-missing", req(SHA_1575, "2026-09-29T21:11:10Z", SHARDED)
+        )
 
     def test_stale_run(self) -> None:
         self.assertReason(load("clud-pr1643.json"), "stale-run", req(now="2026-10-01T18:00:00Z"))
@@ -523,8 +530,15 @@ class DocsAlignedTest(unittest.TestCase):
 
 class CliTest(unittest.TestCase):
     ARGS = [
-        "reuse-check", "--repo", REPO, "--workflow", "ci.yml", "--event-name", "push",
-        "--ref", "refs/heads/main",
+        "reuse-check",
+        "--repo",
+        REPO,
+        "--workflow",
+        "ci.yml",
+        "--event-name",
+        "push",
+        "--ref",
+        "refs/heads/main",
     ]
 
     def _main(self, argv: list[str]) -> tuple[int, str]:
@@ -538,8 +552,18 @@ class CliTest(unittest.TestCase):
             gh_out = Path(tmp) / "out"
             doc_path = Path(tmp) / "reuse.json"
             env = {"GITHUB_OUTPUT": str(gh_out), "GITHUB_STEP_SUMMARY": str(Path(tmp) / "summary")}
-            argv = self.ARGS + ["--sha", SHA_1643, "--now", "2026-09-30T16:18:16Z", "--replay", str(DIR / "clud-pr1643.json"),
-                                "--github-output", "--out", str(doc_path), "--json"]
+            argv = self.ARGS + [
+                "--sha",
+                SHA_1643,
+                "--now",
+                "2026-09-30T16:18:16Z",
+                "--replay",
+                str(DIR / "clud-pr1643.json"),
+                "--github-output",
+                "--out",
+                str(doc_path),
+                "--json",
+            ]
             for name in SHARDED:
                 argv += ["--required-job", name]
             with mock.patch.dict(os.environ, env):
@@ -561,8 +585,18 @@ class CliTest(unittest.TestCase):
 
     def test_cannot_prove_still_exits_zero(self) -> None:
         rc, out = self._main(
-            self.ARGS + ["--sha", SHA_1630, "--now", "2026-09-30T10:44:10Z", "--replay", str(DIR / "clud-pr1630.json"),
-                         "--required-job", "Static checks", "--json"]
+            self.ARGS
+            + [
+                "--sha",
+                SHA_1630,
+                "--now",
+                "2026-09-30T10:44:10Z",
+                "--replay",
+                str(DIR / "clud-pr1630.json"),
+                "--required-job",
+                "Static checks",
+                "--json",
+            ]
         )
         self.assertEqual((rc, json.loads(out)["reuse"], json.loads(out)["reason"]), (0, False, "tree-mismatch"))
 
@@ -649,10 +683,13 @@ class ReportTest(unittest.TestCase):
         self.assertTrue(report.decisive > 0)
         self.assertEqual(report.count("safe-skip"), 1)
         only_must_run = ReuseReport(
-            report.repo, report.workflow, report.since, report.until, report.min_runs,
+            report.repo,
+            report.workflow,
+            report.since,
+            report.until,
+            report.min_runs,
             tuple(
-                ReportRow(r.run_id, r.run_url, r.sha, r.created_at, r.conclusion,
-                          r.run_attempt, "must-run", r.decision)
+                ReportRow(r.run_id, r.run_url, r.sha, r.created_at, r.conclusion, r.run_attempt, "must-run", r.decision)
                 for r in report.rows
             ),
             report.api_calls,
@@ -680,8 +717,9 @@ class ReportTest(unittest.TestCase):
 
         proved = frozenset({"linux", "Dylint workspace"})
         self.assertEqual(
-            _outcome(True, "failure", 1, frozenset(), proved,
-                     frozenset({"Retire superseded and disabled cache generations"})),
+            _outcome(
+                True, "failure", 1, frozenset(), proved, frozenset({"Retire superseded and disabled cache generations"})
+            ),
             "must-run",
         )
 
@@ -728,8 +766,20 @@ class ReportTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "table.json"
             path.write_text(json.dumps(self._table()), encoding="utf-8")
-            argv = ["reuse-report", "--repo", REPO, "--workflow", "ci.yml", "--since", "2026-09-29",
-                    "--replay", str(path), "--min-runs", "3", "--json"]
+            argv = [
+                "reuse-report",
+                "--repo",
+                REPO,
+                "--workflow",
+                "ci.yml",
+                "--since",
+                "2026-09-29",
+                "--replay",
+                str(path),
+                "--min-runs",
+                "3",
+                "--json",
+            ]
             for name in STABLE:
                 argv += ["--required-job", name]
             for extra, code, verdict in (([], 1, "blocked"), (["--accept-flaky", "36631561921"], 0, "promotable")):
@@ -737,8 +787,19 @@ class ReportTest(unittest.TestCase):
                 with redirect_stdout(buf):
                     rc = cli.main(argv + extra)
                 self.assertEqual((rc, json.loads(buf.getvalue())["verdict"]), (code, verdict))
-            bad_date = ["reuse-report", "--repo", REPO, "--workflow", "ci.yml", "--since", "29-09-2026",
-                        "--replay", str(path), "--required-job", "x"]
+            bad_date = [
+                "reuse-report",
+                "--repo",
+                REPO,
+                "--workflow",
+                "ci.yml",
+                "--since",
+                "29-09-2026",
+                "--replay",
+                str(path),
+                "--required-job",
+                "x",
+            ]
             with redirect_stdout(io.StringIO()), mock.patch("sys.stderr", io.StringIO()):
                 self.assertEqual(cli.main(bad_date), 2)
 

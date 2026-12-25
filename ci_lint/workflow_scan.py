@@ -6,13 +6,13 @@ YAML-fallback-order concern (`ci_lint.yaml_io`) lives in exactly one place.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 import re
 import tempfile
+from dataclasses import dataclass
 from pathlib import Path
 
-from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 from ci_lint.proc import run_captured
+from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 
 
 @dataclass(frozen=True)

@@ -9,9 +9,9 @@ These tests simulate the missing parser, so they run with or without PyYAML.
 from __future__ import annotations
 
 import sys
-from contextlib import AbstractContextManager
 import tempfile
 import unittest
+from contextlib import AbstractContextManager
 from pathlib import Path
 from unittest import mock
 

@@ -102,7 +102,9 @@ class LintCacheTest(unittest.TestCase):
     @requires_yaml_tooling
     def test_cache_016_pr_only_cancel_expression(self) -> None:
         def wf(expr: str) -> str:
-            return f"on: [push, schedule]\nconcurrency:\n  group: ci\n  cancel-in-progress: {expr}\njobs:\n" + _job("lint")
+            return f"on: [push, schedule]\nconcurrency:\n  group: ci\n  cancel-in-progress: {expr}\njobs:\n" + _job(
+                "lint"
+            )
 
         for expr in (
             "${{ github.event_name == 'pull_request' }}",
@@ -144,6 +146,7 @@ def _cache_job(paths: str, extra_run: str = "") -> str:
 
 class LintCachePayloadTest(unittest.TestCase):
     _check = LintCacheTest._check
+
     @requires_yaml_tooling
     def test_incremental_path_is_violation(self) -> None:
         wf = _cache_job("            target/debug/incremental\n")

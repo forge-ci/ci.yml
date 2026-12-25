@@ -47,13 +47,7 @@ def _check(jobs: str) -> list[Finding]:
 @requires_yaml_tooling
 class Run006Test(unittest.TestCase):
     def test_pool_select_on_hardcoded_hosted_is_violation(self) -> None:
-        jobs = (
-            "  pool:\n"
-            "    runs-on: ubuntu-24.04\n"
-            "    timeout-minutes: 2\n"
-            "    steps:\n"
-            f"      - uses: {POOL_SELECT}\n"
-        )
+        jobs = f"  pool:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 2\n    steps:\n      - uses: {POOL_SELECT}\n"
         findings = _check(jobs)
         self.assertEqual(1, len(findings))
         f = findings[0]
@@ -72,7 +66,7 @@ class Run006Test(unittest.TestCase):
             with self.subTest(runs_on=runs_on):
                 jobs = (
                     "  pool:\n"
-                    f"    runs-on: \"{runs_on}\"\n"
+                    f'    runs-on: "{runs_on}"\n'
                     "    timeout-minutes: 2\n"
                     "    steps:\n"
                     f"      - uses: {POOL_SELECT}\n"
@@ -124,7 +118,7 @@ class Run006Test(unittest.TestCase):
     def test_cancel_superseded_on_kill_switch_is_clean(self) -> None:
         jobs = (
             "  cancel-superseded:\n"
-            f"    runs-on: \"{KILL_FORK_GUARD}\"\n"
+            f'    runs-on: "{KILL_FORK_GUARD}"\n'
             "    timeout-minutes: 2\n"
             "    steps:\n"
             "      - run: python3 ci/cancel_superseded.py\n"
@@ -151,10 +145,7 @@ class Run006Test(unittest.TestCase):
 
     def test_allow_comment_without_reason_or_wrong_rule_still_flags(self) -> None:
         no_reason = (
-            "  pool:\n"
-            "    runs-on: ubuntu-24.04  # ci-lint: allow RUN-006\n"
-            "    steps:\n"
-            f"      - uses: {POOL_SELECT}\n"
+            f"  pool:\n    runs-on: ubuntu-24.04  # ci-lint: allow RUN-006\n    steps:\n      - uses: {POOL_SELECT}\n"
         )
         wrong_rule = (
             "  pool:\n"
@@ -186,7 +177,7 @@ class Run006Test(unittest.TestCase):
             "          # curl https://signal.forge-ci.com/v1/pool\n"
             "          echo building\n"
             "  test:\n"
-            f"    runs-on: \"{POOL_LABELS}\"\n"
+            f'    runs-on: "{POOL_LABELS}"\n'
             "    timeout-minutes: 30\n"
             "    steps:\n"
             "      - run: pytest -q\n"

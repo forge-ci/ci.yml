@@ -406,7 +406,12 @@ def org_entry(document: JsonValue, owner: str, *, runner_sample: bool = True) ->
         return entry
     age, server_max = entry.get("age_s"), document.get("max_age_s")
     limit = min(STATUS_MAX_AGE_S, server_max) if type(server_max) is int else STATUS_MAX_AGE_S
-    if entry.get("stale") is True or not isinstance(age, (int, float)) or isinstance(age, bool) or not 0 <= age <= limit:
+    if (
+        entry.get("stale") is True
+        or not isinstance(age, (int, float))
+        or isinstance(age, bool)
+        or not 0 <= age <= limit
+    ):
         raise ProbeError("pool status is stale")
     return entry
 
@@ -611,9 +616,7 @@ def select(settings: Settings, fetch: Fetch, now: Callable[[], datetime] = utc_n
         return Decision(fallback, False, reason, note)
     if source == "merge-queue":
         return replace(select_merge_queue(settings, fetch, fallback), note=note)
-    if house_default and (
-        settings.lease_job.casefold() == "ci-full" or "macos" in fallback.casefold()
-    ):
+    if house_default and (settings.lease_job.casefold() == "ci-full" or "macos" in fallback.casefold()):
         return Decision(fallback, False, "hosted_lane", note)
     decision = route_runner(settings, fetch, fallback) if route else probe_decision(settings, fetch, fallback)
     return replace(decision, note=note)
@@ -712,22 +715,32 @@ def github_fetch(url: str, token: str) -> JsonValue:
 
 
 def lease_post(url: str, token: str, body: dict[str, JsonValue], timeout: float) -> JsonValue:
-    request = Request(url, data=compact(body).encode(), headers={
-        "Authorization": f"Bearer {token}",
-        "Content-Type": "application/json",
-        "User-Agent": "forge-ci-pool-select",
-    }, method="POST")
+    request = Request(
+        url,
+        data=compact(body).encode(),
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json",
+            "User-Agent": "forge-ci-pool-select",
+        },
+        method="POST",
+    )
     with urlopen(request, timeout=timeout) as response:  # noqa: S310 -- constant ledger origin
         return json.loads(response.read(65_536))
 
 
 def lease_identity(settings: Settings, fetch: Fetch) -> str:
     oidc = urlsplit(settings.oidc_url)
-    if (oidc.scheme != "https" or not (oidc.hostname or "").endswith(".actions.githubusercontent.com")
-            or oidc.username is not None or oidc.password is not None):
+    if (
+        oidc.scheme != "https"
+        or not (oidc.hostname or "").endswith(".actions.githubusercontent.com")
+        or oidc.username is not None
+        or oidc.password is not None
+    ):
         raise ProbeError("invalid GitHub OIDC endpoint")
-    identity = fetch(settings.oidc_url + ("&" if oidc.query else "?") + f"audience={LEDGER_AUDIENCE}",
-                     settings.oidc_token)
+    identity = fetch(
+        settings.oidc_url + ("&" if oidc.query else "?") + f"audience={LEDGER_AUDIENCE}", settings.oidc_token
+    )
     token = identity.get("value") if isinstance(identity, dict) else None
     if not isinstance(token, str) or not token:
         raise ProbeError("GitHub OIDC response did not contain an identity")
@@ -747,9 +760,7 @@ def route_runner(settings: Settings, fetch: Fetch, fallback: str) -> Decision:
             return Decision(fallback, False, "repository is not onboarded for the requested pool labels")
         privileged = bool(wanted & PRIVILEGED_LANE_LABELS)
         wire_labels = (
-            [label for label in labels if label.casefold() != "self-hosted"] or labels
-            if privileged
-            else labels
+            [label for label in labels if label.casefold() != "self-hosted"] or labels if privileged else labels
         )
         body: dict[str, JsonValue] = {
             "repo": settings.repository,
@@ -802,7 +813,8 @@ def wait_for_route(token: str, body: dict[str, JsonValue], fallback: str) -> Dec
 
 
 def release_pending(
-    pending: str | None, token: str,
+    pending: str | None,
+    token: str,
     post: Callable[[str, str, dict[str, JsonValue], float], JsonValue],
 ) -> None:
     if pending is not None:
@@ -853,8 +865,11 @@ def reserve_runner(
         "job": settings.lease_job,
         "run_id": int(settings.run_id),
         "run_attempt": int(settings.run_attempt),
-        "labels": [label.casefold() for label in parse_labels(settings.labels)
-                   if label.casefold() not in {"self-hosted", "forge-pool"}],
+        "labels": [
+            label.casefold()
+            for label in parse_labels(settings.labels)
+            if label.casefold() not in {"self-hosted", "forge-pool"}
+        ],
     }
     token = lease_identity(settings, fetch)
     expires = clock() + LEASE_WAIT_SECONDS

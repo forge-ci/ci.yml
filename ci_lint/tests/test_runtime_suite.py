@@ -75,9 +75,7 @@ class SuiteCheckRuntimeTest(unittest.TestCase):
     # -- Non-required suites: counts only, never a finding ---------------
 
     def test_non_required_suite_with_skip_is_counts_only(self) -> None:
-        report = compute_suite_check(
-            self.ci, "integration", [self.repo / "integration-skip.cargo.log"], []
-        )
+        report = compute_suite_check(self.ci, "integration", [self.repo / "integration-skip.cargo.log"], [])
         self.assertEqual((), report.findings)
         self.assertEqual(1, report.total_ignored)
 

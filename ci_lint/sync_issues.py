@@ -143,7 +143,9 @@ def fetch_existing(fetch_status: FetchStatusFn, token: str, repo: str) -> Existi
             continue
         title = item.get("title")
         issues.append(
-            ExistingIssue(number=number, title=title if isinstance(title, str) else "", body=text, fingerprint=match.group(1))
+            ExistingIssue(
+                number=number, title=title if isinstance(title, str) else "", body=text, fingerprint=match.group(1)
+            )
         )
     return ExistingListing(issues)
 
@@ -188,9 +190,7 @@ def plan_repo(scan: RepoScan, existing: list[ExistingIssue]) -> list[IssueAction
     return actions
 
 
-def plan_sync(
-    report: FleetReport, fetch_status: FetchStatusFn | None, token: str
-) -> SyncPlan:
+def plan_sync(report: FleetReport, fetch_status: FetchStatusFn | None, token: str) -> SyncPlan:
     """`fetch_status=None` plans offline (every issue is `create`)."""
 
     actions: list[IssueAction] = []
@@ -231,7 +231,9 @@ def render_text(actions: list[IssueAction], errors: list[str]) -> str:
     lines = [f"ci-lint sync-issues --dry-run: {summary} (no writes performed)"]
     for a in actions:
         target = f"{a.repo}#{a.number}" if a.number is not None else a.repo
-        lines.extend(["", f"=== WOULD {a.action.upper()} {target} [{a.fingerprint}] label={ISSUE_LABEL}", f"title: {a.title}"])
+        lines.extend(
+            ["", f"=== WOULD {a.action.upper()} {target} [{a.fingerprint}] label={ISSUE_LABEL}", f"title: {a.title}"]
+        )
         if a.action != "unchanged":
             lines.append(a.body)
     if errors:

@@ -89,7 +89,9 @@ def parse_state(line: str) -> IssueState:
             if start and end:
                 flagged.append(Interval(start, end))
     streak = raw.get("healthy_streak")
-    return IssueState(tuple(flagged), streak if isinstance(streak, int) else 0, _parse_time(raw.get("last_healthy_end")))
+    return IssueState(
+        tuple(flagged), streak if isinstance(streak, int) else 0, _parse_time(raw.get("last_healthy_end"))
+    )
 
 
 def render_state(state: IssueState) -> str:
@@ -173,7 +175,9 @@ def _on_healthy(report: Report, tracked: Tracked) -> IssueAction:
         label=tracked.label,
         number=tracked.number,
         body=_body(report, state),
-        comment=f"{HEALTHY_TO_CLOSE} consecutive healthy windows; closing.\n\n{render_markdown(report)}" if close else "",
+        comment=f"{HEALTHY_TO_CLOSE} consecutive healthy windows; closing.\n\n{render_markdown(report)}"
+        if close
+        else "",
     )
 
 

@@ -38,9 +38,7 @@ class LayoutFixtureTest(unittest.TestCase):
             (root / ".gitignore").write_text("target/\n.cargo/registry/\n", encoding="utf-8")
             vendored = root / ".cargo" / "registry" / "src" / "bogus-dep-1.0.0"
             vendored.mkdir(parents=True)
-            (vendored / "lib.rs").write_text(
-                "#[cfg(windows)]\nfn vendored_windows_only() {}\n", encoding="utf-8"
-            )
+            (vendored / "lib.rs").write_text("#[cfg(windows)]\nfn vendored_windows_only() {}\n", encoding="utf-8")
             repo = fixture("LAYOUT-001", "green")
             ci = load_ci_toml(repo).ci
             findings = check_group6(ci, root)
@@ -56,7 +54,7 @@ class LayoutFixtureTest(unittest.TestCase):
             (root / "crates" / "demo" / "src").mkdir(parents=True)
             (root / "crates" / "demo" / "src" / "lib.rs").write_text(
                 '//! supports #[cfg(target_os = "linux")] per platform\n'
-                "/// see also cfg(feature = \"json\")\n"
+                '/// see also cfg(feature = "json")\n'
                 "fn real() {}\n",
                 encoding="utf-8",
             )
@@ -76,9 +74,7 @@ class LayoutFixtureTest(unittest.TestCase):
             root = Path(tmp)
             (root / "src").mkdir(parents=True)
             (root / "src" / "app.py").write_text(
-                "# sys.platform checks live in platforms/, not here\n"
-                "def real():\n"
-                "    return 1\n",
+                "# sys.platform checks live in platforms/, not here\ndef real():\n    return 1\n",
                 encoding="utf-8",
             )
             repo = fixture("LAYOUT-001", "green")
@@ -119,9 +115,7 @@ class LayoutMultilineAttributeTest(unittest.TestCase):
         self.assertIn("LAYOUT-001", findings)
 
     def test_multiline_cfg_any(self) -> None:
-        findings = self._findings(
-            '#[cfg(any(\n    windows,\n    target_os = "macos"\n))]\nfn f() {}\n'
-        )
+        findings = self._findings('#[cfg(any(\n    windows,\n    target_os = "macos"\n))]\nfn f() {}\n')
         self.assertIn("LAYOUT-001", findings)
 
     def test_multiline_cfg_attr(self) -> None:
@@ -153,9 +147,7 @@ class LayoutMultilineAttributeTest(unittest.TestCase):
         self.assertEqual([], findings)
 
     def test_multiline_block_comment_mentioning_selector(self) -> None:
-        findings = self._findings(
-            '/* platform selection:\n   #[cfg(target_os = "linux")]\n*/\nfn f() {}\n'
-        )
+        findings = self._findings('/* platform selection:\n   #[cfg(target_os = "linux")]\n*/\nfn f() {}\n')
         self.assertEqual([], findings)
 
     def test_multiline_raw_string_mentioning_selector(self) -> None:
@@ -164,10 +156,7 @@ class LayoutMultilineAttributeTest(unittest.TestCase):
         contains literal `[`/`]`/`(`/`)` characters must not confuse
         bracket matching or be treated as real code."""
         findings = self._findings(
-            '#[doc = r#"\n'
-            '    supports #[cfg(target_os = "linux")] per platform\n'
-            '"#]\n'
-            "fn real() {}\n"
+            '#[doc = r#"\n    supports #[cfg(target_os = "linux")] per platform\n"#]\nfn real() {}\n'
         )
         self.assertEqual([], findings)
 
@@ -196,9 +185,7 @@ class LayoutGuestPredicateTest(unittest.TestCase):
         self.assertEqual([], findings)
 
     def test_wasm32_and_wasi_attrs_are_not_host_selectors(self) -> None:
-        findings = self._findings(
-            '#[cfg(target_arch = "wasm32")]\nfn a() {}\n#[cfg(target_os = "wasi")]\nfn b() {}\n'
-        )
+        findings = self._findings('#[cfg(target_arch = "wasm32")]\nfn a() {}\n#[cfg(target_os = "wasi")]\nfn b() {}\n')
         self.assertEqual([], findings)
 
     def test_wasm_mixed_with_host_selector_still_flagged(self) -> None:

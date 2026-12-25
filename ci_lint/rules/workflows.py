@@ -10,13 +10,12 @@ file rather than silently passing.
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
@@ -51,9 +50,7 @@ _POOL_SELECT_OUTPUT_RE = re.compile(
 )
 _POOL_SELECT_OUTPUT_NAMES: frozenset[str] = frozenset({"runs-on", "runs_on", "labels"})
 _FORGE_RUNNER_VAR_RE = re.compile(r"\bvars\.FORGE_(?:POOL|QUICK)_LABELS\b", re.IGNORECASE)
-NON_LINUX_FLEET_LABELS: frozenset[str] = frozenset(
-    {"windows-2025", "windows-11-arm", "macos-15", "macos-15-intel"}
-)
+NON_LINUX_FLEET_LABELS: frozenset[str] = frozenset({"windows-2025", "windows-11-arm", "macos-15", "macos-15-intel"})
 SHA40_RE = re.compile(r"^[0-9a-fA-F]{40}$")
 
 WORKFLOW_FILE_RULES: tuple[str, ...] = (
@@ -74,9 +71,7 @@ WORKFLOW_FILE_RULES: tuple[str, ...] = (
 ACTION_FILE_RULES: tuple[str, ...] = ("SEC-004", "WF-003")
 
 
-def _needs_review_for_unparsed(
-    files: list[ParsedYamlFile], rules: tuple[str, ...]
-) -> list[Finding]:
+def _needs_review_for_unparsed(files: list[ParsedYamlFile], rules: tuple[str, ...]) -> list[Finding]:
     findings: list[Finding] = []
     for f in files:
         if f.status != LoadStatus.NEEDS_REVIEW:
@@ -118,8 +113,7 @@ def check_gen_001(workflows: list[ParsedYamlFile]) -> list[Finding]:
             Finding(
                 rule="GEN-001",
                 message="no .github/workflows/ci.yml found",
-                fix="add .github/workflows/ci.yml as the pull_request entry point "
-                "(see [allow].workflows in ci.toml)",
+                fix="add .github/workflows/ci.yml as the pull_request entry point (see [allow].workflows in ci.toml)",
             )
         ]
     if match.status != LoadStatus.OK:
@@ -205,8 +199,7 @@ def check_tag_003(workflows: list[ParsedYamlFile]) -> list[Finding]:
                     path=wf.path,
                     message="'on.pull_request.types' does not include 'edited' "
                     "(a title-only tag edit would not re-trigger the run)",
-                    fix="add 'types: [opened, synchronize, reopened, edited]' under on.pull_request "
-                    f"in {wf.path}",
+                    fix=f"add 'types: [opened, synchronize, reopened, edited]' under on.pull_request in {wf.path}",
                 )
             )
     return findings
@@ -239,9 +232,7 @@ class _UsesRef:
     loc: str
 
 
-def _iter_uses(
-    doc: dict[str, YamlValue], *, is_composite: bool
-) -> list[_UsesRef]:
+def _iter_uses(doc: dict[str, YamlValue], *, is_composite: bool) -> list[_UsesRef]:
     out: list[_UsesRef] = []
     if is_composite:
         runs = doc.get("runs")
@@ -298,8 +289,7 @@ def _check_one_use(uses: str, path: str, loc: str, allowed: frozenset[str]) -> l
                 rule="SEC-004",
                 path=path,
                 message=f"{loc}: action '{repo_slug}' is not in ci.toml's [allow].actions",
-                fix=f'add "{repo_slug}" to ci.toml\'s [allow].actions, or replace {loc} with an '
-                "allowlisted action",
+                fix=f'add "{repo_slug}" to ci.toml\'s [allow].actions, or replace {loc} with an allowlisted action',
             )
         )
     if not SHA40_RE.match(ref) and not _is_sanctioned_setup_soldr_float(repo_slug, ref):
@@ -317,9 +307,7 @@ def _check_one_use(uses: str, path: str, loc: str, allowed: frozenset[str]) -> l
     return out
 
 
-def check_sec_004(
-    ci: CiToml, workflows: list[ParsedYamlFile], actions: list[ParsedYamlFile]
-) -> list[Finding]:
+def check_sec_004(ci: CiToml, workflows: list[ParsedYamlFile], actions: list[ParsedYamlFile]) -> list[Finding]:
     findings: list[Finding] = []
     allowed = frozenset(ci.allow.actions)
     for wf in workflows:
@@ -342,9 +330,7 @@ def check_sec_004(
 # `runs-on: ${{ matrix.<key>.runs_on }}` expression using that same key, is
 # resolvable statically: it can only ever take the values ci.toml's
 # [platforms] declare, so RUN-001 validates those instead of giving up.
-PLATFORM_LANES_OUTPUTS: frozenset[str] = frozenset(
-    {"platform_lanes_todo_json", "platform_lanes_json"}
-)
+PLATFORM_LANES_OUTPUTS: frozenset[str] = frozenset({"platform_lanes_todo_json", "platform_lanes_json"})
 _NEEDS_OUTPUTS_RE = re.compile(r"needs\.[A-Za-z0-9_-]+\.outputs\.[A-Za-z0-9_]+")
 
 
@@ -417,9 +403,7 @@ def pool_select_job_ids(doc: dict[str, YamlValue]) -> frozenset[str]:
     return frozenset(out)
 
 
-def is_pool_select_runs_on(
-    expr: str, pool_jobs: frozenset[str] = frozenset()
-) -> bool:
+def is_pool_select_runs_on(expr: str, pool_jobs: frozenset[str] = frozenset()) -> bool:
     """True when a dynamic `runs-on` expression reads `actions/pool-select`
     outputs or the sanctioned Forge CI pool/quick kill-switch variables."""
     if "${{" not in expr:
@@ -455,8 +439,7 @@ def _check_platform_runs_on(ci: CiToml) -> list[Finding]:
                 message=f"[platforms.{pid}].runs-on = '{label}' is {reason} (resolved from a "
                 "matrix built over ci.toml's [platforms] and used as 'runs-on: "
                 "${{ matrix.<var>.runs_on }}')",
-                fix=f"set [platforms.{pid}].runs-on in ci.toml to one of the fleet labels: "
-                f"{sorted(FLEET_RUNNERS)}",
+                fix=f"set [platforms.{pid}].runs-on in ci.toml to one of the fleet labels: {sorted(FLEET_RUNNERS)}",
             )
         )
     return findings
@@ -469,9 +452,7 @@ def _literal_matrix_runs_on(job: dict[str, YamlValue], label: str) -> list[str] 
     return _literal_matrix_values(job, m.group(1)) if m else None
 
 
-def _check_literal_matrix_labels(
-    path: str, job_id: str, label: str, values: list[str]
-) -> list[Finding]:
+def _check_literal_matrix_labels(path: str, job_id: str, label: str, values: list[str]) -> list[Finding]:
     """RUN-001 for a `runs-on` resolved from a literal matrix: each value is
     validated against the fleet list exactly like a literal label."""
     findings: list[Finding] = []
@@ -499,9 +480,7 @@ def _check_run_001_literal(path: str, job_id: str, label: str) -> Finding | None
     if label in FLEET_RUNNERS or is_forge_pool_label(label):
         return None
     reason = (
-        "a '-latest' label (retires without notice)"
-        if label.endswith("-latest")
-        else "not in the fleet runner list"
+        "a '-latest' label (retires without notice)" if label.endswith("-latest") else "not in the fleet runner list"
     )
     return Finding(
         rule="RUN-001",
@@ -594,9 +573,7 @@ def check_run_002(workflows: list[ParsedYamlFile]) -> list[Finding]:
             runs_on = job.get("runs-on")
             name = job.get("name")
             name_str = name if isinstance(name, str) else ""
-            is_dynamic_lane_runner = (
-                isinstance(runs_on, str) and f"matrix.{lane_key}.runs_on" in runs_on
-            )
+            is_dynamic_lane_runner = isinstance(runs_on, str) and f"matrix.{lane_key}.runs_on" in runs_on
             if is_dynamic_lane_runner:
                 if _NATIVE_ANNOTATION_RE.search(name_str):
                     continue
@@ -725,9 +702,7 @@ def _literal_matrix_values(job: dict[str, YamlValue], key_path: str) -> list[str
     head, *rest = key_path.split(".")
     top = matrix.get(head)
     include = matrix.get("include")
-    if (top is not None and not isinstance(top, list)) or (
-        include is not None and not isinstance(include, list)
-    ):
+    if (top is not None and not isinstance(top, list)) or (include is not None and not isinstance(include, list)):
         return None
     from_top = _pick_all(top or [], rest)
     entries = [e[head] for e in include or [] if isinstance(e, dict) and head in e]
@@ -780,9 +755,7 @@ def _run_003_labels(ci: CiToml, job: dict[str, YamlValue]) -> _Run003Labels:
             hits = [v for v in resolved if is_native_arm_linux_label(v)]
             literal_arm = literal_arm or bool(hits)
             arm.extend(hits)
-    return _Run003Labels(
-        tuple(arm), tuple(unresolved), plan_lanes_only=bool(arm) and not literal_arm
-    )
+    return _Run003Labels(tuple(arm), tuple(unresolved), plan_lanes_only=bool(arm) and not literal_arm)
 
 
 # RUN-003 events -> the planner event whose untagged flow they select.
@@ -811,10 +784,7 @@ def _untagged_plan_arm_lanes(ci: CiToml, events: tuple[str, ...]) -> list[str] |
             plan = compute_plan(ci, event_name=_RUN_003_PLAN_EVENTS[ev], ref="refs/heads/main")
         except (PlanError, KeyError, ValueError):
             return None
-        hits.extend(
-            f"{lane.id} ({ev})" for lane in plan.platform_lanes
-            if is_native_arm_linux_label(lane.runs_on)
-        )
+        hits.extend(f"{lane.id} ({ev})" for lane in plan.platform_lanes if is_native_arm_linux_label(lane.runs_on))
     return hits
 
 
@@ -824,9 +794,7 @@ def _run_003_confined(cond: YamlValue) -> bool | None:
     return cond is False
 
 
-def _run_003_finding(
-    path: str, job_id: str, events: str, labels: _Run003Labels, cond: YamlValue
-) -> Finding:
+def _run_003_finding(path: str, job_id: str, events: str, labels: _Run003Labels, cond: YamlValue) -> Finding:
     arm, unresolved = labels.arm, labels.unresolved
     if arm and not isinstance(cond, str):
         return Finding(
@@ -838,11 +806,7 @@ def _run_003_finding(
             "release flow / the `ci-full` tag) and keep the RUST-008 cross-target "
             "`check` on the PR/push path (docs/policy-general.md, #150)",
         )
-    what = (
-        f"runs on native arm64 Linux ({', '.join(arm)})"
-        if arm
-        else f"has a dynamic runs-on {unresolved}"
-    )
+    what = f"runs on native arm64 Linux ({', '.join(arm)})" if arm else f"has a dynamic runs-on {unresolved}"
     detail = (
         f"its `if: {cond}` cannot be proven to exclude {events}"
         if isinstance(cond, str)
@@ -880,11 +844,7 @@ def check_run_003(ci: CiToml, workflows: list[ParsedYamlFile]) -> list[Finding]:
             cond = job.get("if")
             if not (labels.arm or labels.unresolved) or _run_003_confined(cond) is True:
                 continue
-            if (
-                labels.plan_lanes_only
-                and not labels.unresolved
-                and _untagged_plan_arm_lanes(ci, events) == []
-            ):
+            if labels.plan_lanes_only and not labels.unresolved and _untagged_plan_arm_lanes(ci, events) == []:
                 continue  # arm legs reachable only via a title opt-in tag
             findings.append(_run_003_finding(wf.path, job_id, "/".join(events), labels, cond))
     return findings
@@ -926,8 +886,7 @@ def check_wf_002(workflows: list[ParsedYamlFile]) -> list[Finding]:
                     rule="WF-002",
                     path=wf.path,
                     message="workflow has no top-level 'concurrency' key",
-                    fix="add a top-level 'concurrency: { group: <expr>, cancel-in-progress: true }' to "
-                    f"{wf.path}",
+                    fix=f"add a top-level 'concurrency: {{ group: <expr>, cancel-in-progress: true }}' to {wf.path}",
                 )
             )
     return findings
@@ -1127,9 +1086,7 @@ def check_group2(ci: CiToml, repo_root: Path) -> list[Finding]:
 # condition may be one that never evaluates false in practice (a `needs:` whose
 # target is itself always-run), and the judgement of "does this dependent
 # actually need to run when its dependency skips" belongs to the repository.
-_EVENT_RESTRICTED = re.compile(
-    r"github\.event_name|github\.ref\b|github\.event\.action|github\.head_ref"
-)
+_EVENT_RESTRICTED = re.compile(r"github\.event_name|github\.ref\b|github\.event\.action|github\.head_ref")
 
 
 def _needs_of(job: dict[str, YamlValue]) -> tuple[str, ...]:
@@ -1224,9 +1181,7 @@ def _wf_004_blocking(jobs: dict[str, _Wf004Job], jid: str, job: _Wf004Job) -> _W
     bridged_needs = tuple(d for d in direct if d in jobs and jobs[d].overrides_success)
     bridged_ancestors = _ancestors_of(jobs, bridged_needs) - direct_set - {jid}
     event_set = set(event_blocking)
-    transitive_gated = tuple(
-        sorted(a for a in bridged_ancestors if a in jobs and jobs[a].gated and a not in event_set)
-    )
+    transitive_gated = tuple(sorted(a for a in bridged_ancestors if a in jobs and jobs[a].gated and a not in event_set))
     return _Wf004Blocking(event_restricted=event_blocking, transitive_gated=transitive_gated)
 
 

@@ -46,7 +46,10 @@ class Act002Test(unittest.TestCase):
         self.assertEqual(found, [(1, Status.VIOLATION), (3, Status.VIOLATION)])
 
     def test_repo_owned_pin(self) -> None:
-        self._write("scripts/install-act.sh", "ACT_VERSION=0.2.80\ncurl -L https://github.com/nektos/act/releases/download/v0.2.80/act.tgz\n")
+        self._write(
+            "scripts/install-act.sh",
+            "ACT_VERSION=0.2.80\ncurl -L https://github.com/nektos/act/releases/download/v0.2.80/act.tgz\n",
+        )
         self.assertEqual(len(check_act_002(self.tmp)), 2)
 
     def test_gate_and_lane_argv(self) -> None:
@@ -54,7 +57,9 @@ class Act002Test(unittest.TestCase):
         self.assertEqual([f.message for f in found], ["lane 1: argv is bare 'act'"])
 
     def test_bosn_task(self) -> None:
-        self._write("bosn.toml", '[task.a]\ncmd = "bosn ci run"\n[task.b]\ncmd = "cd /repo && /usr/local/bin/act -j t"\n')
+        self._write(
+            "bosn.toml", '[task.a]\ncmd = "bosn ci run"\n[task.b]\ncmd = "cd /repo && /usr/local/bin/act -j t"\n'
+        )
         found = check_act_002(self.tmp)
         self.assertEqual(len(found), 1)
         self.assertIn("task 'b'", found[0].message)

@@ -12,7 +12,6 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -207,8 +206,7 @@ class PushAndVerifyCase(unittest.TestCase):
 
     def test_verify_accepts_an_inert_head_but_never_trusts_it(self) -> None:
         head = self.commit("docs/design.md", "# revised\n")
-        outcome = verify(self.repo, self.config(), sha=head, event="pull_request",
-                         author="zackees", base=self.base)
+        outcome = verify(self.repo, self.config(), sha=head, event="pull_request", author="zackees", base=self.base)
         self.assertEqual(outcome.exit_code, 0)
         self.assertEqual(outcome.state, "inert")
         self.assertFalse(outcome.attested, "an inert head must not be trusted to skip remote jobs")
@@ -222,8 +220,7 @@ class PushAndVerifyCase(unittest.TestCase):
 
     def test_verify_does_not_mark_a_code_head_inert_with_a_base(self) -> None:
         head = self.commit("src/main.rs", "fn main() { let _ = 1; }\n")
-        outcome = verify(self.repo, self.config(), sha=head, event="pull_request",
-                         author="zackees", base=self.base)
+        outcome = verify(self.repo, self.config(), sha=head, event="pull_request", author="zackees", base=self.base)
         self.assertEqual(outcome.exit_code, 0)
         self.assertEqual(outcome.state, "missing")
         self.assertFalse(outcome.attested)
@@ -239,8 +236,11 @@ class PushAndVerifyCase(unittest.TestCase):
         for lane in config.lanes:
             before = lane_inputs(base_entries, lane, config.run, config.source)
             after = lane_inputs(head_entries, lane, config.run, config.source)
-            self.assertEqual([(e.path, e.sha) for e in before], [(e.path, e.sha) for e in after],
-                             f"lane {lane.id} input set changed, so the exemption was wrong")
+            self.assertEqual(
+                [(e.path, e.sha) for e in before],
+                [(e.path, e.sha) for e in after],
+                f"lane {lane.id} input set changed, so the exemption was wrong",
+            )
 
 
 if __name__ == "__main__":
@@ -271,8 +271,18 @@ class NoLaneWorkCase(unittest.TestCase):
         ci_toml = tree_file(self.repo, "HEAD", "ci.toml")
         pins = query_execution_pins(self.repo, config.replay)
         return config, [
-            (lane, lane_key(entries, lane, gate_run=config.run, gate_source=config.source,
-                            versions=ToolVersions(), provider=pins, ci_toml=ci_toml).key)
+            (
+                lane,
+                lane_key(
+                    entries,
+                    lane,
+                    gate_run=config.run,
+                    gate_source=config.source,
+                    versions=ToolVersions(),
+                    provider=pins,
+                    ci_toml=ci_toml,
+                ).key,
+            )
             for lane in config.lanes
         ]
 

@@ -202,8 +202,10 @@ def _merged_prs(repo: str, since: datetime, fetch: FetchFn, token: str) -> list[
 
 
 def _workflow_runs(repo: str, workflow: str, branch: str, fetch: FetchFn, token: str) -> list[JsonValue]:
-    base = (f"{API}/repos/{repo}/actions/workflows/{quote(workflow, safe='')}/runs"
-            f"?event=pull_request&branch={quote(branch, safe='')}&per_page=100")
+    base = (
+        f"{API}/repos/{repo}/actions/workflows/{quote(workflow, safe='')}/runs"
+        f"?event=pull_request&branch={quote(branch, safe='')}&per_page=100"
+    )
     out: list[JsonValue] = []
     page = 0
     while True:
@@ -214,8 +216,17 @@ def _workflow_runs(repo: str, workflow: str, branch: str, fetch: FetchFn, token:
             return out
 
 
-def collect(repo: str, workflow: str, since: datetime, fetch: FetchFn, token: str,
-            *, target: float = DEFAULT_TARGET, min_prs: int = DEFAULT_MIN_PRS, limit: int = 0) -> FirstPassReport:
+def collect(
+    repo: str,
+    workflow: str,
+    since: datetime,
+    fetch: FetchFn,
+    token: str,
+    *,
+    target: float = DEFAULT_TARGET,
+    min_prs: int = DEFAULT_MIN_PRS,
+    limit: int = 0,
+) -> FirstPassReport:
     prs: list[PrSample] = []
     first_heads: list[PrFirstHead] = []
     merged_prs = sorted(_merged_prs(repo, since, fetch, token), key=lambda p: _s(p.get("merged_at")), reverse=True)
@@ -269,17 +280,27 @@ def collect(repo: str, workflow: str, since: datetime, fetch: FetchFn, token: st
             )
         )
     prs.sort(key=lambda p: p.number)
-    return FirstPassReport(repo=repo, workflow=workflow, since=since.isoformat(), prs=tuple(prs),
-                           target=target, min_prs=min_prs, merged_total=len(merged_prs),
-                           scanned=len(selected), without_runs=without_runs, limit=limit,
-                           first_heads=tuple(sorted(first_heads, key=lambda sample: sample.number)))
+    return FirstPassReport(
+        repo=repo,
+        workflow=workflow,
+        since=since.isoformat(),
+        prs=tuple(prs),
+        target=target,
+        min_prs=min_prs,
+        merged_total=len(merged_prs),
+        scanned=len(selected),
+        without_runs=without_runs,
+        limit=limit,
+        first_heads=tuple(sorted(first_heads, key=lambda sample: sample.number)),
+    )
 
 
 def _run_sample(run: dict[str, JsonValue]) -> RunSample:
     attempt = run.get("run_attempt")
     run_id = run.get("id")
     return RunSample(
-        head_sha=_s(run.get("head_sha")), conclusion=_s(run.get("conclusion")),
+        head_sha=_s(run.get("head_sha")),
+        conclusion=_s(run.get("conclusion")),
         attempt=attempt if isinstance(attempt, int) else 1,
         created_at=_s(run.get("created_at")),
         attested=parse_attestation(_s(_d(run.get("head_commit")).get("message"))) is not None,
@@ -315,10 +336,14 @@ def render_text(report: FirstPassReport) -> str:
     summary = report.first_head_summary
     known_rate = "n/a" if summary.known_rate is None else f"{summary.known_rate:.1%}"
     coverage = "n/a" if summary.coverage is None else f"{summary.coverage:.1%}"
-    lines.append(f"  earliest-head CI: pass={summary.passed} fail={summary.failed} unknown={summary.unknown}; "
-                 f"known-outcome rate={known_rate}, evidence coverage={coverage}")
+    lines.append(
+        f"  earliest-head CI: pass={summary.passed} fail={summary.failed} unknown={summary.unknown}; "
+        f"known-outcome rate={known_rate}, evidence coverage={coverage}"
+    )
     for sample in report.first_heads:
         evidence = sample.evidence
-        lines.append(f"  #{sample.number:<6} earliest={evidence.outcome} head={evidence.head_sha or 'unknown'} "
-                     f"reason={evidence.reason} attested={'yes' if evidence.attested else 'unobserved'}")
+        lines.append(
+            f"  #{sample.number:<6} earliest={evidence.outcome} head={evidence.head_sha or 'unknown'} "
+            f"reason={evidence.reason} attested={'yes' if evidence.attested else 'unobserved'}"
+        )
     return "\n".join(lines)

@@ -28,6 +28,7 @@ _MUSL_SUFFIX = "-unknown-linux-musl"
 _MSVC_SUFFIX = "-pc-windows-msvc"
 _GNU_WINDOWS_SUFFIX = "-pc-windows-gnu"
 
+
 @dataclass(frozen=True)
 class _ArchHint:
     id_hint: str
@@ -56,7 +57,7 @@ def check_bin_001(ci: CiToml) -> list[Finding]:
         Finding(
             rule="BIN-001",
             path="ci.toml#platforms",
-            message=f"[python].cli.native = true, but no group = \"linux\" platform's target "
+            message=f'[python].cli.native = true, but no group = "linux" platform\'s target '
             f"ends with '{_MUSL_SUFFIX}' (found: "
             f"{sorted(p.target for p in linux_platforms)})",
             fix=f"add a '[platforms.<id>]' entry with target = \"<arch>{_MUSL_SUFFIX}\" (the "
@@ -95,7 +96,7 @@ def check_bin_002(ci: CiToml) -> list[Finding]:
                     path=loc,
                     message=f"platforms.{pid}.target = '{plat.target}' is a group = \"windows\" "
                     f"platform but does not end with '{_MSVC_SUFFIX}'",
-                    fix=f"set platforms.{pid}.target to \"<arch>{_MSVC_SUFFIX}\"",
+                    fix=f'set platforms.{pid}.target to "<arch>{_MSVC_SUFFIX}"',
                 )
             )
             continue
@@ -125,7 +126,7 @@ def check_bin_002(ci: CiToml) -> list[Finding]:
             Finding(
                 rule="BIN-002",
                 path="ci.toml#platforms",
-                message="group = \"windows\" platforms do not cover both x64 and arm64 "
+                message='group = "windows" platforms do not cover both x64 and arm64 '
                 f"(found: {sorted(windows_platforms)})",
                 fix="declare both a 'windows-x64' and a 'windows-arm64' platform (MSVC triples), "
                 "or record a '[[exceptions]]' entry (rule = \"BIN-002\") with an issue link, "

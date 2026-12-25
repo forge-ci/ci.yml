@@ -39,8 +39,6 @@ push run and a 1-in-N audit sample play that role.
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import os
 import re
 import shlex
@@ -55,19 +53,17 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import BinaryIO
 
+from ci_lint import repo_identity
+from ci_lint.attestations import MISSING, VALID
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import make as make_attestation
 from ci_lint.attestations import parse_trailers as parse_attestation_trailers
 from ci_lint.attestations import strip_trailers as strip_attestation_trailers
-from ci_lint.attestations import MISSING, VALID, verify_commit as verify_gate_attestations
+from ci_lint.attestations import verify_commit as verify_gate_attestations
 from ci_lint.finding import Finding, Status
-from ci_lint.gate_run_lock import hold as hold_gate_run_lock
-from ci_lint.lane_log_retention import KEEP_RUNS, new_run_log_dir, prune_run_log_dirs
-from ci_lint.workflow_replay_config import ReplayConfig, parse_replay
-from ci_lint.workflow_replay_runtime import CheckedCommand, bind_execution_pins, run_checked_command
-from ci_lint.workflow_replay_static import check_replay_static
 from ci_lint.full_run_receipt import FullRunConfig, load_receipt, parse_full_run, validate_evidence
 from ci_lint.gate_isolation import IsolationConfig, check_isolation, parse_isolation
+from ci_lint.gate_run_lock import hold as hold_gate_run_lock
 from ci_lint.gate_trust import TrustConfig, WorkflowFacts, WorkflowJob, check_trust_static, parse_trust
 from ci_lint.lane_cache import (
     NOT_APPLICABLE_EXIT,
@@ -77,14 +73,18 @@ from ci_lint.lane_cache import (
     lane_key,
     lane_log_dir,
     lookup,
-    run_lock_path,
     parse_lanes,
     record,
+    run_lock_path,
     tree_entries,
     tree_file,
 )
+from ci_lint.lane_log_retention import KEEP_RUNS, new_run_log_dir, prune_run_log_dirs
 from ci_lint.proc import run_captured
 from ci_lint.toml_cursor import Cursor, TomlValue
+from ci_lint.workflow_replay_config import ReplayConfig, parse_replay
+from ci_lint.workflow_replay_runtime import CheckedCommand, bind_execution_pins, run_checked_command
+from ci_lint.workflow_replay_static import check_replay_static
 from ci_lint.yaml_io import YamlValue
 
 GATE_FILE = "local-gate.toml"
@@ -164,21 +164,29 @@ class GateConfig:
         return shlex.join(self.run)
 
 
-def _valid_replay_lanes(replay: ReplayConfig | None, lanes: tuple[str, ...],
-                        source: str, findings: list[Finding]) -> bool:
+def _valid_replay_lanes(
+    replay: ReplayConfig | None, lanes: tuple[str, ...], source: str, findings: list[Finding]
+) -> bool:
     if replay is None:
         return True
     if all(scope in lanes for job in replay.jobs for scope in job.lanes) and (
         not lanes or all(job.lanes for job in replay.jobs)
     ):
         return True
-    findings.append(Finding(rule="GATE-001", path=source,
-                            message="replay lane mappings must use declared lanes and cover every replay job",
-                            fix="map replay jobs to existing gate lanes"))
+    findings.append(
+        Finding(
+            rule="GATE-001",
+            path=source,
+            message="replay lane mappings must use declared lanes and cover every replay job",
+            fix="map replay jobs to existing gate lanes",
+        )
+    )
     return False
 
 
-def parse_gate_table(raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]) -> GateConfig | None:
+def parse_gate_table(
+    raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]
+) -> GateConfig | None:
     """Strictly parse one gate table. Unknown keys are CT-001 and type
     errors CT-002 (the shared `Cursor` contract); semantic errors are
     GATE-001, since an unusable declaration means remote ⊆ local is
@@ -198,10 +206,15 @@ def parse_gate_table(raw: dict[str, TomlValue], *, path: str, source: str, findi
     trust_raw = sub.table_("trust", required=False)
     replay_raw = sub.table_("replay", required=False)
     sub.finish()
-    replay = (parse_replay(replay_raw, source=source, path=f"{path}.replay", findings=findings)
-              if replay_raw is not None else None)
+    replay = (
+        parse_replay(replay_raw, source=source, path=f"{path}.replay", findings=findings)
+        if replay_raw is not None
+        else None
+    )
     trust = (
-        parse_trust(trust_raw, path=f"{path}.trust", source=source, findings=findings) if trust_raw is not None else None
+        parse_trust(trust_raw, path=f"{path}.trust", source=source, findings=findings)
+        if trust_raw is not None
+        else None
     )
     lanes = (
         parse_lanes(lanes_raw, path=f"{path}.lanes", source=source, findings=findings) if lanes_raw is not None else ()
@@ -212,7 +225,8 @@ def parse_gate_table(raw: dict[str, TomlValue], *, path: str, source: str, findi
         return None
     full_run = (
         parse_full_run(full_run_raw, path=f"{path}.full-run", source=source, findings=findings)
-        if full_run_raw is not None else None
+        if full_run_raw is not None
+        else None
     )
     isolation = (
         parse_isolation(isolation_raw, path=f"{path}.isolation", source=source, findings=findings)
@@ -224,14 +238,16 @@ def parse_gate_table(raw: dict[str, TomlValue], *, path: str, source: str, findi
         findings.append(Finding(rule="GATE-001", path=source, message=f"{path}: {message}", fix=fix))
 
     if not run:
-        bad("'run' is empty", "set 'run' to the gate's argv, e.g. [\"python3\", \"ci/local_gate.py\"]")
+        bad("'run' is empty", 'set \'run\' to the gate\'s argv, e.g. ["python3", "ci/local_gate.py"]')
         return None
     if mode not in MODES:
         bad(f"'mode' is {mode!r}", f"set 'mode' to one of {', '.join(MODES)}")
         mode = "shadow"
     if full_run is not None and sum(not lane.optional for lane in lanes) < 2:
-        bad("full-run receipts require at least two non-optional lanes",
-            "declare two or more required lanes, or remove [gate.full-run]")
+        bad(
+            "full-run receipts require at least two non-optional lanes",
+            "declare two or more required lanes, or remove [gate.full-run]",
+        )
         full_run = None
     mirrors: list[JobRef] = []
     for text in mirrors_raw:
@@ -303,11 +319,14 @@ def load_gate_config_at(repo: Path, rev: str) -> GateLoad:
                 return None
             return _git(repo, "show", f"{rev}:{name}")
         except GitError as exc:
-            findings.append(Finding(
-                rule="GATE-001", path=name,
-                message=f"cannot read committed gate policy at {rev}: {exc}",
-                fix="fetch the base commit, tree and policy blobs before verification",
-            ))
+            findings.append(
+                Finding(
+                    rule="GATE-001",
+                    path=name,
+                    message=f"cannot read committed gate policy at {rev}: {exc}",
+                    fix="fetch the base commit, tree and policy blobs before verification",
+                )
+            )
             return None
 
     loaded = _load_gate_config(read)
@@ -322,8 +341,9 @@ def _load_gate_config(read: Callable[[str], str | None]) -> GateLoad:
         try:
             doc = tomllib.loads(ci_text)
         except tomllib.TOMLDecodeError as exc:
-            findings.append(Finding(rule="GATE-001", path="ci.toml",
-                                    message=f"invalid TOML: {exc}", fix="fix the TOML syntax"))
+            findings.append(
+                Finding(rule="GATE-001", path="ci.toml", message=f"invalid TOML: {exc}", fix="fix the TOML syntax")
+            )
             doc = {}
         local = doc.get("local")
         gate = local.get("gate") if isinstance(local, dict) else None
@@ -414,7 +434,9 @@ def parse_attestation(message: str) -> Attestation | None:
     if not _SHA40.match(tree):
         return None
     secs_text = fields.get("secs", "")
-    return Attestation(tree=tree, secs=int(secs_text) if secs_text.isdigit() else None, lanes=fields.get("lanes") or None)
+    return Attestation(
+        tree=tree, secs=int(secs_text) if secs_text.isdigit() else None, lanes=fields.get("lanes") or None
+    )
 
 
 @dataclass(frozen=True)
@@ -510,8 +532,9 @@ def _changed_paths(repo: Path, base: str, head: str) -> list[PathChange] | None:
     return changes
 
 
-def _lane_invisible(change: PathChange, lanes: list["LaneMatcher"], mandatory: set[str],
-                    declarations: frozenset[str]) -> bool:
+def _lane_invisible(
+    change: PathChange, lanes: list["LaneMatcher"], mandatory: set[str], declarations: frozenset[str]
+) -> bool:
     """True when no declared lane can read `change`.
 
     A delete (`D`), a type change (`T`) or any status other than `A`/`M` is
@@ -561,8 +584,10 @@ def inert_change(repo: Path, base: str, head: str, config: GateConfig) -> str | 
     ids = ", ".join(lane.id for lane in config.lanes)
     shown = ", ".join(change.path for change in changes[:5])
     more = "" if len(changes) <= 5 else f" (+{len(changes) - 5} more)"
-    return (f"{len(changes)} changed path(s) ({shown}{more}), all excluded from every declared gate lane "
-            f"({ids}); no lane's inputs change, so the gate would replay every lane")
+    return (
+        f"{len(changes)} changed path(s) ({shown}{more}), all excluded from every declared gate lane "
+        f"({ids}); no lane's inputs change, so the gate would replay every lane"
+    )
 
 
 class HeadMoved(ValueError):
@@ -575,12 +600,15 @@ def head_moved(repo: Path, expected: str) -> str | None:
     now = _git(repo, "rev-parse", "HEAD").strip()
     if now == expected:
         return None
-    return (f"HEAD moved during the run: the gate ran against {expected[:12]} but HEAD is now {now[:12]}; "
-            "nothing was stamped -- run the gate again on the new HEAD")
+    return (
+        f"HEAD moved during the run: the gate ran against {expected[:12]} but HEAD is now {now[:12]}; "
+        "nothing was stamped -- run the gate again on the new HEAD"
+    )
 
 
-def stamp_head(repo: Path, attestation: Attestation, gate_trailers: tuple[str, ...] = (), *,
-               expected: str | None = None) -> str:
+def stamp_head(
+    repo: Path, attestation: Attestation, gate_trailers: tuple[str, ...] = (), *, expected: str | None = None
+) -> str:
     """Rewrite HEAD's message with the trailer (replacing any older one) and
     return the new HEAD sha. The tree is untouched; `--no-verify` skips
     commit hooks because nothing they inspect (the tree) has changed.
@@ -601,8 +629,9 @@ def stamp_head(repo: Path, attestation: Attestation, gate_trailers: tuple[str, .
     return _git(repo, "rev-parse", "HEAD").strip()
 
 
-def gate_attestation_trailers(repo: Path, config: GateConfig, head: str, tree: str,
-                              passed: tuple[LanePass, ...]) -> tuple[str, ...]:
+def gate_attestation_trailers(
+    repo: Path, config: GateConfig, head: str, tree: str, passed: tuple[LanePass, ...]
+) -> tuple[str, ...]:
     """One `Ci-Attestation:` trailer per declared gate whose lane passed
     (GATE-010). Omitted gates were not run; no definition, no trailers."""
 
@@ -617,9 +646,16 @@ def gate_attestation_trailers(repo: Path, config: GateConfig, head: str, tree: s
         if lane.via == "reused" and evidence is None:
             continue  # Evidence expired or disappeared: never renew it by stamping.
         for gate in loaded.definition.gates_of_lane(lane.lane):
-            att = make_attestation(gate.path, tree=tree, parents=parents, lane=lane.lane, key=lane.key,
-                                   via=lane.via, secs=lane.secs,
-                                   at=int(evidence.passed_at) if evidence is not None else None)
+            att = make_attestation(
+                gate.path,
+                tree=tree,
+                parents=parents,
+                lane=lane.lane,
+                key=lane.key,
+                via=lane.via,
+                secs=lane.secs,
+                at=int(evidence.passed_at) if evidence is not None else None,
+            )
             out.append(att.trailer())
     return tuple(out)
 
@@ -681,15 +717,28 @@ class LaneOutcome:
     log: Path
 
 
-def _gate_command(repo: Path, argv: tuple[str, ...], config: GateConfig, head: str, tree: str, *,
-                  lane: str | None = None, env: dict[str, str] | None = None,
-                  stdout: BinaryIO | None = None) -> CheckedCommand:
+def _gate_command(
+    repo: Path,
+    argv: tuple[str, ...],
+    config: GateConfig,
+    head: str,
+    tree: str,
+    *,
+    lane: str | None = None,
+    env: dict[str, str] | None = None,
+    stdout: BinaryIO | None = None,
+) -> CheckedCommand:
     if config.replay is not None and (lane is None or any(lane in job.lanes for job in config.replay.jobs)):
-        return run_checked_command(repo, argv, config.replay, head=head, tree=tree,
-                                   lane=lane, env=env, stdout=stdout)
-    process = subprocess.run(list(argv), cwd=repo, env=env,
-                             stdin=subprocess.DEVNULL if stdout is not None else None,
-                             stdout=stdout, stderr=subprocess.STDOUT if stdout is not None else None, check=False)
+        return run_checked_command(repo, argv, config.replay, head=head, tree=tree, lane=lane, env=env, stdout=stdout)
+    process = subprocess.run(
+        list(argv),
+        cwd=repo,
+        env=env,
+        stdin=subprocess.DEVNULL if stdout is not None else None,
+        stdout=stdout,
+        stderr=subprocess.STDOUT if stdout is not None else None,
+        check=False,
+    )
     return CheckedCommand(process.returncode)
 
 
@@ -698,8 +747,9 @@ def _command_error(command: CheckedCommand, output: BinaryIO) -> None:
         output.write((command.error + "\n").encode("utf-8"))
 
 
-def _run_lane(repo: Path, lane: LaneConfig, key: str, log_dir: Path,
-              config: GateConfig, head: str, tree: str) -> LaneOutcome:
+def _run_lane(
+    repo: Path, lane: LaneConfig, key: str, log_dir: Path, config: GateConfig, head: str, tree: str
+) -> LaneOutcome:
     """Run one lane with its output written to a log file, never a pipe
     (PY-003), so concurrent lanes cannot interleave or block on output."""
 
@@ -724,8 +774,9 @@ class _Pending:
     key: str
 
 
-def _heavy_chain(repo: Path, chain: list[_Pending], log_dir: Path,
-                 config: GateConfig, head: str, tree: str) -> list[LaneOutcome]:
+def _heavy_chain(
+    repo: Path, chain: list[_Pending], log_dir: Path, config: GateConfig, head: str, tree: str
+) -> list[LaneOutcome]:
     """One group's heavy lanes one at a time, in declared order; stop at the
     group's first failure."""
 
@@ -740,8 +791,9 @@ def _heavy_chain(repo: Path, chain: list[_Pending], log_dir: Path,
     return out
 
 
-def _serial_heavy_chains(repo: Path, chains: list[list[_Pending]], log_dir: Path,
-                         config: GateConfig, head: str, tree: str) -> list[LaneOutcome]:
+def _serial_heavy_chains(
+    repo: Path, chains: list[list[_Pending]], log_dir: Path, config: GateConfig, head: str, tree: str
+) -> list[LaneOutcome]:
     """Run groups sequentially while preserving each group's failure boundary."""
     out: list[LaneOutcome] = []
     for chain in chains:
@@ -757,8 +809,11 @@ def _report(outcome: LaneOutcome) -> None:
     if _not_applicable(outcome):
         tail = [ln for ln in outcome.log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()][-1:]
         reason = f" -- {tail[0][:160]}" if tail else ""
-        print(f"local-gate: lane {outcome.lane.id}: not applicable on this host (optional; not attested){reason}",
-              file=sys.stderr, flush=True)
+        print(
+            f"local-gate: lane {outcome.lane.id}: not applicable on this host (optional; not attested){reason}",
+            file=sys.stderr,
+            flush=True,
+        )
         return
     if outcome.exit_code == 0:
         tail = [ln for ln in outcome.log.read_text(encoding="utf-8", errors="replace").splitlines() if ln.strip()][-1:]
@@ -774,8 +829,9 @@ def _report(outcome: LaneOutcome) -> None:
     print("\n".join(lines[-150:]), file=sys.stderr, flush=True)
 
 
-def _run_full_lanes(repo: Path, config: GateConfig, head: str, tree: str, reused: dict[str, str],
-                    pending: list[_Pending], log_dir: Path) -> LaneRun:
+def _run_full_lanes(
+    repo: Path, config: GateConfig, head: str, tree: str, reused: dict[str, str], pending: list[_Pending], log_dir: Path
+) -> LaneRun:
     """Seed narrow lane keys from one full run only after its exact receipt."""
 
     with tempfile.TemporaryDirectory(prefix="full-run-", dir=log_dir) as scratch:
@@ -791,8 +847,16 @@ def _execution_changed(repo: Path, head: str, config: GateConfig) -> str | None:
     return _changed(repo, head)
 
 
-def _execute_full_lanes(repo: Path, config: GateConfig, head: str, tree: str, reused: dict[str, str],
-                        pending: list[_Pending], log_dir: Path, receipt_path: Path) -> LaneRun:
+def _execute_full_lanes(
+    repo: Path,
+    config: GateConfig,
+    head: str,
+    tree: str,
+    reused: dict[str, str],
+    pending: list[_Pending],
+    log_dir: Path,
+    receipt_path: Path,
+) -> LaneRun:
     log = log_dir / "full-run.log"
     env = os.environ.copy()
     env["CI_LINT_GATE_RECEIPT"] = str(receipt_path)
@@ -815,9 +879,11 @@ def _execute_full_lanes(repo: Path, config: GateConfig, head: str, tree: str, re
         return LaneRun(proc.returncode or 1, [], secs)
     expected_lanes = tuple(lane.id for lane in config.lanes)
     optional_lanes = tuple(lane.id for lane in config.lanes if lane.optional)
-    loaded = (validate_evidence(proc.full_run, expected_lanes=expected_lanes, optional_lanes=optional_lanes)
-              if proc.full_run is not None else
-              load_receipt(receipt_path, tree=tree, expected_lanes=expected_lanes, optional_lanes=optional_lanes))
+    loaded = (
+        validate_evidence(proc.full_run, expected_lanes=expected_lanes, optional_lanes=optional_lanes)
+        if proc.full_run is not None
+        else load_receipt(receipt_path, tree=tree, expected_lanes=expected_lanes, optional_lanes=optional_lanes)
+    )
     if loaded.evidence is None:
         print(f"local-gate: full run has no usable lane proof: {loaded.error}; full log: {log}", file=sys.stderr)
         return LaneRun(1, [], secs)
@@ -847,7 +913,13 @@ def _execute_full_lanes(repo: Path, config: GateConfig, head: str, tree: str, re
 
 
 def run_lanes(  # noqa: C901
-    repo: Path, config: GateConfig, head: str, tree: str, *, use_cache: bool, serial_heavy: bool = False,
+    repo: Path,
+    config: GateConfig,
+    head: str,
+    tree: str,
+    *,
+    use_cache: bool,
+    serial_heavy: bool = False,
 ) -> LaneRun:
     """Run (or reuse) every declared lane (GATE-007). Cache hits are
     resolved first; then `light` lanes run concurrently alongside the
@@ -865,9 +937,15 @@ def run_lanes(  # noqa: C901
     reused: dict[str, str] = {}
     pending: list[_Pending] = []
     for lane in config.lanes:
-        key = lane_key(entries, lane, gate_run=(*config.run, *(replay.provider_query if replay else ())),
-                       gate_source=config.source, versions=versions,
-                       provider=replay.execution_pins if replay else None, ci_toml=ci_toml)
+        key = lane_key(
+            entries,
+            lane,
+            gate_run=(*config.run, *(replay.provider_query if replay else ())),
+            gate_source=config.source,
+            versions=versions,
+            provider=replay.execution_pins if replay else None,
+            ci_toml=ci_toml,
+        )
         hit = lookup(repo, lane, key.key) if use_cache else None
         if hit is not None:
             print(
@@ -959,8 +1037,13 @@ def _retain_lane_logs(repo: Path) -> None:
 
 
 def run_gate(
-    repo: Path, config: GateConfig, *, stamp: bool = True, force: bool = False,
-    use_cache: bool = True, serial_heavy: bool = False,
+    repo: Path,
+    config: GateConfig,
+    *,
+    stamp: bool = True,
+    force: bool = False,
+    use_cache: bool = True,
+    serial_heavy: bool = False,
 ) -> RunOutcome:
     try:
         with hold_gate_run_lock(run_lock_path(repo)):
@@ -973,8 +1056,13 @@ def run_gate(
 
 
 def _run_gate(  # noqa: C901
-    repo: Path, config: GateConfig, *, stamp: bool = True, force: bool = False,
-    use_cache: bool = True, serial_heavy: bool = False,
+    repo: Path,
+    config: GateConfig,
+    *,
+    stamp: bool = True,
+    force: bool = False,
+    use_cache: bool = True,
+    serial_heavy: bool = False,
 ) -> RunOutcome:
     try:
         dirty = tracked_changes(repo)
@@ -995,8 +1083,13 @@ def _run_gate(  # noqa: C901
     if config.replay is not None:
         config = replace(config, replay=bind_execution_pins(repo, config.replay))
     already_attested = check_commit(repo, head).state == "attested"
-    if (not config.lanes and not force and use_cache and already_attested
-            and not (config.replay and config.replay.provider_query)):
+    if (
+        not config.lanes
+        and not force
+        and use_cache
+        and already_attested
+        and not (config.replay and config.replay.provider_query)
+    ):
         return RunOutcome(0, f"local-gate run: HEAD {head[:12]} is already attested for its tree", head)
     tree = tree_of(repo, head)
     if config.lanes:
@@ -1008,9 +1101,13 @@ def _run_gate(  # noqa: C901
         if moved is not None:
             return RunOutcome(1, f"local-gate run: FAILED after {secs}s: {moved}")
         if lane_run.exit_code != 0:
-            return RunOutcome(lane_run.exit_code, f"local-gate run: FAILED after {secs}s ({lanes_field or 'no lane passed'})")
+            return RunOutcome(
+                lane_run.exit_code, f"local-gate run: FAILED after {secs}s ({lanes_field or 'no lane passed'})"
+            )
         if already_attested and not force and all(item.via == "reused" for item in lane_run.passed):
-            return RunOutcome(0, f"local-gate run: HEAD {head[:12]} is already attested; lane evidence revalidated", head)
+            return RunOutcome(
+                0, f"local-gate run: HEAD {head[:12]} is already attested; lane evidence revalidated", head
+            )
         if not stamp:
             return RunOutcome(0, f"local-gate run: passed in {secs}s [{lanes_field}] (not stamped)", head)
         trailers = gate_attestation_trailers(repo, config, head, tree, lane_run.passed)
@@ -1019,7 +1116,9 @@ def _run_gate(  # noqa: C901
         except HeadMoved as exc:
             return RunOutcome(1, f"local-gate run: FAILED after {secs}s: {exc}")
         return RunOutcome(
-            0, f"local-gate run: passed in {secs}s [{lanes_field}]; {_stamped(new_head, tree)}", new_head,
+            0,
+            f"local-gate run: passed in {secs}s [{lanes_field}]; {_stamped(new_head, tree)}",
+            new_head,
         )
     print(f"local-gate run: {config.command}", file=sys.stderr, flush=True)
     start = time.monotonic()
@@ -1128,11 +1227,15 @@ def _publication_problems(repo: Path, sha: str, config: GateConfig) -> tuple[str
         return tuple(f"outgoing attestation definition: {finding.message}" for finding in definition.findings)
     required_lanes = {lane.id for lane in config.lanes if not lane.optional}
     required = {gate.path for gate in definition.definition.gates if gate.lane in required_lanes}
-    commit = verify_gate_attestations(repo, sha, definition.definition,
-                                     max_age_hours={lane.id: lane.max_age_hours for lane in config.lanes})
+    commit = verify_gate_attestations(
+        repo, sha, definition.definition, max_age_hours={lane.id: lane.max_age_hours for lane in config.lanes}
+    )
     problems = tuple(f"malformed gate attestation: {message}" for message in commit.malformed)
-    return problems + tuple(f"{status.gate}: {status.state}: {status.detail}" for status in commit.statuses
-                            if status.state != VALID and (status.gate in required or status.state != MISSING))
+    return problems + tuple(
+        f"{status.gate}: {status.state}: {status.detail}"
+        for status in commit.statuses
+        if status.state != VALID and (status.gate in required or status.state != MISSING)
+    )
 
 
 def _commit_exists(repo: Path, sha: str) -> bool:
@@ -1195,16 +1298,26 @@ def _no_lane_work(repo: Path, sha: str, config: GateConfig) -> str | None:
     versions = ToolVersions()
     query = config.replay.provider_query if config.replay else ()
     for lane in config.lanes:
-        key = lane_key(entries, lane, gate_run=(*config.run, *query), gate_source=config.source,
-                       versions=versions, provider=pins, ci_toml=ci_toml)
+        key = lane_key(
+            entries,
+            lane,
+            gate_run=(*config.run, *query),
+            gate_source=config.source,
+            versions=versions,
+            provider=pins,
+            ci_toml=ci_toml,
+        )
         if lookup(repo, lane, key.key) is None:
             return None
-    return (f"every declared gate lane ({len(config.lanes)}) already holds a fresh pass for this exact "
-            "tree; the gate would execute nothing")
+    return (
+        f"every declared gate lane ({len(config.lanes)}) already holds a fresh pass for this exact "
+        "tree; the gate would execute nothing"
+    )
 
 
-def _push_inert_reason(repo: Path, local_sha: str, remote_sha: str, remote: str | None,
-                       config: GateConfig) -> str | None:
+def _push_inert_reason(
+    repo: Path, local_sha: str, remote_sha: str, remote: str | None, config: GateConfig
+) -> str | None:
     """soldr#4195: the inert-change reason for a pushed head, or None."""
 
     bases = _remote_bases(repo, local_sha, remote_sha, remote)
@@ -1220,8 +1333,12 @@ def _push_inert_reason(repo: Path, local_sha: str, remote_sha: str, remote: str 
 
 
 def _record_unattested_push(
-    detail: str, mode: str, wip_reason: str | None,
-    wip: list[str], shadow: list[str], deprecated_enforce: list[str],
+    detail: str,
+    mode: str,
+    wip_reason: str | None,
+    wip: list[str],
+    shadow: list[str],
+    deprecated_enforce: list[str],
 ) -> None:
     if wip_reason:
         wip.append(detail)
@@ -1236,8 +1353,7 @@ def _record_unattested_push(
         shadow.append(detail)
 
 
-def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None,
-               remote: str | None = None) -> PushCheck:
+def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None, remote: str | None = None) -> PushCheck:
     """git's pre-push stdin: `<local ref> <local sha> <remote ref> <remote sha>`
     per line. Tags and deletes pass. Client-side attestation is optional
     (ci.yml#597): unattested heads never refuse a push (`mode = "enforce"`
@@ -1267,8 +1383,9 @@ def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None,
             continue
         loaded = load_gate_config_at(repo, local_sha)
         if loaded.findings:
-            problems.extend(f"{local_ref} -> {remote_ref}: outgoing gate policy: {finding.message}"
-                            for finding in loaded.findings)
+            problems.extend(
+                f"{local_ref} -> {remote_ref}: outgoing gate policy: {finding.message}" for finding in loaded.findings
+            )
             continue
         if loaded.config is None:
             continue
@@ -1282,8 +1399,10 @@ def check_push(repo: Path, stdin_text: str, *, wip_reason: str | None = None,
             detail = f"{local_ref} -> {remote_ref}: {result.detail}"
             _record_unattested_push(detail, loaded.config.mode, wip_reason, wip, shadow, deprecated_enforce)
         else:
-            problems.extend(f"{local_ref} -> {remote_ref}: {problem}"
-                            for problem in _publication_problems(repo, local_sha, loaded.config))
+            problems.extend(
+                f"{local_ref} -> {remote_ref}: {problem}"
+                for problem in _publication_problems(repo, local_sha, loaded.config)
+            )
     return PushCheck(
         exit_code=1 if problems else 0,
         problems=problems,
@@ -1327,7 +1446,7 @@ def hook_script(launcher: str, *, remote_probe: bool = True) -> str:
         lines += [
             'case "$(printf %s "${CI_LINT_GATE_REMOTE:-}" | tr -d "[:space:]" | tr "[:upper:]" "[:lower:]")" in',
             "  ''|0|off|local|false|no) ;;",
-            f'  *) if ! {launcher} local-gate run --help 2>/dev/null | grep -q CI_LINT_GATE_REMOTE; then',
+            f"  *) if ! {launcher} local-gate run --help 2>/dev/null | grep -q CI_LINT_GATE_REMOTE; then",
             '       echo "ci-lint local-gate: CI_LINT_GATE_REMOTE is set but this hook\'s ci-lint predates remote gates" >&2',
             '       echo "  (forge-ci/ci.yml 2773dbf); its local-gate run would gate on this machine." >&2',
             '       echo "  Reinstall the hook from a current ci-lint: ci-lint local-gate install-hook --force" >&2',
@@ -1368,7 +1487,7 @@ def _is_pristine(text: str) -> bool:
 
     for line in text.splitlines():
         if line.startswith("exec ") and line.endswith(_HOOK_TAIL):
-            launcher = line[len("exec "):-len(_HOOK_TAIL)]
+            launcher = line[len("exec ") : -len(_HOOK_TAIL)]
             return text in (hook_script(launcher), hook_script(launcher, remote_probe=False))
     return False
 
@@ -1421,8 +1540,7 @@ class VerifyOutcome:
     message: str
 
 
-def _valid_ci_attestation_gates(repo: Path, sha: str, *, base: str | None,
-                                config: GateConfig) -> tuple[str, ...]:
+def _valid_ci_attestation_gates(repo: Path, sha: str, *, base: str | None, config: GateConfig) -> tuple[str, ...]:
     att_loaded = load_attestation_definition(repo, rev=base, lanes=None)
     if att_loaded is None or att_loaded.definition is None or att_loaded.findings:
         return ()
@@ -1435,7 +1553,12 @@ def _valid_ci_attestation_gates(repo: Path, sha: str, *, base: str | None,
 
 
 def verify(
-    repo: Path, config: GateConfig, *, sha: str, event: str, author: str | None,
+    repo: Path,
+    config: GateConfig,
+    *,
+    sha: str,
+    event: str,
+    author: str | None,
     base: str | None = None,
 ) -> VerifyOutcome:
     """Only `pull_request`/`pull_request_target` heads are judged: a push to
@@ -1450,7 +1573,9 @@ def verify(
     stays unattested (`attested=false`), so GATE-010 skips no remote job."""
 
     if event not in ("pull_request", "pull_request_target"):
-        return VerifyOutcome(0, False, "not-applicable", f"[GATE-003] event '{event}' is not a pull request; nothing to verify")
+        return VerifyOutcome(
+            0, False, "not-applicable", f"[GATE-003] event '{event}' is not a pull request; nothing to verify"
+        )
     tampered = tampered_attestation_problems(repo, sha)
     if tampered:
         detail = "; ".join(tampered)
@@ -1505,7 +1630,8 @@ def verify(
         0,
         False,
         result.state,
-        message + "\n    (mode = enforce is deprecated: client-side attestation is optional — the full remote suite runs instead of skipping)",
+        message
+        + "\n    (mode = enforce is deprecated: client-side attestation is optional — the full remote suite runs instead of skipping)",
     )
 
 
@@ -1572,8 +1698,9 @@ def _load_workflows(repo_root: Path) -> _Workflows:
 def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # noqa: C901
     from ci_lint.workflow_scan import jobs_of, steps_of  # noqa: PLC0415
 
-    findings: list[Finding] = check_isolation(config.isolation, config.run, repo_root, config.source,
-                                           replay=config.replay, lanes=config.lanes)
+    findings: list[Finding] = check_isolation(
+        config.isolation, config.run, repo_root, config.source, replay=config.replay, lanes=config.lanes
+    )
     if config.replay is not None:
         findings.extend(check_replay_static(config.replay, repo_root))
     findings.extend(_check_attestation_definition(config, repo_root))
@@ -1589,16 +1716,25 @@ def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # 
         path = f".github/workflows/{ref.workflow}"
         if ref.workflow in wfs.unreadable:
             findings.append(
-                Finding(rule=rule, path=path, status=Status.NEEDS_REVIEW, message=f"cannot parse {ref.workflow}",
-                        fix="install PyYAML or yq so the workflow can be checked")
+                Finding(
+                    rule=rule,
+                    path=path,
+                    status=Status.NEEDS_REVIEW,
+                    message=f"cannot parse {ref.workflow}",
+                    fix="install PyYAML or yq so the workflow can be checked",
+                )
             )
             return None
         doc = wfs.doc(ref.workflow)
         job = jobs_of(doc).get(ref.job) if doc is not None else None
         if job is None:
             findings.append(
-                Finding(rule=rule, path=config.source, message=f"declared job '{ref}' does not exist",
-                        fix=f"point the declaration at a real job, or add job '{ref.job}' to {path}")
+                Finding(
+                    rule=rule,
+                    path=config.source,
+                    message=f"declared job '{ref}' does not exist",
+                    fix=f"point the declaration at a real job, or add job '{ref.job}' to {path}",
+                )
             )
         return job
 
@@ -1620,9 +1756,13 @@ def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # 
         path = f".github/workflows/{ref.workflow}"
         if "uses" in job:
             findings.append(
-                Finding(rule="GATE-001", path=path, status=Status.NEEDS_REVIEW,
-                        message=f"mirrored job '{ref.job}' is a reusable-workflow call; its steps cannot be checked here",
-                        fix="mirror the called workflow's job instead")
+                Finding(
+                    rule="GATE-001",
+                    path=path,
+                    status=Status.NEEDS_REVIEW,
+                    message=f"mirrored job '{ref.job}' is a reusable-workflow call; its steps cannot be checked here",
+                    fix="mirror the called workflow's job instead",
+                )
             )
             continue
         invoked = False
@@ -1662,17 +1802,23 @@ def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # 
                 )
         if not invoked:
             findings.append(
-                Finding(rule="GATE-001", path=path,
-                        message=f"mirrored job '{ref.job}' never invokes the gate command `{config.command}`",
-                        fix="add a step that runs the gate command (lane arguments may follow it)")
+                Finding(
+                    rule="GATE-001",
+                    path=path,
+                    message=f"mirrored job '{ref.job}' never invokes the gate command `{config.command}`",
+                    fix="add a step that runs the gate command (lane arguments may follow it)",
+                )
             )
 
     # GATE-002: the PR entry verifies the attestation before anything else runs.
     if config.verify is None:
         findings.append(
-            Finding(rule="GATE-002", path=config.source,
-                    message="no 'verify' job is declared, so an unattested PR head still gets the full remote run",
-                    fix="declare verify = '<workflow>:<job>' and run `ci-lint local-gate verify` in that job")
+            Finding(
+                rule="GATE-002",
+                path=config.source,
+                message="no 'verify' job is declared, so an unattested PR head still gets the full remote run",
+                fix="declare verify = '<workflow>:<job>' and run `ci-lint local-gate verify` in that job",
+            )
         )
         return findings
     ref = config.verify
@@ -1683,15 +1829,22 @@ def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # 
     runs = [s.get("run") for s in steps_of(job)]
     if not any(isinstance(r, str) and VERIFY_TOKEN in r for r in runs):
         findings.append(
-            Finding(rule="GATE-002", path=path,
-                    message=f"verify job '{ref.job}' has no step running `ci-lint {VERIFY_TOKEN}`",
-                    fix=f"add a step: python3 -m ci_lint {VERIFY_TOKEN} --repo .")
+            Finding(
+                rule="GATE-002",
+                path=path,
+                message=f"verify job '{ref.job}' has no step running `ci-lint {VERIFY_TOKEN}`",
+                fix=f"add a step: python3 -m ci_lint {VERIFY_TOKEN} --repo .",
+            )
         )
     if "if" in job:
         findings.append(
-            Finding(rule="GATE-002", path=path, status=Status.NEEDS_REVIEW,
-                    message=f"verify job '{ref.job}' has an 'if:'; confirm it always runs on pull_request",
-                    fix="drop the job-level 'if:' (verify itself skips non-PR events)")
+            Finding(
+                rule="GATE-002",
+                path=path,
+                status=Status.NEEDS_REVIEW,
+                message=f"verify job '{ref.job}' has an 'if:'; confirm it always runs on pull_request",
+                fix="drop the job-level 'if:' (verify itself skips non-PR events)",
+            )
         )
     verify_doc = wfs.doc(ref.workflow)
     assert verify_doc is not None  # job_of() returned the verify job from it
@@ -1747,7 +1900,8 @@ def _workflow_gated(doc: dict[str, YamlValue], exempt: frozenset[str]) -> bool:
 
     jobs = jobs_of(doc)
     verifiers = {
-        job_id for job_id, job in jobs.items()
+        job_id
+        for job_id, job in jobs.items()
         if any(isinstance(s.get("run"), str) and VERIFY_TOKEN in str(s.get("run")) for s in steps_of(job))
     }
     if not verifiers:
@@ -1781,11 +1935,10 @@ def _ungated_pr_workflows(config: GateConfig, wfs: _Workflows) -> list[Finding]:
     unattested head (mimalloc-pprof: ~15 PR workflows, one gated)."""
 
     assert config.verify is not None
-    exempt = config.verify_exempt | {
-        e.split(":", 1)[1] for e in config.verify_exempt if ":" in e
-    }
+    exempt = config.verify_exempt | {e.split(":", 1)[1] for e in config.verify_exempt if ":" in e}
     ungated = sorted(
-        wf.name for wf in wfs.parsed
+        wf.name
+        for wf in wfs.parsed
         if wf.name != config.verify.workflow
         and wf.name not in config.verify_exempt
         and _pr_triggered(wf.doc)
@@ -1793,13 +1946,17 @@ def _ungated_pr_workflows(config: GateConfig, wfs: _Workflows) -> list[Finding]:
     )
     if not ungated:
         return []
-    return [Finding(
-        rule="GATE-002", path=config.source, status=Status.NEEDS_REVIEW,
-        message=f"verify job '{config.verify}' gates only {config.verify.workflow}; {len(ungated)} other "
-        f"PR-triggered workflow(s) run jobs that need no verify job: {', '.join(ungated)}",
-        fix="add a `ci-lint local-gate verify` job to each and make its jobs need it, fold them into the verified "
-        "workflow, path-filter them off PRs, or list the workflow file name in 'verify-exempt'",
-    )]
+    return [
+        Finding(
+            rule="GATE-002",
+            path=config.source,
+            status=Status.NEEDS_REVIEW,
+            message=f"verify job '{config.verify}' gates only {config.verify.workflow}; {len(ungated)} other "
+            f"PR-triggered workflow(s) run jobs that need no verify job: {', '.join(ungated)}",
+            fix="add a `ci-lint local-gate verify` job to each and make its jobs need it, fold them into the verified "
+            "workflow, path-filter them off PRs, or list the workflow file name in 'verify-exempt'",
+        )
+    ]
 
 
 def _check_attestation_definition(config: GateConfig, repo_root: Path) -> list[Finding]:
@@ -1815,10 +1972,15 @@ def _check_attestation_definition(config: GateConfig, repo_root: Path) -> list[F
     if definition is not None and config.trust is not None:
         for job in config.trust.skip:
             if definition.job(job) is None:
-                findings.append(Finding(
-                    rule="GATE-010", path=definition.source, status=Status.NEEDS_REVIEW,
-                    message=f"[gate.trust] skip job '{job}' is not mapped to gates, so it never skips",
-                    fix=f"add `{job}: [<gate paths>]` under `jobs:`"))
+                findings.append(
+                    Finding(
+                        rule="GATE-010",
+                        path=definition.source,
+                        status=Status.NEEDS_REVIEW,
+                        message=f"[gate.trust] skip job '{job}' is not mapped to gates, so it never skips",
+                        fix=f"add `{job}: [<gate paths>]` under `jobs:`",
+                    )
+                )
     return findings
 
 

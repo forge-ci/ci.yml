@@ -2,8 +2,8 @@
 
 import json
 import re
-from dataclasses import dataclass
 from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.workflow_replay_identity import JobIdentity
@@ -24,11 +24,15 @@ class PendingOutput(ValueError):
     """A supported source expression needs output evidence after execution."""
 
 
-def dependency_output(outputs: tuple[ReplayOutput, ...], scope: tuple[JobIdentity, ...],
-                      producer: str, name: str) -> ReplayOutput:
+def dependency_output(
+    outputs: tuple[ReplayOutput, ...], scope: tuple[JobIdentity, ...], producer: str, name: str
+) -> ReplayOutput:
     """Resolve one proved nonmatrix producer within the consumer's caller scope."""
-    candidates = [item for item in outputs if item.name == name and item.identity
-                  and item.identity[:-1] == scope and item.identity[-1].job_id == producer]
+    candidates = [
+        item
+        for item in outputs
+        if item.name == name and item.identity and item.identity[:-1] == scope and item.identity[-1].job_id == producer
+    ]
     if not candidates:
         raise PendingOutput("source expression requires proved dependency output")
     if len(candidates) != 1 or candidates[0].identity[-1].matrix != "null":
@@ -59,8 +63,9 @@ def _outputs(raw: JsonValue, identity: tuple[JobIdentity, ...], seq: int) -> tup
     return tuple(values)
 
 
-def proved_outputs(job: dict[str, JsonValue], identity: tuple[JobIdentity, ...], *,
-                   excluded: bool) -> tuple[ReplayOutput, ...]:
+def proved_outputs(
+    job: dict[str, JsonValue], identity: tuple[JobIdentity, ...], *, excluded: bool
+) -> tuple[ReplayOutput, ...]:
     """Call only after the same job passes source-derived execution validation.
 
     These values are not graph coverage or permission to skip. Dynamic expansion
@@ -79,8 +84,14 @@ def proved_outputs(job: dict[str, JsonValue], identity: tuple[JobIdentity, ...],
     sections = job.get("sections")
     if not isinstance(sections, list):
         raise ValueError("workflow replay outputs have no executed producer checks")
-    last = max((section["last_seq"] for section in sections if isinstance(section, dict)
-                and type(section.get("last_seq")) is int), default=0)
+    last = max(
+        (
+            section["last_seq"]
+            for section in sections
+            if isinstance(section, dict) and type(section.get("last_seq")) is int
+        ),
+        default=0,
+    )
     if type(seq) is not int or not 0 < last < seq:
         raise ValueError("workflow replay output evidence does not follow executed checks")
     return _outputs(raw["values"], identity, seq)

@@ -11,26 +11,47 @@ from ci_lint.workflow_replay_static import _check_identity, _check_job
 class ReplayStaticTest(unittest.TestCase):
     def test_exact_coverage(self) -> None:
         declaration = DeclaredReplayJob("ci.yml:test", ReplayJob("CI/Test", ("Checkout", "Tests")), ())
-        self.assertEqual(_check_job(declaration, {"steps": [
-            {"name": "Checkout", "uses": "actions/checkout@v4"},
-            {"name": "Tests", "run": "pytest"},
-        ]}, "ci.yml"), [])
+        self.assertEqual(
+            _check_job(
+                declaration,
+                {
+                    "steps": [
+                        {"name": "Checkout", "uses": "actions/checkout@v4"},
+                        {"name": "Tests", "run": "pytest"},
+                    ]
+                },
+                "ci.yml",
+            ),
+            [],
+        )
 
     def test_omitted_setup_is_not_waived(self) -> None:
         declaration = DeclaredReplayJob("ci.yml:test", ReplayJob("CI/Test", ("Tests",)), ())
-        findings = _check_job(declaration, {"steps": [
-            {"name": "Checkout", "uses": "actions/checkout@v4"},
-            {"name": "Tests", "run": "pytest"},
-        ]}, "ci.yml")
+        findings = _check_job(
+            declaration,
+            {
+                "steps": [
+                    {"name": "Checkout", "uses": "actions/checkout@v4"},
+                    {"name": "Tests", "run": "pytest"},
+                ]
+            },
+            "ci.yml",
+        )
         self.assertTrue(any("omitted=['Checkout']" in item.message for item in findings))
 
     def test_dynamic_and_duplicate_steps(self) -> None:
         declaration = DeclaredReplayJob("ci.yml:test", ReplayJob("CI/Test", ("Tests",)), ())
-        findings = _check_job(declaration, {"steps": [
-            {"name": "Tests", "run": "pytest"},
-            {"name": "Tests", "run": "other-check"},
-            {"run": "unnamed-check"},
-        ]}, "ci.yml")
+        findings = _check_job(
+            declaration,
+            {
+                "steps": [
+                    {"name": "Tests", "run": "pytest"},
+                    {"name": "Tests", "run": "other-check"},
+                    {"run": "unnamed-check"},
+                ]
+            },
+            "ci.yml",
+        )
         self.assertTrue(any(item.status == Status.NEEDS_REVIEW for item in findings))
         self.assertTrue(any("duplicate" in item.message for item in findings))
 
@@ -53,24 +74,53 @@ class ReplayStaticTest(unittest.TestCase):
 
     def test_literal_placeholder_is_not_a_check(self) -> None:
         declaration = DeclaredReplayJob("ci.yml:test", ReplayJob("CI/Test", ("Tests",)), ())
-        findings = _check_job(declaration, {"steps": [
-            {"name": "Placeholder", "if": "needs.select.outputs.test != 'true'",
-             "run": 'echo "Linux integration runs in test and full CI"'},
-            {"name": "Tests", "run": "pytest"},
-        ]}, "ci.yml")
+        findings = _check_job(
+            declaration,
+            {
+                "steps": [
+                    {
+                        "name": "Placeholder",
+                        "if": "needs.select.outputs.test != 'true'",
+                        "run": 'echo "Linux integration runs in test and full CI"',
+                    },
+                    {"name": "Tests", "run": "pytest"},
+                ]
+            },
+            "ci.yml",
+        )
         self.assertEqual(findings, [])
 
     def test_echo_cannot_hide_commands_or_custom_shell(self) -> None:
         declaration = DeclaredReplayJob("ci.yml:test", ReplayJob("CI/Test", ("Tests",)), ())
-        for command in ('echo "$(pytest)"', 'echo "ok"; pytest', 'echo "ok" > result',
-                        'echo "ok"\npytest', 'echo "$RESULT"', 'echo "ok', 'echo "ok\''):
+        for command in (
+            'echo "$(pytest)"',
+            'echo "ok"; pytest',
+            'echo "ok" > result',
+            'echo "ok"\npytest',
+            'echo "$RESULT"',
+            'echo "ok',
+            "echo \"ok'",
+        ):
             with self.subTest(command=command):
-                findings = _check_job(declaration, {"steps": [
-                    {"name": "Other", "run": command}, {"name": "Tests", "run": "pytest"},
-                ]}, "ci.yml")
+                findings = _check_job(
+                    declaration,
+                    {
+                        "steps": [
+                            {"name": "Other", "run": command},
+                            {"name": "Tests", "run": "pytest"},
+                        ]
+                    },
+                    "ci.yml",
+                )
                 self.assertTrue(findings)
-        findings = _check_job(declaration, {"steps": [
-            {"name": "Other", "shell": "custom {0}", "run": 'echo "ok"'},
-            {"name": "Tests", "run": "pytest"},
-        ]}, "ci.yml")
+        findings = _check_job(
+            declaration,
+            {
+                "steps": [
+                    {"name": "Other", "shell": "custom {0}", "run": 'echo "ok"'},
+                    {"name": "Tests", "run": "pytest"},
+                ]
+            },
+            "ci.yml",
+        )
         self.assertTrue(findings)

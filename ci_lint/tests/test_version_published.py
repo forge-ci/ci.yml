@@ -62,9 +62,7 @@ class RepoCase(unittest.TestCase):
     def static(self, release: ReleaseDecl | None = ENFORCE) -> list[Finding]:
         return check_rel_014(self.repo, release, today=TODAY)
 
-    def live(
-        self, github: FakeFetch, release: ReleaseDecl = ENFORCE, public: FakeFetch | None = None
-    ) -> list[Finding]:
+    def live(self, github: FakeFetch, release: ReleaseDecl = ENFORCE, public: FakeFetch | None = None) -> list[Finding]:
         sources = Sources(github=github, public=public or FakeFetch(), repo_slug="o/r", token="secret")
         return check_rel_014_published(self.repo, release, sources, today=TODAY)
 

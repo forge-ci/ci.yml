@@ -1,20 +1,18 @@
 """Actual earliest-head outcomes stay distinct from GATE-004 adoption (#270)."""
 
+import unittest
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-import unittest
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.first_head import classify_first_head
 from ci_lint.first_pass import RunSample, classify, collect, render_text
 
-
 EARLY = "2026-10-01T00:01:00Z"
 LATER = "2026-10-01T00:02:00Z"
 
 
-def run(sha: str = "first", conclusion: str = "success", attempt: int = 1,
-        at: str = EARLY) -> RunSample:
+def run(sha: str = "first", conclusion: str = "success", attempt: int = 1, at: str = EARLY) -> RunSample:
     return RunSample(sha, conclusion, attempt, at, True)
 
 
@@ -59,10 +57,30 @@ class FirstHeadTest(unittest.TestCase):
             OutcomeCase("invalid time", (run(at="garbage"),), "unknown", "invalid-created-at"),
             OutcomeCase("timeout", (run(conclusion="timed_out"),), "fail", "failed-conclusion"),
             OutcomeCase("startup failure", (run(conclusion="startup_failure"),), "fail", "failed-conclusion"),
-            OutcomeCase("green rerun cannot erase failure", (run(conclusion="failure"), run(attempt=2, at=LATER)), "fail", "failed-conclusion"),
-            OutcomeCase("later duplicate cancelled run", (run(), run(conclusion="cancelled", at=LATER)), "pass", "completed-first-attempt"),
-            OutcomeCase("initial cancelled run", (run(conclusion="cancelled"), run(at=LATER)), "unknown", "unresolved-conclusion"),
-            OutcomeCase("same-time duplicate cancellation", (run(), run(conclusion="cancelled")), "unknown", "unresolved-conclusion"),
+            OutcomeCase(
+                "green rerun cannot erase failure",
+                (run(conclusion="failure"), run(attempt=2, at=LATER)),
+                "fail",
+                "failed-conclusion",
+            ),
+            OutcomeCase(
+                "later duplicate cancelled run",
+                (run(), run(conclusion="cancelled", at=LATER)),
+                "pass",
+                "completed-first-attempt",
+            ),
+            OutcomeCase(
+                "initial cancelled run",
+                (run(conclusion="cancelled"), run(at=LATER)),
+                "unknown",
+                "unresolved-conclusion",
+            ),
+            OutcomeCase(
+                "same-time duplicate cancellation",
+                (run(), run(conclusion="cancelled")),
+                "unknown",
+                "unresolved-conclusion",
+            ),
             OutcomeCase("unknown status", (replace(run(), status=""),), "unknown", "incomplete-run"),
             OutcomeCase("missing conclusion", (run(conclusion=""),), "unknown", "unresolved-conclusion"),
             OutcomeCase("timezone-less time", (run(at="2026-10-01T00:01:00"),), "unknown", "invalid-created-at"),
@@ -75,9 +93,15 @@ class FirstHeadTest(unittest.TestCase):
 
     def test_missing_runs_are_unknown_without_changing_strict_denominator(self) -> None:
         pulls: JsonValue = [
-            {"number": n, "title": "t", "head": {"ref": f"branch{n}"},
-             "created_at": "2026-10-01T00:00:00Z", "merged_at": "2026-10-01T01:00:00Z",
-             "updated_at": "2026-10-01T01:00:00Z"} for n in (1, 2)
+            {
+                "number": n,
+                "title": "t",
+                "head": {"ref": f"branch{n}"},
+                "created_at": "2026-10-01T00:00:00Z",
+                "merged_at": "2026-10-01T01:00:00Z",
+                "updated_at": "2026-10-01T01:00:00Z",
+            }
+            for n in (1, 2)
         ]
 
         def fetch(url: str, _token: str) -> JsonValue:
@@ -85,12 +109,26 @@ class FirstHeadTest(unittest.TestCase):
                 return pulls
             if "branch=branch2" in url:
                 return {"workflow_runs": []}
-            return {"workflow_runs": [
-                {"path": ".github/workflows/ci.yml", "head_sha": "first", "conclusion": "success",
-                 "run_attempt": 1, "status": "completed", "created_at": EARLY},
-                {"path": ".github/workflows/ci.yml", "head_sha": "revision", "conclusion": "success",
-                 "run_attempt": 1, "status": "completed", "created_at": LATER},
-            ]}
+            return {
+                "workflow_runs": [
+                    {
+                        "path": ".github/workflows/ci.yml",
+                        "head_sha": "first",
+                        "conclusion": "success",
+                        "run_attempt": 1,
+                        "status": "completed",
+                        "created_at": EARLY,
+                    },
+                    {
+                        "path": ".github/workflows/ci.yml",
+                        "head_sha": "revision",
+                        "conclusion": "success",
+                        "run_attempt": 1,
+                        "status": "completed",
+                        "created_at": LATER,
+                    },
+                ]
+            }
 
         report = collect("owner/repo", "ci.yml", datetime(2026, 9, 30, tzinfo=timezone.utc), fetch, "token")
         self.assertEqual(report.rate, 0.0)
@@ -104,9 +142,16 @@ class FirstHeadTest(unittest.TestCase):
         self.assertIn("first_head", report.to_json_dict())
 
     def test_api_metadata_is_not_assumed_complete(self) -> None:
-        pulls: JsonValue = [{"number": 1, "title": "t", "head": {"ref": "branch"},
-                             "created_at": "2026-10-01T00:00:00Z", "merged_at": "2026-10-01T01:00:00Z",
-                             "updated_at": "2026-10-01T01:00:00Z"}]
+        pulls: JsonValue = [
+            {
+                "number": 1,
+                "title": "t",
+                "head": {"ref": "branch"},
+                "created_at": "2026-10-01T00:00:00Z",
+                "merged_at": "2026-10-01T01:00:00Z",
+                "updated_at": "2026-10-01T01:00:00Z",
+            }
+        ]
         metadata: tuple[dict[str, JsonValue], ...] = (
             {"created_at": EARLY},
             {"run_attempt": 1, "created_at": EARLY},
@@ -115,11 +160,15 @@ class FirstHeadTest(unittest.TestCase):
         )
         for fields in metadata:
             with self.subTest(fields=fields):
+
                 def fetch(url: str, _token: str) -> JsonValue:
                     if "/pulls?" in url:
                         return pulls
-                    sample: dict[str, JsonValue] = {"path": ".github/workflows/ci.yml",
-                                                    "head_sha": "first", "conclusion": "success"}
+                    sample: dict[str, JsonValue] = {
+                        "path": ".github/workflows/ci.yml",
+                        "head_sha": "first",
+                        "conclusion": "success",
+                    }
                     sample.update(fields)
                     return {"workflow_runs": [sample]}
 

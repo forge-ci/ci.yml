@@ -233,7 +233,9 @@ class RetiredAtt1ReclamationAndRust004GuardTest(unittest.TestCase):
         def fail_fetch(url: str, token: str):
             raise AssertionError(f"RUST-004 must not query runs without hosted Dylint families: {url}")
 
-        report = audit_classified(ci, (), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fail_fetch)
+        report = audit_classified(
+            ci, (), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fail_fetch
+        )
         self.assertEqual([], [f for f in report.findings if f.rule == "RUST-004"])
 
     def test_rust_004_skips_when_dylint_families_are_retired(self) -> None:
@@ -243,7 +245,9 @@ class RetiredAtt1ReclamationAndRust004GuardTest(unittest.TestCase):
         def fail_fetch(url: str, token: str):
             raise AssertionError(f"RUST-004 must skip retired Dylint families: {url}")
 
-        report = audit_classified(ci, (), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fail_fetch)
+        report = audit_classified(
+            ci, (), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fail_fetch
+        )
         self.assertEqual([], [f for f in report.findings if f.rule == "RUST-004"])
 
 
@@ -363,10 +367,14 @@ class Run001PoolSelectAndForgeRunnersTest(unittest.TestCase):
         self.assertTrue(is_pool_select_runs_on("${{ needs.select.outputs.runs_on }}"))
         self.assertTrue(is_pool_select_runs_on("${{ fromJSON(needs.select.outputs.labels) }}"))
         self.assertTrue(
-            is_pool_select_runs_on("${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}")
+            is_pool_select_runs_on(
+                "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
+            )
         )
         self.assertTrue(
-            is_pool_select_runs_on("${{ fromJSON(needs.select_pool.outputs.custom_runner) }}", frozenset({"select_pool"}))
+            is_pool_select_runs_on(
+                "${{ fromJSON(needs.select_pool.outputs.custom_runner) }}", frozenset({"select_pool"})
+            )
         )
         self.assertFalse(is_pool_select_runs_on("${{ vars.RANDOM_RUNNER }}"))
         self.assertFalse(is_pool_select_runs_on("${{ fromJSON(needs.other.outputs.custom_runner) }}"))

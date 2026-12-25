@@ -122,6 +122,7 @@ def _writes_row(source: str) -> bool:
     """True when the file names an evidence document *and* serialises a row."""
     return _names_evidence(source) and _EVIDENCE_WRITE.search(source) is not None
 
+
 # A skipif `reason=` that names a workflow-provided input.
 _ENV_INPUT = re.compile(r"os\.environ|os\.getenv|\b(?:CLUD|CLUED|CI)_[A-Z0-9_]+")
 
@@ -262,9 +263,7 @@ def _skipif_reason_offense(tree: ast.AST, source: str, lines: list[str]) -> _Off
     return None
 
 
-def _clause_a_findings(
-    rel: str, offenses: list[_Offense], status: Status
-) -> list[Finding]:
+def _clause_a_findings(rel: str, offenses: list[_Offense], status: Status) -> list[Finding]:
     if not offenses:
         return []
     first = min(offenses, key=lambda o: o.line)
@@ -282,8 +281,8 @@ def _clause_a_findings(
             "requires exactly one evidence row per declared target then either fails closed and "
             f"rolls back a healthy release, or passes vacuously ({INCIDENT})",
             fix="make the probe total: record the unavailable precondition as an explicit marker "
-            "inside the row it emits, e.g. {\"unavailable\": \"no catalog-aware prior release\", "
-            "\"catalog_move_version\": \"2.8.35\", \"legacy_host\": ...}, instead of skipping -- "
+            'inside the row it emits, e.g. {"unavailable": "no catalog-aware prior release", '
+            '"catalog_move_version": "2.8.35", "legacy_host": ...}, instead of skipping -- '
             "never let a benign missing precondition remove the row (talos-hq/clud run 40478241694, "
             "tag 2.8.37 rolled back to 2.8.31 with 'ValueError: missing public host evidence'); a "
             f"deliberate skip takes a same-line `# ci-lint: allow {RULE} <reason>` ({POLICY})",
@@ -301,7 +300,7 @@ def _clause_a_input_finding(rel: str, offense: _Offense) -> Finding:
         f"workflow-provided input (`{offense.what}`) -- when that input is absent the probe skips "
         "and its evidence row vanishes, the same failure mode as a bare skip",
         fix="record the missing workflow input inside the row the probe emits "
-        "(`{\"unavailable\": \"<why>\"}`), never gate the row's existence on the input; or confine "
+        '(`{"unavailable": "<why>"}`), never gate the row\'s existence on the input; or confine '
         f"the mark to a non-acceptance path ({POLICY})",
     )
 
@@ -336,9 +335,7 @@ def _scan_file(rel: str, source: str) -> list[Finding]:
         # file that only *names* evidence, with the write elsewhere, is suspect
         # but unfollowable statically -- report it for review rather than as fact.
         status = Status.VIOLATION if _writes_row(source) else Status.NEEDS_REVIEW
-        findings.extend(
-            _clause_a_findings(rel, _clause_a_offenses(tree, source, lines), status)
-        )
+        findings.extend(_clause_a_findings(rel, _clause_a_offenses(tree, source, lines), status))
         input_offense = _skipif_reason_offense(tree, source, lines)
         if input_offense is not None:
             findings.append(_clause_a_input_finding(rel, input_offense))

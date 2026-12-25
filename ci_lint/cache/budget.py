@@ -24,8 +24,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 from ci_lint.cache.audit import _check_cache_003, _check_cache_006, classify
-from ci_lint.cargo_messages import JsonValue
 from ci_lint.cache.github_cache import CacheApiError, list_caches
+from ci_lint.cargo_messages import JsonValue
 from ci_lint.github_api import FetchFn
 from ci_lint.rules.cache_static import parse_size, pr_budget_bytes
 from ci_lint.schema import CiToml
@@ -202,28 +202,47 @@ def evaluate(
     if hard:
         if over:
             return BudgetVerdict(
-                "fail", entries_total, budget, own_bytes, pr_budget,
-                f"over {budget_src} on a hard-verdict ref: {fix}", forge_ci=forge_ci,
+                "fail",
+                entries_total,
+                budget,
+                own_bytes,
+                pr_budget,
+                f"over {budget_src} on a hard-verdict ref: {fix}",
+                forge_ci=forge_ci,
             )
-        return BudgetVerdict("ok", entries_total, budget, own_bytes, pr_budget, f"within {budget_src}", forge_ci=forge_ci)
+        return BudgetVerdict(
+            "ok", entries_total, budget, own_bytes, pr_budget, f"within {budget_src}", forge_ci=forge_ci
+        )
     if pr_number is not None:
         if pr_budget is not None and own_bytes > pr_budget:
             return BudgetVerdict(
-                "fail", entries_total, budget, own_bytes, pr_budget,
+                "fail",
+                entries_total,
+                budget,
+                own_bytes,
+                pr_budget,
                 f"PR #{pr_number}'s own pr-{pr_number} entries exceed [cache.pr].budget: save fewer/smaller "
                 "PR entries (only the declared [cache.pr].families, within max-per-pr)",
                 forge_ci=forge_ci,
             )
         if over and budget is not None and entries_total - own_bytes <= budget:
             return BudgetVerdict(
-                "fail", entries_total, budget, own_bytes, pr_budget,
+                "fail",
+                entries_total,
+                budget,
+                own_bytes,
+                pr_budget,
                 f"PR #{pr_number}'s own pr-{pr_number} entries push the account over {budget_src}: "
                 "save fewer/smaller PR entries",
                 forge_ci=forge_ci,
             )
     if over:
         return BudgetVerdict(
-            "warn", entries_total, budget, own_bytes, pr_budget,
+            "warn",
+            entries_total,
+            budget,
+            own_bytes,
+            pr_budget,
             f"over {budget_src}, but not because of this run's own entries (warn-only here): {fix}",
             forge_ci=forge_ci,
         )
@@ -246,22 +265,29 @@ def run_budget(
         entries = list_caches(fetch, token, repo)
     except CacheApiError as exc:
         return BudgetVerdict(
-            "warn", 0, None, 0, None, f"could not list live caches ({exc}); not failing on unread state",
+            "warn",
+            0,
+            None,
+            0,
+            None,
+            f"could not list live caches ({exc}); not failing on unread state",
             forge_ci=forge_ci,
         )
     classified = classify(ci, entries)
     total = sum(c.entry.size_in_bytes for c in classified)
     own = sum(c.entry.size_in_bytes for c in classified if pr_number is not None and c.pr == pr_number)
     verdict = evaluate(
-        ci, total, own_bytes=own, hard=is_hard_context(event_name, ref, default_branch), pr_number=pr_number,
+        ci,
+        total,
+        own_bytes=own,
+        hard=is_hard_context(event_name, ref, default_branch),
+        pr_number=pr_number,
         forge_ci=forge_ci,
     )
     if verdict.verdict == "fail" and own:
         # Name the entries: "save fewer PR entries" alone left the author
         # hunting for which step saved them (FastLED #4921's ungated setup-uv).
-        mine = sorted(
-            (c for c in classified if c.pr == pr_number), key=lambda c: c.entry.size_in_bytes, reverse=True
-        )
+        mine = sorted((c for c in classified if c.pr == pr_number), key=lambda c: c.entry.size_in_bytes, reverse=True)
         listed = "; ".join(f"{c.entry.key} ({c.entry.size_in_bytes}B)" for c in mine[:5])
         verdict = replace(verdict, reason=f"{verdict.reason}. This PR's entries: {listed}")
     contributing = list(_check_cache_003(classified, default_branch)) + list(_check_cache_006(ci, classified))

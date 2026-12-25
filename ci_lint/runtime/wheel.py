@@ -278,8 +278,7 @@ def _check_sdist_backend(sdist_path: Path) -> list[Finding]:
                 rule="PKG-004",
                 path=sdist_path.name,
                 message=f"sdist's pyproject.toml build-backend = {backend!r}, expected 'soldr'",
-                fix="rebuild the sdist from a pyproject.toml with "
-                '[build-system] build-backend = "soldr"',
+                fix='rebuild the sdist from a pyproject.toml with [build-system] build-backend = "soldr"',
             )
         ]
     return []
@@ -610,8 +609,7 @@ def check_installed(ci: CiToml, repo_root: Path, venv_dir: Path) -> InstalledChe
                 rule="PKG-005",
                 status=Status.NEEDS_REVIEW,
                 path="pyproject.toml",
-                message="cannot determine the installed Python package name from pyproject.toml's "
-                "[project].name",
+                message="cannot determine the installed Python package name from pyproject.toml's [project].name",
                 fix="ensure pyproject.toml declares [project].name",
             )
         )
@@ -635,8 +633,7 @@ def check_installed(ci: CiToml, repo_root: Path, venv_dir: Path) -> InstalledChe
                     Finding(
                         rule="PKG-005",
                         path=pkg_name,
-                        message=f"'import {pkg_name}, {pkg_name}._native' failed: "
-                        f"{proc.stderr.strip()[:300]}",
+                        message=f"'import {pkg_name}, {pkg_name}._native' failed: {proc.stderr.strip()[:300]}",
                         fix="ensure the installed wheel bundles the compiled '_native' extension and "
                         "it imports cleanly (no pure-Python fallback masking a missing extension)",
                     )

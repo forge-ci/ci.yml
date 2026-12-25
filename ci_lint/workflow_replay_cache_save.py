@@ -8,8 +8,9 @@ from ci_lint.yaml_io import YamlValue
 
 def _action(step: dict[str, YamlValue], verb: str) -> bool:
     value = step.get("uses")
-    return isinstance(value, str) and re.fullmatch(
-        rf"actions/cache/{verb}@(?:v[0-9]+|[0-9a-f]{{40}})", value) is not None
+    return (
+        isinstance(value, str) and re.fullmatch(rf"actions/cache/{verb}@(?:v[0-9]+|[0-9a-f]{{40}})", value) is not None
+    )
 
 
 def _guard(value: YamlValue) -> str | None:
@@ -20,7 +21,9 @@ def _guard(value: YamlValue) -> str | None:
         expression = expression[3:-2].strip()
     match = re.fullmatch(
         r"(?:github\.ref\s*==\s*'refs/heads/(?:main|master)'\s*&&\s*)?"
-        r"steps\.([A-Za-z0-9_-]+)\.outputs\.cache-hit\s*!=\s*'true'", expression)
+        r"steps\.([A-Za-z0-9_-]+)\.outputs\.cache-hit\s*!=\s*'true'",
+        expression,
+    )
     return match[1] if match is not None else None
 
 
@@ -39,9 +42,15 @@ def approved_cache_save(job: dict[str, YamlValue], name: str) -> bool:
     restore_inputs = as_dict(restore.get("with"))
     key = save_inputs.get("key")
     path = save_inputs.get("path")
-    return (steps.index(restore) < steps.index(save) and "run" not in restore
-            and isinstance(path, str) and bool(path.strip()) and path == restore_inputs.get("path")
-            and isinstance(key, str) and key.strip() == "${{ steps." + identity + ".outputs.cache-primary-key }}")
+    return (
+        steps.index(restore) < steps.index(save)
+        and "run" not in restore
+        and isinstance(path, str)
+        and bool(path.strip())
+        and path == restore_inputs.get("path")
+        and isinstance(key, str)
+        and key.strip() == "${{ steps." + identity + ".outputs.cache-primary-key }}"
+    )
 
 
 def approved_pr_cache_save(job: dict[str, YamlValue], name: str) -> bool:
@@ -58,7 +67,10 @@ def approved_pr_cache_save(job: dict[str, YamlValue], name: str) -> bool:
         expression = expression[3:-2].strip()
     guard = re.fullmatch(
         r"(?:github\.event_name != 'pull_request'|github\.ref == 'refs/heads/main')"
-        r"(?: && steps\.[A-Za-z0-9_-]+\.outputs\.cache-hit != 'true')?", expression)
+        r"(?: && steps\.[A-Za-z0-9_-]+\.outputs\.cache-hit != 'true')?",
+        expression,
+    )
     inputs = as_dict(save.get("with"))
     return guard is not None and all(
-        isinstance(inputs.get(key), str) and bool(str(inputs[key]).strip()) for key in ("key", "path"))
+        isinstance(inputs.get(key), str) and bool(str(inputs[key]).strip()) for key in ("key", "path")
+    )

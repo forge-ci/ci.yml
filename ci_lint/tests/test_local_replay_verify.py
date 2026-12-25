@@ -37,16 +37,32 @@ class LocalReplayVerifyTest(TempRepoCase):
         target = self.tmp / ".git" / "verify-output"
         stdout = io.StringIO()
         env = {
-            "ACT": act, "GITHUB_OUTPUT": str(target), "GITHUB_ACTIONS": "true",
-            "GITHUB_EVENT_PATH": "", "GITHUB_STEP_SUMMARY": "",
+            "ACT": act,
+            "GITHUB_OUTPUT": str(target),
+            "GITHUB_ACTIONS": "true",
+            "GITHUB_EVENT_PATH": "",
+            "GITHUB_STEP_SUMMARY": "",
             "RUNNER_ENVIRONMENT": "github-hosted",
         }
         with patch.dict(os.environ, env), redirect_stdout(stdout):
-            code = main([
-                "local-gate", "verify", "--repo", str(self.tmp), "--sha", sha,
-                "--base-sha", sha, "--event", "pull_request", "--trust",
-                "--author-association", "OWNER", "--github-output",
-            ])
+            code = main(
+                [
+                    "local-gate",
+                    "verify",
+                    "--repo",
+                    str(self.tmp),
+                    "--sha",
+                    sha,
+                    "--base-sha",
+                    sha,
+                    "--event",
+                    "pull_request",
+                    "--trust",
+                    "--author-association",
+                    "OWNER",
+                    "--github-output",
+                ]
+            )
         return CliResult(code, stdout.getvalue(), target.read_text(encoding="utf-8"))
 
     def test_unattested_local_replay_runs_before_it_can_create_proof(self) -> None:

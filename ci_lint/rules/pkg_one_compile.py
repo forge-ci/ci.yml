@@ -110,7 +110,7 @@ def _feature_list(entry: TomlValue) -> list[str]:
 def _required_features(manifest: dict[str, TomlValue], workspace_deps: dict[str, TomlValue]) -> tuple[str, ...]:
     deps = manifest.get("dependencies")
     out: set[str] = set()
-    for name, entry in (deps.items() if isinstance(deps, dict) else []):
+    for name, entry in deps.items() if isinstance(deps, dict) else []:
         if not isinstance(entry, dict):
             continue
         feats = _feature_list(entry)
@@ -241,8 +241,9 @@ def _job_sites(repo_root: Path, job: dict[str, YamlValue], job_id: str, wf_path:
                     if not (CI_SCRIPT_RE.match(tok) and (repo_root / tok).is_file()):
                         continue
                     for call in script_calls(repo_root / tok):
-                        site = Site(tok, call.line, f"{loc} -> {tok} line {call.line}",
-                                    source_line(repo_root / tok, call.line))
+                        site = Site(
+                            tok, call.line, f"{loc} -> {tok} line {call.line}", source_line(repo_root / tok, call.line)
+                        )
                         out.append(SiteCmd(site, call.tokens))
     return out
 

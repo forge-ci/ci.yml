@@ -34,12 +34,11 @@ not use the reference action, and "an unsigned macOS artifact is published".
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 from enum import Enum
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.workflow_scan import ParsedYamlFile, as_dict, get_on_section, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
@@ -58,7 +57,13 @@ SIGNING_SECRETS: tuple[str, ...] = (
     "MACOS_NOTARIZATION_USERNAME",
     "MACOS_NOTARIZATION_PASSWORD",
 )
-_SECRET_REF = re.compile(r"secrets\s*\.\s*(" + "|".join(SIGNING_SECRETS) + r")\b|secrets\[\s*['\"](" + "|".join(SIGNING_SECRETS) + r")['\"]\s*\]")
+_SECRET_REF = re.compile(
+    r"secrets\s*\.\s*("
+    + "|".join(SIGNING_SECRETS)
+    + r")\b|secrets\[\s*['\"]("
+    + "|".join(SIGNING_SECRETS)
+    + r")['\"]\s*\]"
+)
 _ACTION = re.compile(rf"^(\./|{repo_identity.CI_YML_RE}/)actions/app-signing-macos(@|/?$)", re.IGNORECASE)
 
 PR_EVENTS: frozenset[str] = frozenset({"pull_request", "pull_request_target", "merge_group"})
@@ -159,39 +164,53 @@ def _job_findings(wf: ParsedYamlFile, events: set[str], context: Gate) -> list[F
         where = f"job '{job_id}'"
         what = _what(secrets, action)
         if "pull_request_target" in events:
-            findings.append(Finding(
-                rule=RULE, path=wf.path,
-                message=f"{where} {what} in a workflow triggered by `pull_request_target`, which runs with "
-                "the base repository's secrets for fork PRs",
-                fix="move the signing job to a workflow triggered only by tag pushes, `release` or "
-                f"`workflow_dispatch`; never expose signing secrets to `pull_request_target` ({POLICY})",
-            ))
+            findings.append(
+                Finding(
+                    rule=RULE,
+                    path=wf.path,
+                    message=f"{where} {what} in a workflow triggered by `pull_request_target`, which runs with "
+                    "the base repository's secrets for fork PRs",
+                    fix="move the signing job to a workflow triggered only by tag pushes, `release` or "
+                    f"`workflow_dispatch`; never expose signing secrets to `pull_request_target` ({POLICY})",
+                )
+            )
         elif events & PR_EVENTS:
             gate = _combine(context, classify_if(job.get("if")))
             pr = ", ".join(f"`{e}`" for e in sorted(events & PR_EVENTS))
             if gate == Gate.NONE:
-                findings.append(Finding(
-                    rule=RULE, path=wf.path,
-                    message=f"{where} {what} and runs on every {pr} event; signing secrets must never reach a PR job",
-                    fix="add `if: startsWith(github.ref, 'refs/tags/v')` (or `github.event_name == 'release'`/"
-                    f"`'workflow_dispatch'`), or move the job to a release-only workflow ({POLICY})",
-                ))
+                findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=wf.path,
+                        message=f"{where} {what} and runs on every {pr} event; signing secrets must never reach a PR job",
+                        fix="add `if: startsWith(github.ref, 'refs/tags/v')` (or `github.event_name == 'release'`/"
+                        f"`'workflow_dispatch'`), or move the job to a release-only workflow ({POLICY})",
+                    )
+                )
             elif gate == Gate.UNKNOWN:
-                findings.append(Finding(
-                    rule=RULE, path=wf.path, status=Status.NEEDS_REVIEW,
-                    message=f"{where} {what} in a {pr} workflow; its `if:` is not recognized as confining it "
-                    "to tag pushes, `release` or `workflow_dispatch`",
-                    fix="confine it with `if: startsWith(github.ref, 'refs/tags/v')` or "
-                    f"`github.event_name == 'release'`/`'workflow_dispatch'` ({POLICY})",
-                ))
+                findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=wf.path,
+                        status=Status.NEEDS_REVIEW,
+                        message=f"{where} {what} in a {pr} workflow; its `if:` is not recognized as confining it "
+                        "to tag pushes, `release` or `workflow_dispatch`",
+                        fix="confine it with `if: startsWith(github.ref, 'refs/tags/v')` or "
+                        f"`github.event_name == 'release'`/`'workflow_dispatch'` ({POLICY})",
+                    )
+                )
         if "environment" not in job and "uses" not in job:
-            findings.append(Finding(
-                rule=RULE, path=wf.path, status=Status.NEEDS_REVIEW,
-                message=f"{where} {what} but declares no `environment:`; the policy keeps signing secrets in a "
-                "GitHub environment restricted to the default branch and `v*` tags",
-                fix="store the signing secrets in an environment such as `release` (deployment branches: default "
-                f"branch and `v*` tags) and add `environment: release` to this job ({POLICY})",
-            ))
+            findings.append(
+                Finding(
+                    rule=RULE,
+                    path=wf.path,
+                    status=Status.NEEDS_REVIEW,
+                    message=f"{where} {what} but declares no `environment:`; the policy keeps signing secrets in a "
+                    "GitHub environment restricted to the default branch and `v*` tags",
+                    fix="store the signing secrets in an environment such as `release` (deployment branches: default "
+                    f"branch and `v*` tags) and add `environment: release` to this job ({POLICY})",
+                )
+            )
     return findings
 
 

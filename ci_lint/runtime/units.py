@@ -98,7 +98,10 @@ def compute_units(ci: CiToml, crates: list[CargoCrate], artifacts: list[Compiler
     for name in sorted({k.package for k in counts}):
         units = tuple(
             CrateUnit(
-                features=k.features, profile=k.profile, target_kind=k.target_kind, target_triple=k.target_triple,
+                features=k.features,
+                profile=k.profile,
+                target_kind=k.target_kind,
+                target_triple=k.target_triple,
                 occurrences=v,
             )
             for k, v in sorted(counts.items())
@@ -112,9 +115,7 @@ def compute_units(ci: CiToml, crates: list[CargoCrate], artifacts: list[Compiler
     )
 
 
-def _rust_011_findings(
-    ci: CiToml, crates: list[CargoCrate], crate_reports: list[CrateUnitsReport]
-) -> list[Finding]:
+def _rust_011_findings(ci: CiToml, crates: list[CargoCrate], crate_reports: list[CrateUnitsReport]) -> list[Finding]:
     findings: list[Finding] = []
     if ci.rust is None:
         return findings
@@ -195,7 +196,14 @@ def to_json_dict(report: UnitsReport) -> dict[str, JsonValue]:
             for c in report.crates
         ],
         "findings": [
-            {"rule": f.rule, "status": f.status.value, "path": f.path, "line": f.line, "message": f.message, "fix": f.fix}
+            {
+                "rule": f.rule,
+                "status": f.status.value,
+                "path": f.path,
+                "line": f.line,
+                "message": f.message,
+                "fix": f.fix,
+            }
             for f in report.findings
         ],
         "unmatched_packages": list(report.unmatched_packages),
@@ -214,9 +222,7 @@ def render_text(report: UnitsReport) -> str:
             lines.append(f"{feats:<30} {u.profile:<28} {u.target_kind:<10} {u.target_triple:<28} {u.occurrences}")
         lines.append("")
     if report.unmatched_packages:
-        lines.append(
-            "(ignored, not a workspace member: " + ", ".join(report.unmatched_packages) + ")"
-        )
+        lines.append("(ignored, not a workspace member: " + ", ".join(report.unmatched_packages) + ")")
         lines.append("")
     for f in report.findings:
         lines.append(f.render())

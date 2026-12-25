@@ -18,6 +18,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+
 # One entry per `[cache].never` content class this module can recognize
 # from a path string alone. Order matters only for the first-match message;
 # a path can trip more than one class and every match is reported.

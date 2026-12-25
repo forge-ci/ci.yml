@@ -17,7 +17,6 @@ from dataclasses import dataclass, replace
 from ci_lint.finding import Finding, Status
 from ci_lint.schema import CiToml, ExceptionEntry
 
-
 # CACHE-025 (Swatinem/rust-cache ban): maintainer decision 2026-10-02, no
 # exceptions of any kind. REL-010 (external package channels in a release):
 # owner directive 2026-11-19; an org-operated package manager can only be
@@ -42,8 +41,13 @@ def _matches(entry: ExceptionEntry, finding: Finding) -> bool:
     if entry.rule != finding.rule or entry.path != finding.path or entry.rule in UNWAIVABLE_RULES:
         return False
     if entry.rule == "REL-009":
-        return bool(entry.artifact and entry.artifact == finding.artifact and entry.reason.strip()
-                    and "*" not in entry.artifact and "?" not in entry.artifact)
+        return bool(
+            entry.artifact
+            and entry.artifact == finding.artifact
+            and entry.reason.strip()
+            and "*" not in entry.artifact
+            and "?" not in entry.artifact
+        )
     return True
 
 
@@ -59,20 +63,14 @@ def _is_expired(entry: ExceptionEntry, today: datetime.date) -> bool | None:
     return today > expires
 
 
-def apply_exceptions(
-    ci: CiToml, findings: list[Finding], *, today: datetime.date | None = None
-) -> ExceptionOutcome:
+def apply_exceptions(ci: CiToml, findings: list[Finding], *, today: datetime.date | None = None) -> ExceptionOutcome:
     today = today or datetime.date.today()
     matched: list[ExceptionEntry] = []
     out: list[Finding] = []
 
     for finding in findings:
         entry = next(
-            (
-                e
-                for e in ci.exceptions
-                if _matches(e, finding)
-            ),
+            (e for e in ci.exceptions if _matches(e, finding)),
             None,
         )
         if entry is None:
@@ -114,8 +112,7 @@ def apply_exceptions(
                 rule="CT-005",
                 path="ci.toml",
                 message=(
-                    f"exception for {entry.rule} on '{entry.path}' expired {entry.expires} "
-                    f"(issue: {entry.issue})"
+                    f"exception for {entry.rule} on '{entry.path}' expired {entry.expires} (issue: {entry.issue})"
                 ),
                 fix=(
                     "either fix the underlying finding and delete the [[exceptions]] entry, or "

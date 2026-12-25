@@ -104,18 +104,23 @@ def check_gate_022(repo_root: Path) -> list[Finding]:
         # The lane's own command is an input too (`./lint` has no suffix).
         run = {token.removeprefix("./") for token in _strings(lane.get("run"))}
         missed = [
-            rel for rel in files
+            rel
+            for rel in files
             if (rel in run or reads[name].reads.holds(PurePosixPath(rel)))
             and not VENDORED & set(PurePosixPath(rel).parts[:-1])
             and not any(p.match(rel) for p in patterns)
         ]
         if missed:
             shown = ", ".join(missed[:MAX_EXAMPLES]) + (", ..." if len(missed) > MAX_EXAMPLES else "")
-            findings.append(Finding(
-                rule=RULE, path=DEFINITION, status=Status.NEEDS_REVIEW,
-                message=f"lane '{name}' ({', '.join(reads[name].gates)}) keys its proof on `inputs` that miss "
-                f"{len(missed)} tracked file(s) its checkers read: {shown}",
-                fix="add globs covering them to the lane's `inputs`, or drop `inputs` so the proof stays bound "
-                "to the exact tree",
-            ))
+            findings.append(
+                Finding(
+                    rule=RULE,
+                    path=DEFINITION,
+                    status=Status.NEEDS_REVIEW,
+                    message=f"lane '{name}' ({', '.join(reads[name].gates)}) keys its proof on `inputs` that miss "
+                    f"{len(missed)} tracked file(s) its checkers read: {shown}",
+                    fix="add globs covering them to the lane's `inputs`, or drop `inputs` so the proof stays bound "
+                    "to the exact tree",
+                )
+            )
     return findings

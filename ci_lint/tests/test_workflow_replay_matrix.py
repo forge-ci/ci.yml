@@ -3,29 +3,51 @@
 import json
 import unittest
 
+from ci_lint.workflow_replay_identity import identity_part
 from ci_lint.workflow_replay_matrix import job_matrices
 from ci_lint.workflow_replay_outputs import ReplayOutput
-from ci_lint.workflow_replay_identity import identity_part
 
 
 class MatrixTest(unittest.TestCase):
     def test_product_exclusion_include_merge_and_extra_leg(self) -> None:
-        actual = job_matrices({"strategy": {"matrix": {
-            "os": ["linux", "windows"], "arch": ["x64", "arm"],
-            "exclude": [{"os": "windows", "arch": "arm"}],
-            "include": [{"os": "linux", "feature": True}, {"os": "other", "arch": "mips"}],
-        }}})
-        self.assertEqual(set(actual), {
-            '{"arch":"x64","feature":true,"os":"linux"}',
-            '{"arch":"arm","feature":true,"os":"linux"}',
-            '{"arch":"x64","os":"windows"}',
-            '{"arch":"mips","os":"other"}',
-        })
+        actual = job_matrices(
+            {
+                "strategy": {
+                    "matrix": {
+                        "os": ["linux", "windows"],
+                        "arch": ["x64", "arm"],
+                        "exclude": [{"os": "windows", "arch": "arm"}],
+                        "include": [{"os": "linux", "feature": True}, {"os": "other", "arch": "mips"}],
+                    }
+                }
+            }
+        )
+        self.assertEqual(
+            set(actual),
+            {
+                '{"arch":"x64","feature":true,"os":"linux"}',
+                '{"arch":"arm","feature":true,"os":"linux"}',
+                '{"arch":"x64","os":"windows"}',
+                '{"arch":"mips","os":"other"}',
+            },
+        )
 
     def test_include_only_and_object_axis_keep_full_values(self) -> None:
-        self.assertEqual(job_matrices({"strategy": {"matrix": {"include": [
-            {"target": "linux", "runner": "ubuntu"}, {"target": "windows", "runner": "windows"},
-        ]}}}), ('{"runner":"ubuntu","target":"linux"}', '{"runner":"windows","target":"windows"}'))
+        self.assertEqual(
+            job_matrices(
+                {
+                    "strategy": {
+                        "matrix": {
+                            "include": [
+                                {"target": "linux", "runner": "ubuntu"},
+                                {"target": "windows", "runner": "windows"},
+                            ]
+                        }
+                    }
+                }
+            ),
+            ('{"runner":"ubuntu","target":"linux"}', '{"runner":"windows","target":"windows"}'),
+        )
         actual = job_matrices({"strategy": {"matrix": {"lane": [{"target": "linux", "native": True}]}}})
         self.assertEqual(actual, ('{"lane":{"native":true,"target":"linux"}}',))
 
@@ -51,8 +73,7 @@ class MatrixTest(unittest.TestCase):
 
 class ProvedMatrixTest(unittest.TestCase):
     def setUp(self):
-        self.job = {"needs": "plan", "strategy": {
-            "matrix": "${{ fromJSON(needs.plan.outputs.matrix) }}"}}
+        self.job = {"needs": "plan", "strategy": {"matrix": "${{ fromJSON(needs.plan.outputs.matrix) }}"}}
         self.output = ReplayOutput((identity_part("plan"),), "matrix", '{"lane":["left","right"]}', 21)
 
     def test_proved_matrix_uses_existing_product_and_include_rules(self):
@@ -64,7 +85,8 @@ class ProvedMatrixTest(unittest.TestCase):
 
     def test_missing_unrelated_ambiguous_and_foreign_scope_outputs_refuse(self):
         for outputs in (
-            (), (ReplayOutput((identity_part("other"),), "matrix", self.output.value, 21),),
+            (),
+            (ReplayOutput((identity_part("other"),), "matrix", self.output.value, 21),),
             (self.output, self.output),
             (ReplayOutput((identity_part("caller"), identity_part("plan")), "matrix", self.output.value, 21),),
             (ReplayOutput((identity_part("plan", {"lane": "one"}),), "matrix", self.output.value, 21),),
@@ -78,14 +100,20 @@ class ProvedMatrixTest(unittest.TestCase):
     def test_nested_caller_scope_is_preserved(self):
         scope = (identity_part("caller", {"os": "linux"}),)
         output = ReplayOutput(scope + self.output.identity, "matrix", self.output.value, 21)
-        self.assertEqual(job_matrices(self.job, outputs=(output,), scope=scope),
-                         ('{"lane":"left"}', '{"lane":"right"}'))
+        self.assertEqual(
+            job_matrices(self.job, outputs=(output,), scope=scope), ('{"lane":"left"}', '{"lane":"right"}')
+        )
 
     def test_dynamic_payloads_do_not_drop_coverage_or_accept_invalid_json(self):
-        for payload in ('{}', '{"include":[]}', '{"lane":[]}',
-                        '{"lane":["left"],"lane":["right"]}',
-                        '{"lane":[NaN]}', '{"lane":["${{ inputs.os }}"]}',
-                        '{"lane":'+str(list(range(257)))+'}'):
+        for payload in (
+            "{}",
+            '{"include":[]}',
+            '{"lane":[]}',
+            '{"lane":["left"],"lane":["right"]}',
+            '{"lane":[NaN]}',
+            '{"lane":["${{ inputs.os }}"]}',
+            '{"lane":' + str(list(range(257))) + "}",
+        ):
             output = ReplayOutput(self.output.identity, "matrix", payload, 21)
             with self.subTest(payload=payload[:80]), self.assertRaises(ValueError):
                 job_matrices(self.job, outputs=(output,))

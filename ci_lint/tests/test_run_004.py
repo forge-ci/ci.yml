@@ -31,13 +31,15 @@ def _check(jobs: str):
 def _job(runs_on: str = KILL, timeout: str = "2", steps: str = "", extra: str = "") -> str:
     steps = steps or "      - run: echo ok\n"
     quoted = runs_on.replace('"', '\\"')
-    return f"  quick:\n    runs-on: \"{quoted}\"\n    timeout-minutes: {timeout}\n{extra}    steps:\n{steps}"
+    return f'  quick:\n    runs-on: "{quoted}"\n    timeout-minutes: {timeout}\n{extra}    steps:\n{steps}'
 
 
 @requires_yaml_tooling
 class Run004Test(unittest.TestCase):
     def test_green_kill_switch_pinned_allowlisted(self) -> None:
-        steps = f"      - uses: {APP_TOKEN} # v3.4.0\n        id: t\n      - uses: {POOL_SELECT}\n      - run: echo ok\n"
+        steps = (
+            f"      - uses: {APP_TOKEN} # v3.4.0\n        id: t\n      - uses: {POOL_SELECT}\n      - run: echo ok\n"
+        )
         self.assertEqual([], _check(_job(steps=steps)))
 
     def test_green_trusted_event_guard_in_kill_switch(self) -> None:
@@ -107,7 +109,7 @@ class Run004Test(unittest.TestCase):
 
     def test_red_timeout_expression_or_missing(self) -> None:
         self.assertEqual(1, len(_check(_job(timeout="${{ inputs.t }}"))))
-        jobs = f"  quick:\n    runs-on: \"{KILL}\"\n    steps:\n      - run: echo ok\n"
+        jobs = f'  quick:\n    runs-on: "{KILL}"\n    steps:\n      - run: echo ok\n'
         findings = _check(jobs)
         self.assertEqual(1, len(findings))
         self.assertIn("timeout-minutes", findings[0].message)

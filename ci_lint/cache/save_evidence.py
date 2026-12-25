@@ -96,9 +96,7 @@ DEFAULT_GUARD_FREEZE_THRESHOLD = 3
 # GitHub CLI logs have two tab-delimited job/step fields before their
 # ISO timestamp; setup-soldr adds an elapsed MM:SS prefix to its messages.
 # Remove only those anchored wrappers, preserving the layer/reason payload.
-_GITHUB_PREFIX_RE = re.compile(
-    r"^[^\t\n]+\t[^\t\n]+\t(?=\d{4}-\d{2}-\d{2}T[\d:.]+Z )", re.MULTILINE
-)
+_GITHUB_PREFIX_RE = re.compile(r"^[^\t\n]+\t[^\t\n]+\t(?=\d{4}-\d{2}-\d{2}T[\d:.]+Z )", re.MULTILINE)
 _TIMESTAMP_PREFIX_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T[\d:.]+Z ", re.MULTILINE)
 _ELAPSED_PREFIX_RE = re.compile(r"^\d{2,}:\d{2}(?::\d{2})? ", re.MULTILINE)
 
@@ -163,9 +161,7 @@ def _read(path: Path) -> str:
     return _normalize_log_prefixes(text)
 
 
-def check_cache_011(
-    log_paths: list[Path], *, conclusion: str, run_url: str | None = None
-) -> Cache011Result:
+def check_cache_011(log_paths: list[Path], *, conclusion: str, run_url: str | None = None) -> Cache011Result:
     """`conclusion` is the run/job's ACTUAL GitHub conclusion, supplied by
     the caller (e.g. `gh run view --json conclusion`) -- CACHE-011 only
     ever fires when it is exactly `"success"`. A failed or cancelled build
@@ -209,9 +205,7 @@ def check_cache_011(
     return Cache011Result(tuple(events), tuple(findings))
 
 
-def check_cache_012(
-    log_paths: list[Path], *, threshold: int = DEFAULT_UNUSABLE_STREAK_THRESHOLD
-) -> Cache012Result:
+def check_cache_012(log_paths: list[Path], *, threshold: int = DEFAULT_UNUSABLE_STREAK_THRESHOLD) -> Cache012Result:
     """`log_paths` must be given OLDEST-FIRST (successive runs' logs against
     the same repository). A layer whose restore reports an unusable
     (0-extracted) payload on `threshold` or more CONSECUTIVE logs never
@@ -280,9 +274,7 @@ def _longest_streak(per_log: list[GuardDisabledEvent | None]) -> list[GuardDisab
     return best
 
 
-def check_cache_026(
-    log_paths: list[Path], *, threshold: int = DEFAULT_GUARD_FREEZE_THRESHOLD
-) -> Cache026Result:
+def check_cache_026(log_paths: list[Path], *, threshold: int = DEFAULT_GUARD_FREEZE_THRESHOLD) -> Cache026Result:
     """`log_paths` are successive DEFAULT-BRANCH runs' logs, OLDEST-FIRST
     (one combined log per run). A guard that disables cache writes is
     allowed as a transient, surfaced refusal; `threshold` or more
@@ -339,12 +331,9 @@ def run_save_check(
 
 def to_json_dict(report: SaveEvidenceReport) -> dict[str, JsonValue]:
     return {
-        "skip_events": [
-            {"source": e.source, "layer": e.layer, "reason": e.reason} for e in report.skip_events
-        ],
+        "skip_events": [{"source": e.source, "layer": e.layer, "reason": e.reason} for e in report.skip_events],
         "unusable_events": [
-            {"source": e.source, "layer": e.layer, "archive_bytes": e.archive_bytes}
-            for e in report.unusable_events
+            {"source": e.source, "layer": e.layer, "archive_bytes": e.archive_bytes} for e in report.unusable_events
         ],
         "guard_disabled_events": [{"source": e.source, "reason": e.reason} for e in report.guard_events],
         "findings": [

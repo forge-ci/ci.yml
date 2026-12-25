@@ -57,8 +57,16 @@ class HostedFormsTest(unittest.TestCase):
 
     def test_plain_labels(self) -> None:
         for label in (
-            "ubuntu-latest", "ubuntu-24.04", "ubuntu-24.04-arm", "ubuntu-slim", "windows-2025",
-            "windows-11-arm", "windows-latest-8-cores", "macos-15-intel", "macos-26-xlarge", "Ubuntu-Latest",
+            "ubuntu-latest",
+            "ubuntu-24.04",
+            "ubuntu-24.04-arm",
+            "ubuntu-slim",
+            "windows-2025",
+            "windows-11-arm",
+            "windows-latest-8-cores",
+            "macos-15-intel",
+            "macos-26-xlarge",
+            "Ubuntu-Latest",
         ):
             with self.subTest(label=label):
                 findings = _one(_job(label))
@@ -92,7 +100,7 @@ class HostedFormsTest(unittest.TestCase):
             "include": ("${{ matrix.os }}", "      matrix:\n        include:\n          - os: windows-2025\n"),
             "field": ("${{ matrix.t.runner }}", "      matrix:\n        t:\n          - {runner: windows-2025}\n"),
             "json": ("${{ matrix.os }}", "      matrix:\n        os: ${{ fromJSON('[\"windows-2025\"]') }}\n"),
-            "whole": ("${{ matrix.os }}", "      matrix: ${{ fromJSON('{\"os\":[\"forge-pool\",\"windows-2025\"]}') }}\n"),
+            "whole": ("${{ matrix.os }}", '      matrix: ${{ fromJSON(\'{"os":["forge-pool","windows-2025"]}\') }}\n'),
             "index": ("${{ matrix['os'] }}", "      matrix:\n        os: [windows-2025]\n"),
         }
         for name, (runs_on, matrix) in cases.items():
@@ -103,8 +111,10 @@ class HostedFormsTest(unittest.TestCase):
         jobs = (
             "  plan:\n    runs-on: forge-quick\n    outputs:\n"
             "      os: ${{ vars.OS || '[\"windows-2025\"]' }}\n    steps:\n      - run: echo\n"
-            + _job("${{ matrix.os }}", "    needs: plan\n    strategy:\n      matrix:\n"
-                   "        os: ${{ fromJSON(needs.plan.outputs.os) }}\n")
+            + _job(
+                "${{ matrix.os }}",
+                "    needs: plan\n    strategy:\n      matrix:\n        os: ${{ fromJSON(needs.plan.outputs.os) }}\n",
+            )
         )
         self.assert_hit(_one(jobs), "windows-2025")
 
@@ -131,7 +141,9 @@ class HostedFormsTest(unittest.TestCase):
     def test_nested_reusable_workflow_input(self) -> None:
         call = "on:\n  workflow_call:\n    inputs:\n      r:\n        type: string\n"
         files = {
-            ".github/workflows/ci.yml": _wf("  a:\n    uses: ./.github/workflows/mid.yml\n    with:\n      r: ubuntu-latest\n"),
+            ".github/workflows/ci.yml": _wf(
+                "  a:\n    uses: ./.github/workflows/mid.yml\n    with:\n      r: ubuntu-latest\n"
+            ),
             ".github/workflows/mid.yml": f"name: m\n{call}jobs:\n  b:\n    uses: ./.github/workflows/leaf.yml\n"
             "    with:\n      r: ${{ inputs.r }}\n",
             ".github/workflows/leaf.yml": f"name: l\n{call}jobs:\n" + _job("${{ inputs.r }}"),
@@ -139,7 +151,9 @@ class HostedFormsTest(unittest.TestCase):
         self.assert_hit(_hits(files), "ubuntu-latest")
 
     def test_remote_reusable_workflow_input(self) -> None:
-        caller = _wf("  call:\n    uses: forge-ci/x/.github/workflows/y.yml@abc\n    with:\n      runs-on: ubuntu-latest\n")
+        caller = _wf(
+            "  call:\n    uses: forge-ci/x/.github/workflows/y.yml@abc\n    with:\n      runs-on: ubuntu-latest\n"
+        )
         self.assert_hit(_hits({".github/workflows/ci.yml": caller}), "ubuntu-latest")
 
     def test_input_default_and_dispatch_options(self) -> None:
@@ -159,7 +173,7 @@ class HostedFormsTest(unittest.TestCase):
         self.assert_hit(_one(step("")), "ubuntu-latest")
         self.assert_hit(_one(step("        with:\n          fallback: ubuntu-24.04\n")), "ubuntu-24.04")
         self.assert_hit(_one(step("        with:\n          fallback: '[\"ubuntu-24.04\"]'\n")), "ubuntu-24.04")
-        self.assertEqual([], _one(step("        with:\n          fallback: '[\"self-hosted\",\"forge-pool\"]'\n")))
+        self.assertEqual([], _one(step('        with:\n          fallback: \'["self-hosted","forge-pool"]\'\n')))
 
     def test_pool_select_in_composite_action(self) -> None:
         action = f"runs:\n  using: composite\n  steps:\n    - uses: {POOL_SELECT}\n"
@@ -264,8 +278,11 @@ class VisibilityTest(unittest.TestCase):
             with mock.patch.dict(os.environ, NO_EVENT):
                 result = run_precheck(root, local=True)
         # The fixture omits unrelated required tables; keep only what this rule touches.
-        kept = [f for f in result.findings if f.rule == "RUN-008" or "repo" in f.message.split("'")[1:2]
-                or "'repo" in f.message]
+        kept = [
+            f
+            for f in result.findings
+            if f.rule == "RUN-008" or "repo" in f.message.split("'")[1:2] or "'repo" in f.message
+        ]
         return kept, render_text(result)
 
     def test_precheck_private(self) -> None:

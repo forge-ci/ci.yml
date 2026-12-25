@@ -21,7 +21,9 @@ class GateRunLockTest(TempRepoCase):
         signals.mkdir()
         repo = self.tmp / "repo"
         repo.mkdir()
-        _repo(repo, f'''from pathlib import Path
+        _repo(
+            repo,
+            f"""from pathlib import Path
 import time
 signals = Path({str(signals)!r})
 with (signals / "calls").open("a") as out:
@@ -30,7 +32,8 @@ if not (signals / "ready").exists():
     (signals / "ready").touch()
     while not (signals / "release").exists():
         time.sleep(0.01)
-''')
+""",
+        )
         target = repo
         if sibling:
             target = self.tmp / "sibling"
@@ -44,8 +47,7 @@ if not (signals / "ready").exists():
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
         with (signals / "child.log").open("wb") as log:
-            child = subprocess.Popen([sys.executable, "-c", script, str(repo)],
-                                     env=env, stdout=log, stderr=log)
+            child = subprocess.Popen([sys.executable, "-c", script, str(repo)], env=env, stdout=log, stderr=log)
             try:
                 deadline = time.monotonic() + 10
                 while not (signals / "ready").exists() and child.poll() is None and time.monotonic() < deadline:
@@ -102,8 +104,9 @@ if not (signals / "ready").exists():
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
         with (self.tmp / "child.log").open("wb") as log:
-            child = subprocess.Popen([sys.executable, "-c", script, str(lock), str(ready)],
-                                     env=env, stdout=log, stderr=log)
+            child = subprocess.Popen(
+                [sys.executable, "-c", script, str(lock), str(ready)], env=env, stdout=log, stderr=log
+            )
             try:
                 deadline = time.monotonic() + 10
                 while not ready.exists() and child.poll() is None and time.monotonic() < deadline:

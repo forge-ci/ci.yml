@@ -120,18 +120,14 @@ def load_coverage_set(ci_toml_path: Path, *, label: str) -> CoverageSet:
 
     registry_rel = coverage.get("board_registry")
     if not isinstance(registry_rel, str):
-        raise FbuildCoverageError(
-            f"{label} ci.toml {ci_toml_path} [coverage] is missing 'board_registry'"
-        )
+        raise FbuildCoverageError(f"{label} ci.toml {ci_toml_path} [coverage] is missing 'board_registry'")
     registry_path = ci_toml_path.parent / registry_rel
     board_cases = load_board_registry(registry_path)
 
     def _str_list(key: str) -> frozenset[str]:
         value = coverage.get(key, [])
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            raise FbuildCoverageError(
-                f"{label} ci.toml {ci_toml_path} [coverage].{key} must be a list of strings"
-            )
+            raise FbuildCoverageError(f"{label} ci.toml {ci_toml_path} [coverage].{key} must be a list of strings")
         return frozenset(value)
 
     return CoverageSet(
@@ -173,9 +169,7 @@ def check_coverage_preserved(existing: CoverageSet, declared: CoverageSet) -> tu
     return tuple(out)
 
 
-def render_text(
-    findings: tuple[CoverageFinding, ...], *, existing_path: Path, declared_path: Path
-) -> str:
+def render_text(findings: tuple[CoverageFinding, ...], *, existing_path: Path, declared_path: Path) -> str:
     labels = _CATEGORIES
     lines = [f"ci-lint fbuild coverage-check: {existing_path} (existing) vs {declared_path} (declared)"]
     if not findings:

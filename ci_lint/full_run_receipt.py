@@ -38,26 +38,40 @@ class ReceiptLoad:
     error: str | None
 
 
-def parse_full_run(raw: dict[str, TomlValue], *, path: str, source: str,
-                   findings: list[Finding]) -> FullRunConfig | None:
+def parse_full_run(
+    raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]
+) -> FullRunConfig | None:
     sub = Cursor(raw, path, findings, source)
     receipt = sub.str_("receipt")
     min_misses = sub.int_("min-misses", required=False)
     sub.finish()
     if receipt != RECEIPT_FORMAT:
-        findings.append(Finding(rule="GATE-007", path=source, message=f"{path}.receipt must be {RECEIPT_FORMAT!r}",
-                                fix=f"set receipt = \"{RECEIPT_FORMAT}\""))
+        findings.append(
+            Finding(
+                rule="GATE-007",
+                path=source,
+                message=f"{path}.receipt must be {RECEIPT_FORMAT!r}",
+                fix=f'set receipt = "{RECEIPT_FORMAT}"',
+            )
+        )
         return None
     threshold = min_misses if min_misses is not None else 2
     if threshold < 2:
-        findings.append(Finding(rule="GATE-007", path=source, message=f"{path}.min-misses must be at least 2",
-                                fix="use 2 or more; a single miss already runs its named lane"))
+        findings.append(
+            Finding(
+                rule="GATE-007",
+                path=source,
+                message=f"{path}.min-misses must be at least 2",
+                fix="use 2 or more; a single miss already runs its named lane",
+            )
+        )
         return None
     return FullRunConfig(min_misses=threshold)
 
 
-def load_receipt(path: Path, *, tree: str, expected_lanes: tuple[str, ...],
-                 optional_lanes: tuple[str, ...] = ()) -> ReceiptLoad:
+def load_receipt(
+    path: Path, *, tree: str, expected_lanes: tuple[str, ...], optional_lanes: tuple[str, ...] = ()
+) -> ReceiptLoad:
     try:
         metadata = path.lstat()
         if not stat.S_ISREG(metadata.st_mode):
@@ -83,8 +97,9 @@ def load_receipt(path: Path, *, tree: str, expected_lanes: tuple[str, ...],
     return _account_lanes(tuple(passes), raw.get("not-applicable", []), expected_lanes, optional_lanes)
 
 
-def _account_lanes(passes: tuple[ReceiptPass, ...], absent: JsonValue,
-                   expected_lanes: tuple[str, ...], optional_lanes: tuple[str, ...]) -> ReceiptLoad:
+def _account_lanes(
+    passes: tuple[ReceiptPass, ...], absent: JsonValue, expected_lanes: tuple[str, ...], optional_lanes: tuple[str, ...]
+) -> ReceiptLoad:
     if not isinstance(absent, list) or any(not isinstance(lane, str) for lane in absent):
         return ReceiptLoad(None, "receipt not-applicable must be a list of lane names")
     unavailable = tuple(lane for lane in absent if isinstance(lane, str))
@@ -96,7 +111,8 @@ def _account_lanes(passes: tuple[ReceiptPass, ...], absent: JsonValue,
     return ReceiptLoad(FullRunEvidence(passes, unavailable), None)
 
 
-def validate_evidence(evidence: FullRunEvidence, *, expected_lanes: tuple[str, ...],
-                      optional_lanes: tuple[str, ...] = ()) -> ReceiptLoad:
+def validate_evidence(
+    evidence: FullRunEvidence, *, expected_lanes: tuple[str, ...], optional_lanes: tuple[str, ...] = ()
+) -> ReceiptLoad:
     """Apply the same lane accounting to proof already validated in-process."""
     return _account_lanes(evidence.passes, list(evidence.not_applicable), expected_lanes, optional_lanes)

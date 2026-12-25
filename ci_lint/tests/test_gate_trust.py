@@ -79,14 +79,17 @@ class TrustCase(unittest.TestCase):
         _git(self.repo, "init", "-q", "-b", "main")
         _git(self.repo, "config", "user.email", "t@example.com")
         _git(self.repo, "config", "user.name", "t")
-        self.base = self.commit("base", {
-            "local-gate.toml": _gate(TRUST, lanes=True),
-            "gate.py": "print('ok')\n",
-            "src.txt": "one\n",
-            ".github/workflows/ci.yml": WORKFLOW.replace("PY", sys.executable),
-            ".github/workflows/_tests.yml": "on: workflow_call\njobs:\n  t:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/prep\n",
-            ".github/actions/prep/action.yml": "runs: {using: composite, steps: []}\n",
-        })
+        self.base = self.commit(
+            "base",
+            {
+                "local-gate.toml": _gate(TRUST, lanes=True),
+                "gate.py": "print('ok')\n",
+                "src.txt": "one\n",
+                ".github/workflows/ci.yml": WORKFLOW.replace("PY", sys.executable),
+                ".github/workflows/_tests.yml": "on: workflow_call\njobs:\n  t:\n    runs-on: x\n    steps:\n      - uses: ./.github/actions/prep\n",
+                ".github/actions/prep/action.yml": "runs: {using: composite, steps: []}\n",
+            },
+        )
 
     def tearDown(self) -> None:
         shutil.rmtree(self.repo, ignore_errors=True)
@@ -106,8 +109,13 @@ class TrustCase(unittest.TestCase):
 
     def decide(self, head: str, **overrides: object):  # type: ignore[no-untyped-def]
         fields: dict[str, object] = {
-            "event": "pull_request", "head_sha": head, "base_sha": self.base, "author_association": "OWNER",
-            "head_repo": "o/r", "base_repo": "o/r", "labels": (),
+            "event": "pull_request",
+            "head_sha": head,
+            "base_sha": self.base,
+            "author_association": "OWNER",
+            "head_repo": "o/r",
+            "base_repo": "o/r",
+            "labels": (),
         }
         fields.update(overrides)
         return decide(self.repo, TrustInput(**fields))  # type: ignore[arg-type]
@@ -120,11 +128,15 @@ class TrustCase(unittest.TestCase):
 
 class DecideTest(TrustCase):
     def test_symlinked_gate_helper_fails_closed(self) -> None:
-        self.commit("base with symlink helper data", {
-            "gate.py": "import helper\n",
-            "helper.py": "actual.py\n",
-            "actual.py": "value = 1\n",
-        }, lanes=None)
+        self.commit(
+            "base with symlink helper data",
+            {
+                "gate.py": "import helper\n",
+                "helper.py": "actual.py\n",
+                "actual.py": "value = 1\n",
+            },
+            lanes=None,
+        )
         blob = _git(self.repo, "rev-parse", "HEAD:helper.py")
         _git(self.repo, "update-index", "--cacheinfo", "120000", blob, "helper.py")
         _git(self.repo, "commit", "-q", "--amend", "--no-edit")
@@ -136,43 +148,65 @@ class DecideTest(TrustCase):
         self.assertReason(head, "surface-changed")
 
     def test_transitive_import_retains_entrypoint_search_directory(self) -> None:
-        self.base = self.commit("base with nested script imports", {
-            "local-gate.toml": _gate(TRUST, lanes=True).replace('"gate.py"', '"ci/gate.py"'),
-            "ci/gate.py": "from pkg.helper import check\n",
-            "ci/pkg/__init__.py": "",
-            "ci/pkg/helper.py": "from evidence import check\n",
-            "ci/evidence.py": "def check():\n    return True\n",
-        }, lanes=None)
-        head = self.commit("change helper on script search path", {
-            "ci/evidence.py": "def check():\n    return False\n",
-        })
+        self.base = self.commit(
+            "base with nested script imports",
+            {
+                "local-gate.toml": _gate(TRUST, lanes=True).replace('"gate.py"', '"ci/gate.py"'),
+                "ci/gate.py": "from pkg.helper import check\n",
+                "ci/pkg/__init__.py": "",
+                "ci/pkg/helper.py": "from evidence import check\n",
+                "ci/evidence.py": "def check():\n    return True\n",
+            },
+            lanes=None,
+        )
+        head = self.commit(
+            "change helper on script search path",
+            {
+                "ci/evidence.py": "def check():\n    return False\n",
+            },
+        )
         self.assertReason(head, "surface-changed")
 
     def test_transitive_local_import_change_forces_remote(self) -> None:
-        self.base = self.commit("base with imported gate helpers", {
-            "gate.py": "def check():\n    from support.platform import native\n    return native()\n",
-            "support/__init__.py": "",
-            "support/platform.py": "from .evidence import native\n",
-            "support/evidence.py": "def native():\n    return True\n",
-        }, lanes=None)
-        head = self.commit("weaken imported evidence", {
-            "support/evidence.py": "def native():\n    return False\n",
-        })
+        self.base = self.commit(
+            "base with imported gate helpers",
+            {
+                "gate.py": "def check():\n    from support.platform import native\n    return native()\n",
+                "support/__init__.py": "",
+                "support/platform.py": "from .evidence import native\n",
+                "support/evidence.py": "def native():\n    return True\n",
+            },
+            lanes=None,
+        )
+        head = self.commit(
+            "weaken imported evidence",
+            {
+                "support/evidence.py": "def native():\n    return False\n",
+            },
+        )
         self.assertReason(head, "surface-changed")
 
     def test_import_cycle_is_bounded_and_helpers_are_not_executed(self) -> None:
-        self.base = self.commit("base with cyclic gate helpers", {
-            "gate.py": "import first\n",
-            "first.py": "import second\n",
-            "second.py": "import first\nraise RuntimeError('never execute this')\n",
-        }, lanes=None)
+        self.base = self.commit(
+            "base with cyclic gate helpers",
+            {
+                "gate.py": "import first\n",
+                "first.py": "import second\n",
+                "second.py": "import first\nraise RuntimeError('never execute this')\n",
+            },
+            lanes=None,
+        )
         head = self.commit("change cyclic helper", {"second.py": "import first\n"})
         self.assertReason(head, "surface-changed")
 
     def test_unrelated_python_source_is_still_eligible(self) -> None:
-        self.base = self.commit("base with an unrelated module", {
-            "unused.py": "value = 1\n",
-        }, lanes=None)
+        self.base = self.commit(
+            "base with an unrelated module",
+            {
+                "unused.py": "value = 1\n",
+            },
+            lanes=None,
+        )
         head = self.commit("change unrelated source", {"unused.py": "value = 2\n"})
         self.assertTrue(self.decide(head).trusted)
 
@@ -223,7 +257,9 @@ class DecideTest(TrustCase):
         head = self.commit("feature", {"src.txt": "two\n"}, lanes="lint:run,tests:n/a")
         self.assertReason(head, "lanes-missing")  # tests is required on the base
         _git(self.repo, "checkout", "-q", "-b", "opt", self.base)
-        gate = _gate(TRUST, lanes=True).replace('"--lane", "tests"]\ntools = ["git"]\n', '"--lane", "tests"]\ntools = ["git"]\noptional = true\n')
+        gate = _gate(TRUST, lanes=True).replace(
+            '"--lane", "tests"]\ntools = ["git"]\n', '"--lane", "tests"]\ntools = ["git"]\noptional = true\n'
+        )
         base = self.commit("tests optional", {"local-gate.toml": gate}, lanes=None)
         head = self.commit("feature", {"src.txt": "three\n"}, lanes="lint:run,tests:n/a")
         self.assertReason(head, "trusted", base_sha=base)
@@ -239,7 +275,11 @@ class DecideTest(TrustCase):
         ):
             with self.subTest(path=path):
                 _git(self.repo, "checkout", "-q", "-B", "pr", self.base)
-                body = (self.repo / path).read_text(encoding="utf-8") + "\n# edit\n" if (self.repo / path).exists() else "x\n"
+                body = (
+                    (self.repo / path).read_text(encoding="utf-8") + "\n# edit\n"
+                    if (self.repo / path).exists()
+                    else "x\n"
+                )
                 head = self.commit("touch", {path: body})
                 self.assertReason(head, "surface-changed")
         # An unrelated workflow is not a surface of the skipped jobs.
@@ -274,23 +314,35 @@ class AttestedJobsTest(TrustCase):
     @requires_yaml_tooling
     def test_hosted_skip_obeys_base_lane_freshness(self) -> None:
         from unittest.mock import patch
+
         from ci_lint.attestations import make
         from ci_lint.local_gate_cli import _job_decisions
 
         definition = "version: 1\ngates:\n  rust/all/lint: {lane: lint}\njobs:\n  ci.yml:lint: [rust/all/lint]\n"
-        gate = _gate(TRUST, lanes=True).replace(
-            "[gate.lanes.lint]\n", "[gate.lanes.lint]\nmax-age-hours = 2\n")
-        base = self.commit("base freshness policy", {
-            "local-gate.toml": gate, "ci-attestations.yml": definition,
-        }, lanes=None)
+        gate = _gate(TRUST, lanes=True).replace("[gate.lanes.lint]\n", "[gate.lanes.lint]\nmax-age-hours = 2\n")
+        base = self.commit(
+            "base freshness policy",
+            {
+                "local-gate.toml": gate,
+                "ci-attestations.yml": definition,
+            },
+            lanes=None,
+        )
         self.commit("feature", {"src.txt": "two\n"})
         tree = _git(self.repo, "rev-parse", "HEAD^{tree}")
         now = 1800000000
-        for age, expected in ((7199, True), (7200, True), (7201, False), (-60, True), (-61, False),
-                              (now - 10**400, False)):
+        for age, expected in (
+            (7199, True),
+            (7200, True),
+            (7201, False),
+            (-60, True),
+            (-61, False),
+            (now - 10**400, False),
+        ):
             with self.subTest(age=age):
-                trailer = make("rust/all/lint", tree=tree, parents=(base,), lane="lint",
-                               key="k", via="run", secs=1, at=now - age).trailer()
+                trailer = make(
+                    "rust/all/lint", tree=tree, parents=(base,), lane="lint", key="k", via="run", secs=1, at=now - age
+                ).trailer()
                 _git(self.repo, "commit", "-q", "--amend", "-m", "feature\n\n" + trailer)
                 head = _git(self.repo, "rev-parse", "HEAD")
                 inp = TrustInput("pull_request", head, base, "OWNER", "o/r", "o/r", ())
@@ -324,7 +376,9 @@ class AttestedJobsTest(TrustCase):
         self.assertEqual(untrusted, {"ci.yml:lint": False, "ci.yml:tests": False})
 
     def test_definition_change_is_a_surface(self) -> None:
-        head = self.commit("touch definition", {"ci-attestations.yml": "version: 1\ngates:\n  rust/all/x: {lane: lint}\n"})
+        head = self.commit(
+            "touch definition", {"ci-attestations.yml": "version: 1\ngates:\n  rust/all/x: {lane: lint}\n"}
+        )
         self.assertReason(head, "surface-changed")
 
 
@@ -333,43 +387,63 @@ class StaticTest(TrustCase):
     def findings(self) -> list[str]:
         loaded = load_gate_config(self.repo)
         assert loaded.config is not None
-        return [f"{f.rule}:{f.status.value}:{f.message}" for f in check_gate_static(loaded.config, self.repo)
-                if f.rule == "GATE-008"]
+        return [
+            f"{f.rule}:{f.status.value}:{f.message}"
+            for f in check_gate_static(loaded.config, self.repo)
+            if f.rule == "GATE-008"
+        ]
 
     def test_wired_declaration_is_clean(self) -> None:
         self.assertEqual(self.findings(), [])
 
     def test_skip_job_without_trust_condition(self) -> None:
         wf = self.repo / ".github/workflows/ci.yml"
-        wf.write_text(wf.read_text(encoding="utf-8").replace(
-            "  lint:\n    needs: [verify]\n    if: ${{ needs.verify.outputs.trusted != 'true' }}\n", "  lint:\n    needs: [verify]\n"),
-            encoding="utf-8")
+        wf.write_text(
+            wf.read_text(encoding="utf-8").replace(
+                "  lint:\n    needs: [verify]\n    if: ${{ needs.verify.outputs.trusted != 'true' }}\n",
+                "  lint:\n    needs: [verify]\n",
+            ),
+            encoding="utf-8",
+        )
         self.assertTrue(any("'lint' has no job-level if:" in f for f in self.findings()), self.findings())
 
     def test_non_mirror_skip_needs_covering_lanes(self) -> None:
         gate = self.repo / "local-gate.toml"
-        gate.write_text(gate.read_text(encoding="utf-8").replace('covered-by = { "ci.yml:tests" = ["tests"] }\n', ""),
-                        encoding="utf-8")
+        gate.write_text(
+            gate.read_text(encoding="utf-8").replace('covered-by = { "ci.yml:tests" = ["tests"] }\n', ""),
+            encoding="utf-8",
+        )
         self.assertTrue(any("names no covering lanes" in f for f in self.findings()), self.findings())
-        gate.write_text(gate.read_text(encoding="utf-8").replace("[gate.trust]\n", '[gate.trust]\ncovered-by = { "ci.yml:tests" = ["nope"] }\n'),
-                        encoding="utf-8")
+        gate.write_text(
+            gate.read_text(encoding="utf-8").replace(
+                "[gate.trust]\n", '[gate.trust]\ncovered-by = { "ci.yml:tests" = ["nope"] }\n'
+            ),
+            encoding="utf-8",
+        )
         self.assertTrue(any("undeclared lane(s) nope" in f for f in self.findings()), self.findings())
 
     def test_workflow_without_push_trigger_has_no_post_merge_catch(self) -> None:
         wf = self.repo / ".github/workflows/ci.yml"
         wf.write_text(wf.read_text(encoding="utf-8").replace("  push:\n    branches: [main]\n", ""), encoding="utf-8")
-        self.assertTrue(any(f"GATE-008:{Status.VIOLATION.value}:ci.yml has no push trigger" in f for f in self.findings()),
-                        self.findings())
+        self.assertTrue(
+            any(f"GATE-008:{Status.VIOLATION.value}:ci.yml has no push trigger" in f for f in self.findings()),
+            self.findings(),
+        )
 
     def _reusable_called_from(self, caller_on: str) -> None:
         """ci.yml becomes `on: workflow_call` only, invoked by a caller
         workflow (obs-rust/obs-studio#13 item 4: build-project.yaml)."""
         wf = self.repo / ".github/workflows/ci.yml"
-        wf.write_text(wf.read_text(encoding="utf-8").replace(
-            "on:\n  push:\n    branches: [main]\n  pull_request:\n", "on:\n  workflow_call:\n"), encoding="utf-8")
+        wf.write_text(
+            wf.read_text(encoding="utf-8").replace(
+                "on:\n  push:\n    branches: [main]\n  pull_request:\n", "on:\n  workflow_call:\n"
+            ),
+            encoding="utf-8",
+        )
         (self.repo / ".github/workflows/caller.yml").write_text(
             f"name: Caller\non:\n{caller_on}jobs:\n  build:\n    uses: ./.github/workflows/ci.yml\n    secrets: inherit\n",
-            encoding="utf-8")
+            encoding="utf-8",
+        )
 
     def test_reusable_workflow_inherits_push_trigger_from_its_caller(self) -> None:
         self._reusable_called_from("  push:\n    branches: [main]\n")
@@ -385,17 +459,25 @@ class StaticTest(TrustCase):
         verify = (
             "  verify-int:\n    runs-on: ubuntu-24.04\n    outputs:\n      skip_smoke: ${{ steps.v.outputs.skip_smoke }}\n"
             "    steps:\n      - id: v\n        run: python3 -m ci_lint local-gate verify --repo . --trust --github-output\n"
-            if integration_verify else ""
+            if integration_verify
+            else ""
         )
         (self.repo / ".github/workflows/integration.yml").write_text(
-            "name: Integration\non:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n" + verify
+            "name: Integration\non:\n  push:\n    branches: [main]\n  pull_request:\njobs:\n"
+            + verify
             + "  smoke:\n    needs: [verify-int]\n    if: ${{ needs.verify-int.outputs.skip_smoke != 'true' }}\n"
-            "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo smoke\n", encoding="utf-8")
+            "    runs-on: ubuntu-24.04\n    steps:\n      - run: echo smoke\n",
+            encoding="utf-8",
+        )
         gate = self.repo / "local-gate.toml"
-        gate.write_text(gate.read_text(encoding="utf-8").replace(
-            'skip = ["ci.yml:lint", "ci.yml:tests"]\ncovered-by = { "ci.yml:tests" = ["tests"] }',
-            'skip = ["ci.yml:lint", "ci.yml:tests", "integration.yml:smoke"]\n'
-            'covered-by = { "ci.yml:tests" = ["tests"], "integration.yml:smoke" = ["tests"] }'), encoding="utf-8")
+        gate.write_text(
+            gate.read_text(encoding="utf-8").replace(
+                'skip = ["ci.yml:lint", "ci.yml:tests"]\ncovered-by = { "ci.yml:tests" = ["tests"] }',
+                'skip = ["ci.yml:lint", "ci.yml:tests", "integration.yml:smoke"]\n'
+                'covered-by = { "ci.yml:tests" = ["tests"], "integration.yml:smoke" = ["tests"] }',
+            ),
+            encoding="utf-8",
+        )
 
     def test_each_workflow_with_its_own_verify_job_is_clean(self) -> None:
         self._two_workflows(integration_verify=True)
@@ -404,18 +486,30 @@ class StaticTest(TrustCase):
     def test_skip_decision_without_same_workflow_verify_job(self) -> None:
         self._two_workflows(integration_verify=False)
         found = self.findings()
-        self.assertTrue(any(f"GATE-008:{Status.VIOLATION.value}:skip job 'smoke' consumes needs.verify-int" in f
-                            and "integration.yml has no such job" in f for f in found), found)
+        self.assertTrue(
+            any(
+                f"GATE-008:{Status.VIOLATION.value}:skip job 'smoke' consumes needs.verify-int" in f
+                and "integration.yml has no such job" in f
+                for f in found
+            ),
+            found,
+        )
 
     def test_skip_decision_from_a_job_that_never_verifies(self) -> None:
         wf = self.repo / ".github/workflows/ci.yml"
-        wf.write_text(wf.read_text(encoding="utf-8").replace("local-gate verify", "local-gate check-push"), encoding="utf-8")
+        wf.write_text(
+            wf.read_text(encoding="utf-8").replace("local-gate verify", "local-gate check-push"), encoding="utf-8"
+        )
         self.assertTrue(any("never runs `local-gate verify`" in f for f in self.findings()), self.findings())
 
     def test_bad_mode_and_audit_rate(self) -> None:
         gate = self.repo / "local-gate.toml"
-        gate.write_text(gate.read_text(encoding="utf-8").replace('mode = "enforce"', 'mode = "always"').replace(
-            "audit-rate = 0", "audit-rate = 1"), encoding="utf-8")
+        gate.write_text(
+            gate.read_text(encoding="utf-8")
+            .replace('mode = "enforce"', 'mode = "always"')
+            .replace("audit-rate = 0", "audit-rate = 1"),
+            encoding="utf-8",
+        )
         rules = [f.message for f in load_gate_config(self.repo).findings if f.rule == "GATE-008"]
         self.assertEqual(len(rules), 2, rules)
 

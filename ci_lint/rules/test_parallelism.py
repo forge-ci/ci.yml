@@ -132,8 +132,7 @@ def check_test_003(repo_root: Path) -> list[Finding]:
             path=site.path,
             line=site.line,
             status=Status.NEEDS_REVIEW,
-            message=f"{site.loc}: pytest runs in-process workers ({flag}) on one runner and "
-            f"{evidence.reason}",
+            message=f"{site.loc}: pytest runs in-process workers ({flag}) on one runner and {evidence.reason}",
             fix=_FIX,
         )
         for site, flag in sites

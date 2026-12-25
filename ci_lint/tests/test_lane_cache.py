@@ -137,7 +137,9 @@ class LanedRepo(unittest.TestCase):
     def assert_overlap(self, first: str, second: str) -> None:
         spans = self.spans()
         (a0, a1), (b0, b1) = spans[first], spans[second]
-        self.assertLess(max(a0, b0), min(a1, b1), f"{first} {spans[first]} and {second} {spans[second]} ran one after the other")
+        self.assertLess(
+            max(a0, b0), min(a1, b1), f"{first} {spans[first]} and {second} {spans[second]} ran one after the other"
+        )
 
     def assert_sequential(self, first: str, second: str) -> None:
         spans = self.spans()
@@ -159,8 +161,11 @@ class OptionalLaneTest(LanedRepo):
     def _make_tests_optional(self) -> None:
         text = (self.repo / "local-gate.toml").read_text(encoding="utf-8")
         (self.repo / "local-gate.toml").write_text(
-            text.replace('keep = ["src/**"]\ntools = ["git"]\n', 'keep = ["src/**"]\ntools = ["git"]\noptional = true\n'),
-            encoding="utf-8")
+            text.replace(
+                'keep = ["src/**"]\ntools = ["git"]\n', 'keep = ["src/**"]\ntools = ["git"]\noptional = true\n'
+            ),
+            encoding="utf-8",
+        )
 
     def test_optional_lane_not_applicable_passes_unattested_and_uncached(self) -> None:
         self._make_tests_optional()
@@ -186,10 +191,15 @@ class StampTargetTest(LanedRepo):
     def test_head_moved_during_lanes_fails_and_stamps_nothing(self) -> None:
         base = _git(self.repo, "rev-parse", "HEAD")
         # The tests lane rebuilds the branch mid-run: HEAD goes back to base.
-        self.write("gate.py", GATE_PY + (
-            "if lane == 'tests' and pathlib.Path('move-head').exists():\n"
-            "    import subprocess  # noqa: S404 -- test fixture only\n"
-            f"    subprocess.run(['git', 'reset', '-q', '--hard', '{base}'], check=True)\n"))
+        self.write(
+            "gate.py",
+            GATE_PY
+            + (
+                "if lane == 'tests' and pathlib.Path('move-head').exists():\n"
+                "    import subprocess  # noqa: S404 -- test fixture only\n"
+                f"    subprocess.run(['git', 'reset', '-q', '--hard', '{base}'], check=True)\n"
+            ),
+        )
         self.write("move-head", "")
         self.commit("feature")
         ran_against = _git(self.repo, "rev-parse", "HEAD")
@@ -350,8 +360,12 @@ class ParallelTest(LanedRepo):
         self.assertEqual(self.runs(), ["b"])
 
     def test_bad_weight(self) -> None:
-        text = (self.repo / "local-gate.toml").read_text(encoding="utf-8").replace(
-            'tools = ["git"]\n\n[gate.lanes.tests]', 'tools = ["git"]\nweight = "medium"\n\n[gate.lanes.tests]'
+        text = (
+            (self.repo / "local-gate.toml")
+            .read_text(encoding="utf-8")
+            .replace(
+                'tools = ["git"]\n\n[gate.lanes.tests]', 'tools = ["git"]\nweight = "medium"\n\n[gate.lanes.tests]'
+            )
         )
         (self.repo / "local-gate.toml").write_text(text, encoding="utf-8")
         self.assertEqual([f.rule for f in load_gate_config(self.repo).findings], ["GATE-007"])
@@ -392,8 +406,9 @@ class HeavyGroupTest(LanedRepo):
 
         with patch("ci_lint.local_gate._run_lane", side_effect=run_lane):
             with ThreadPoolExecutor(max_workers=1) as pool:
-                future = pool.submit(run_lanes, self.repo, self.config(), head, tree,
-                                     use_cache=False, serial_heavy=True)
+                future = pool.submit(
+                    run_lanes, self.repo, self.config(), head, tree, use_cache=False, serial_heavy=True
+                )
                 try:
                     self.assertTrue(first_started.wait(5))
                     self.assertFalse(second_started.wait(0.2), "heavy groups overlapped")
@@ -488,16 +503,22 @@ class HeavyGroupTest(LanedRepo):
         self.assertEqual(self.runs(), ["rust"])
 
     def test_group_on_a_light_lane_is_a_finding(self) -> None:
-        text = (self.repo / "local-gate.toml").read_text(encoding="utf-8").replace(
-            'tools = ["git"]\n\n[gate.lanes.tests]',
-            'tools = ["git"]\nweight = "light"\ngroup = "x"\n\n[gate.lanes.tests]',
+        text = (
+            (self.repo / "local-gate.toml")
+            .read_text(encoding="utf-8")
+            .replace(
+                'tools = ["git"]\n\n[gate.lanes.tests]',
+                'tools = ["git"]\nweight = "light"\ngroup = "x"\n\n[gate.lanes.tests]',
+            )
         )
         (self.repo / "local-gate.toml").write_text(text, encoding="utf-8")
         self.assertEqual([f.rule for f in load_gate_config(self.repo).findings], ["GATE-007"])
 
     def test_empty_group_is_a_finding(self) -> None:
-        text = (self.repo / "local-gate.toml").read_text(encoding="utf-8").replace(
-            'tools = ["git"]\n\n[gate.lanes.tests]', 'tools = ["git"]\ngroup = ""\n\n[gate.lanes.tests]'
+        text = (
+            (self.repo / "local-gate.toml")
+            .read_text(encoding="utf-8")
+            .replace('tools = ["git"]\n\n[gate.lanes.tests]', 'tools = ["git"]\ngroup = ""\n\n[gate.lanes.tests]')
         )
         (self.repo / "local-gate.toml").write_text(text, encoding="utf-8")
         self.assertEqual([f.rule for f in load_gate_config(self.repo).findings], ["GATE-007"])
@@ -516,7 +537,9 @@ class FullRunReceiptTest(LanedRepo):
             '[gate.full-run]\nreceipt = "lane-passes-v1"\nmin-misses = 2\n\n',
         )
         (self.repo / "local-gate.toml").write_text(text, encoding="utf-8")
-        self.write("full.py", """\
+        self.write(
+            "full.py",
+            """\
 import json, os, pathlib, sys
 log = pathlib.Path(sys.argv[sys.argv.index("--log") + 1])
 log.write_text(log.read_text() + "full\\n" if log.exists() else "full\\n")
@@ -525,7 +548,8 @@ if not pathlib.Path("no-receipt").exists():
     receipt = {"version": 1, "tree": os.environ["CI_LINT_GATE_TREE"],
                "passes": [{"lane": lane, "secs": 2} for lane in lanes]}
     pathlib.Path(os.environ["CI_LINT_GATE_RECEIPT"]).write_text(json.dumps(receipt))
-""")
+""",
+        )
         self.commit("full-run receipt gate")
 
     def test_cold_full_run_seeds_each_lane_and_warm_hit_reuses(self) -> None:
@@ -541,18 +565,28 @@ if not pathlib.Path("no-receipt").exists():
     def test_optional_unavailable_full_run_never_records_a_pass(self) -> None:
         py = sys.executable
         path = self.repo / "local-gate.toml"
-        path.write_text(path.read_text() +
-                        f'\n[gate.lanes.winvm]\nrun = ["{py}", "gate.py", "--lane", "winvm", "--log", "{self.log}"]\n'
-                        'tools = ["git"]\noptional = true\n')
+        path.write_text(
+            path.read_text()
+            + f'\n[gate.lanes.winvm]\nrun = ["{py}", "gate.py", "--lane", "winvm", "--log", "{self.log}"]\n'
+            'tools = ["git"]\noptional = true\n'
+        )
         script = self.repo / "full.py"
-        script.write_text(script.read_text().replace(
-            'pathlib.Path(os.environ["CI_LINT_GATE_RECEIPT"]).write_text(json.dumps(receipt))',
-            'receipt["not-applicable"] = ["winvm"]\n'
-            '    pathlib.Path(os.environ["CI_LINT_GATE_RECEIPT"]).write_text(json.dumps(receipt))'))
+        script.write_text(
+            script.read_text().replace(
+                'pathlib.Path(os.environ["CI_LINT_GATE_RECEIPT"]).write_text(json.dumps(receipt))',
+                'receipt["not-applicable"] = ["winvm"]\n'
+                '    pathlib.Path(os.environ["CI_LINT_GATE_RECEIPT"]).write_text(json.dumps(receipt))',
+            )
+        )
         self.commit("optional host lane")
         cfg = self.config()
-        result = run_lanes(self.repo, cfg, _git(self.repo, "rev-parse", "HEAD"),
-                           _git(self.repo, "rev-parse", "HEAD^{tree}"), use_cache=False)
+        result = run_lanes(
+            self.repo,
+            cfg,
+            _git(self.repo, "rev-parse", "HEAD"),
+            _git(self.repo, "rev-parse", "HEAD^{tree}"),
+            use_cache=False,
+        )
         self.assertEqual(result.exit_code, 0)
         self.assertEqual(result.provenance, ["lint:run", "tests:run", "winvm:n/a"])
         self.assertEqual(tuple(p.lane for p in result.passed), ("lint", "tests"))
@@ -590,11 +624,17 @@ if not pathlib.Path("no-receipt").exists():
     def test_receipt_rejects_duplicate_lane_wrong_tree_and_symlink(self) -> None:
         path = self.tmp / "receipt.json"
         expected = ("lint", "tests")
-        path.write_text(json.dumps({"version": 1, "tree": TREE,
-                                    "passes": [{"lane": "lint", "secs": 1}, {"lane": "lint", "secs": 2}]}))
+        path.write_text(
+            json.dumps(
+                {"version": 1, "tree": TREE, "passes": [{"lane": "lint", "secs": 1}, {"lane": "lint", "secs": 2}]}
+            )
+        )
         self.assertIsNone(load_receipt(path, tree=TREE, expected_lanes=expected).evidence)
-        path.write_text(json.dumps({"version": 1, "tree": "b" * 40,
-                                    "passes": [{"lane": "lint", "secs": 1}, {"lane": "tests", "secs": 2}]}))
+        path.write_text(
+            json.dumps(
+                {"version": 1, "tree": "b" * 40, "passes": [{"lane": "lint", "secs": 1}, {"lane": "tests", "secs": 2}]}
+            )
+        )
         self.assertIsNone(load_receipt(path, tree=TREE, expected_lanes=expected).evidence)
         link = self.tmp / "link.json"
         link.symlink_to(path)
@@ -623,14 +663,19 @@ class KeyTest(LanedRepo):
         # Design revision 3 (#177): a Python-only lane is not invalidated by
         # Cargo.lock; a Rust lane and an unrecognized-tool lane are.
         cfg = self.config()
-        base = dict(gate_run=cfg.run, gate_source=cfg.source, versions=ToolVersions([ToolVersion("uv", "1"),
-                    ToolVersion("soldr", "1"), ToolVersion("git", "1")]))
+        base = dict(
+            gate_run=cfg.run,
+            gate_source=cfg.source,
+            versions=ToolVersions([ToolVersion("uv", "1"), ToolVersion("soldr", "1"), ToolVersion("git", "1")]),
+        )
         before = tree_entries(self.repo, "HEAD")
         self.write("Cargo.lock", "# lock 2\n")
         self.commit("lock")
         after = tree_entries(self.repo, "HEAD")
+
         def lane(tools: tuple[str, ...]) -> LaneConfig:
             return LaneConfig("x", cfg.run, exclude=("Cargo.lock",), tools=tools)
+
         py = lane(("uv",))
         self.assertEqual(lane_key(before, py, **base).key, lane_key(after, py, **base).key)
         for tools in (("soldr",), ("git",)):
@@ -644,12 +689,19 @@ class KeyTest(LanedRepo):
         # invalidated by them.
         cfg = self.config()
         tools = ("uv", "cmake", "cc", "c++")
-        base = dict(gate_run=cfg.run, gate_source=cfg.source,
-                    versions=ToolVersions([ToolVersion(t, "1") for t in tools]))
+        base = dict(
+            gate_run=cfg.run, gate_source=cfg.source, versions=ToolVersions([ToolVersion(t, "1") for t in tools])
+        )
         pins = {
-            "CMakePresets.json": "{}\n", "CMakeLists.txt": "project(x)\n", "cmake/common/helpers.cmake": "# a\n",
-            "src/toolchain/arm.cmake": "# t\n", "deps/buildspec.json": "{}\n", "vcpkg.json": "{}\n",
-            "conanfile.txt": "[requires]\n", ".gitmodules": "", ".clang-format": "BasedOnStyle: LLVM\n",
+            "CMakePresets.json": "{}\n",
+            "CMakeLists.txt": "project(x)\n",
+            "cmake/common/helpers.cmake": "# a\n",
+            "src/toolchain/arm.cmake": "# t\n",
+            "deps/buildspec.json": "{}\n",
+            "vcpkg.json": "{}\n",
+            "conanfile.txt": "[requires]\n",
+            ".gitmodules": "",
+            ".clang-format": "BasedOnStyle: LLVM\n",
             ".clang-tidy": "Checks: '-*'\n",
         }
         for rel, text in pins.items():
@@ -678,18 +730,29 @@ class KeyTest(LanedRepo):
         base = dict(gate_run=cfg.run, gate_source=cfg.source)
 
         def versions(cc: str) -> ToolVersions:
-            return ToolVersions([ToolVersion("cmake", "cmake 3.31"), ToolVersion("ninja", "1.12"),
-                                 ToolVersion("cc", cc), ToolVersion("c++", cc), ToolVersion("uv", "1")])
+            return ToolVersions(
+                [
+                    ToolVersion("cmake", "cmake 3.31"),
+                    ToolVersion("ninja", "1.12"),
+                    ToolVersion("cc", cc),
+                    ToolVersion("c++", cc),
+                    ToolVersion("uv", "1"),
+                ]
+            )
 
         cpp = LaneConfig("x", cfg.run, tools=("cmake", "ninja"))
         k14, k15 = (lane_key(entries, cpp, versions=versions(v), **base) for v in ("gcc 14", "gcc 15"))
         self.assertNotEqual(k14.key, k15.key)
         self.assertEqual([t.tool for t in k14.tools], ["c++", "cc", "cmake", "ninja"])
         py = LaneConfig("x", cfg.run, tools=("uv",))
-        self.assertEqual(lane_key(entries, py, versions=versions("gcc 14"), **base).key,
-                         lane_key(entries, py, versions=versions("gcc 15"), **base).key)
+        self.assertEqual(
+            lane_key(entries, py, versions=versions("gcc 14"), **base).key,
+            lane_key(entries, py, versions=versions("gcc 15"), **base).key,
+        )
         fmt = LaneConfig("x", cfg.run, tools=("clang-format",))
-        self.assertEqual(["clang-format"], [t.tool for t in lane_key(entries, fmt, versions=versions("gcc 14"), **base).tools])
+        self.assertEqual(
+            ["clang-format"], [t.tool for t in lane_key(entries, fmt, versions=versions("gcc 14"), **base).tools]
+        )
 
     def test_expired_entry_is_ignored(self) -> None:
         lane = LaneConfig("lint", ("x",), max_age_hours=1.0)
@@ -724,8 +787,10 @@ class LinterPinKeyTest(LanedRepo):
             self.commit(f"ci.toml {toml_text.splitlines()[0][:44]}")
         cfg = self.config()
         return lane_key(
-            tree_entries(self.repo, "HEAD"), lane,
-            gate_run=cfg.run, gate_source=cfg.source,
+            tree_entries(self.repo, "HEAD"),
+            lane,
+            gate_run=cfg.run,
+            gate_source=cfg.source,
             versions=ToolVersions([ToolVersion("git", "1")]),
             ci_toml=tree_file(self.repo, "HEAD", "ci.toml"),
         ).key
@@ -771,8 +836,10 @@ class LinterPinKeyTest(LanedRepo):
             self.write("ci.toml", toml_text)
             self.commit("pin")
             return lane_key(
-                tree_entries(self.repo, "HEAD"), plain,
-                gate_run=cfg.run, gate_source=cfg.source,
+                tree_entries(self.repo, "HEAD"),
+                plain,
+                gate_run=cfg.run,
+                gate_source=cfg.source,
                 versions=ToolVersions([ToolVersion("git", "1")]),
             ).key
 
@@ -843,6 +910,7 @@ class StaticTest(LanedRepo):
         self.assertEqual([f.message.split("`")[0] for f in findings], ["lane 'other' runs "])
         self.assertIn('run = ["soldr", "lint", "--check"]', findings[0].fix)
         from ci_lint.gate_lint_host import FIX  # noqa: PLC0415
+
         self.assertIn('run = ["soldr", "lint", "--check"]', FIX)
 
     def test_unknown_lane_key_is_ct_001(self) -> None:

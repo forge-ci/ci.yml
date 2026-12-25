@@ -237,9 +237,7 @@ def check_rel_002(repo_root: Path) -> list[Finding]:
     ]
 
 
-REBUILD_TOOL_ARGV0: frozenset[str] = frozenset(
-    {"cargo", "rustc", "maturin", "uv", "pip", "python", "python3", "soldr"}
-)
+REBUILD_TOOL_ARGV0: frozenset[str] = frozenset({"cargo", "rustc", "maturin", "uv", "pip", "python", "python3", "soldr"})
 REBUILD_TOOL_SUBCOMMANDS: frozenset[str] = frozenset({"build", "wheel"})
 RUN_DOWNLOAD_TOKENS: tuple[str, ...] = ("run", "download")
 
@@ -272,8 +270,10 @@ def _is_rebuild_call(call: ast.Call) -> str | None:  # noqa: C901
             return f"{argv0} {' '.join(literal_rest[:2])}".strip()
         return None
     if argv0 == "soldr":
-        if literal_rest and literal_rest[0] in ("wheel", "cargo") and any(
-            tok in REBUILD_TOOL_SUBCOMMANDS for tok in literal_rest
+        if (
+            literal_rest
+            and literal_rest[0] in ("wheel", "cargo")
+            and any(tok in REBUILD_TOOL_SUBCOMMANDS for tok in literal_rest)
         ):
             return f"soldr {' '.join(literal_rest[:2])}".strip()
         return None

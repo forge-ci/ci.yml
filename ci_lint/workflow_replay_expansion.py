@@ -1,16 +1,16 @@
 """Resolve literal local reusable calls into concrete execution identities."""
 
-import re
 import json
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 
+from ci_lint.workflow_replay_conditions import condition_boolean, condition_excludes
 from ci_lint.workflow_replay_dependencies import _needs
-from ci_lint.workflow_replay_conditions import condition_excludes, condition_boolean
+from ci_lint.workflow_replay_identity import JobIdentity, bounded_identity, identity_part
 from ci_lint.workflow_replay_inputs import BoundInput, bind_call_inputs, bound_name
-from ci_lint.workflow_replay_identity import JobIdentity, identity_part, bounded_identity
 from ci_lint.workflow_replay_matrix import job_matrices
-from ci_lint.workflow_replay_outputs import ReplayOutput, PendingOutput, valid_output_name
+from ci_lint.workflow_replay_outputs import PendingOutput, ReplayOutput, valid_output_name
 from ci_lint.workflow_scan import ParsedYamlFile, get_on_section, jobs_of
 from ci_lint.yaml_io import YamlValue
 
@@ -57,9 +57,15 @@ def _document(files: tuple[ParsedYamlFile, ...], path: str) -> dict[str, YamlVal
     return matching[0].document
 
 
-def _resolve_job(files: tuple[ParsedYamlFile, ...], path: str, job_id: str, prefix: str,
-                 inputs: tuple[BoundInput, ...], callers: tuple[JobIdentity, ...] | None = None,
-                 matrix: str = "null") -> ExpandedJob:
+def _resolve_job(
+    files: tuple[ParsedYamlFile, ...],
+    path: str,
+    job_id: str,
+    prefix: str,
+    inputs: tuple[BoundInput, ...],
+    callers: tuple[JobIdentity, ...] | None = None,
+    matrix: str = "null",
+) -> ExpandedJob:
     document = _document(files, path)
     job = jobs_of(document).get(job_id)
     if job is None:
@@ -67,8 +73,11 @@ def _resolve_job(files: tuple[ParsedYamlFile, ...], path: str, job_id: str, pref
     if "strategy" in job and callers is None:
         raise ValueError("matrix expansion is not statically proven")
     basename = path.rsplit("/", 1)[-1]
-    key = (prefix + basename + "/" + job_id if callers is not None else
-           prefix + _literal_name(document.get("name", basename)) + "/" + bound_name(job.get("name", job_id), inputs))
+    key = (
+        prefix + basename + "/" + job_id
+        if callers is not None
+        else prefix + _literal_name(document.get("name", basename)) + "/" + bound_name(job.get("name", job_id), inputs)
+    )
     identity = bounded_identity(callers + (identity_part(job_id, json.loads(matrix)),)) if callers is not None else ()
     return ExpandedJob(f"{basename}:{job_id}", key, path, document, job, inputs, identity)
 
@@ -116,22 +125,30 @@ def _begin(state: _ExpansionState, identity: str) -> bool:
     return True
 
 
-def _matrices(state: _ExpansionState, job: dict[str, YamlValue], inputs: tuple[BoundInput, ...],
-              callers: tuple[JobIdentity, ...]) -> tuple[str, ...]:
+def _matrices(
+    state: _ExpansionState, job: dict[str, YamlValue], inputs: tuple[BoundInput, ...], callers: tuple[JobIdentity, ...]
+) -> tuple[str, ...]:
     if not state.qualified:
         return ("null",)
     outputs = state.outputs + tuple(state.mapped_outputs)
     # GitHub evaluates a concrete job's condition before matrix expansion.
     # A bound false condition retains one explicit skipped job, never zero jobs.
-    if "uses" not in job and condition_excludes(job.get("if"), inputs, set(), event=state.event,
-                                                outputs=outputs, dependencies=_needs(job), scope=callers):
+    if "uses" not in job and condition_excludes(
+        job.get("if"), inputs, set(), event=state.event, outputs=outputs, dependencies=_needs(job), scope=callers
+    ):
         return ("null",)
     return job_matrices(job, outputs=outputs, scope=callers)
 
 
-def _visit(state: _ExpansionState, current: str, job_id: str,
-           prefix: str, ancestry: tuple[str, ...], inputs: tuple[BoundInput, ...] = (),
-           callers: tuple[JobIdentity, ...] = ()) -> None:
+def _visit(
+    state: _ExpansionState,
+    current: str,
+    job_id: str,
+    prefix: str,
+    ancestry: tuple[str, ...],
+    inputs: tuple[BoundInput, ...] = (),
+    callers: tuple[JobIdentity, ...] = (),
+) -> None:
     identity = f"{repr(callers) if state.qualified else prefix}|{current}:{job_id}"
     if not _begin(state, identity):
         return
@@ -143,8 +160,9 @@ def _visit(state: _ExpansionState, current: str, job_id: str,
     for dependency in _needs(job):
         _visit(state, current, dependency, prefix, ancestry, inputs, callers)
     for matrix in _matrices(state, job, inputs, callers):
-        resolved = _resolve_job(state.files, current, job_id, prefix, inputs,
-                                callers if state.qualified else None, matrix)
+        resolved = _resolve_job(
+            state.files, current, job_id, prefix, inputs, callers if state.qualified else None, matrix
+        )
         if "uses" in job:
             _called(state, current, job, job_id, prefix, ancestry, inputs, resolved.identity)
         else:
@@ -153,9 +171,9 @@ def _visit(state: _ExpansionState, current: str, job_id: str,
     state.visited.add(identity)
 
 
-
-def _mapped_outputs(document: dict[str, YamlValue], callers: tuple[JobIdentity, ...],
-                    outputs: tuple[ReplayOutput, ...]) -> tuple[ReplayOutput, ...]:
+def _mapped_outputs(
+    document: dict[str, YamlValue], callers: tuple[JobIdentity, ...], outputs: tuple[ReplayOutput, ...]
+) -> tuple[ReplayOutput, ...]:
     contract = get_on_section(document).get("workflow_call")
     declared = contract.get("outputs", {}) if isinstance(contract, dict) else {}
     if not isinstance(declared, dict) or len(declared) > 256:
@@ -165,16 +183,25 @@ def _mapped_outputs(document: dict[str, YamlValue], callers: tuple[JobIdentity, 
         if not isinstance(name, str) or not valid_output_name(name) or not isinstance(definition, dict):
             raise ValueError("called workflow output lacks a source mapping")
         expression = definition.get("value")
-        match = re.fullmatch(r"\s*\$\{\{\s*jobs\.([A-Za-z_][A-Za-z0-9_-]*)"
-                             r"\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}\s*", expression if isinstance(expression, str) else "")
+        match = re.fullmatch(
+            r"\s*\$\{\{\s*jobs\.([A-Za-z_][A-Za-z0-9_-]*)"
+            r"\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)\s*\}\}\s*",
+            expression if isinstance(expression, str) else "",
+        )
         if match is None:
             raise ValueError("called workflow output mapping is not statically proven")
         job = jobs_of(document).get(match[1])
         job_outputs = job.get("outputs") if job is not None else None
         if job is None or ("uses" not in job and (not isinstance(job_outputs, dict) or match[2] not in job_outputs)):
             raise ValueError("called workflow output references an undeclared job output")
-        candidates = [item for item in outputs if item.identity and item.identity[:-1] == callers
-                      and item.identity[-1].job_id == match[1] and item.name == match[2]]
+        candidates = [
+            item
+            for item in outputs
+            if item.identity
+            and item.identity[:-1] == callers
+            and item.identity[-1].job_id == match[1]
+            and item.name == match[2]
+        ]
         if not candidates:
             continue  # Unrequested public outputs are not execution evidence.
         if len(candidates) != 1 or candidates[0].identity[-1].matrix != "null":
@@ -184,9 +211,16 @@ def _mapped_outputs(document: dict[str, YamlValue], callers: tuple[JobIdentity, 
     return tuple(mapped)
 
 
-def _called(state: _ExpansionState, current: str, job: dict[str, YamlValue],
-            job_id: str, prefix: str, ancestry: tuple[str, ...], inputs: tuple[BoundInput, ...],
-            callers: tuple[JobIdentity, ...] = ()) -> None:
+def _called(
+    state: _ExpansionState,
+    current: str,
+    job: dict[str, YamlValue],
+    job_id: str,
+    prefix: str,
+    ancestry: tuple[str, ...],
+    inputs: tuple[BoundInput, ...],
+    callers: tuple[JobIdentity, ...] = (),
+) -> None:
     callee = _callee_path(job.get("uses"))
     if callee in ancestry or callee == current:
         raise ValueError("reusable workflow graph contains a cycle")
@@ -195,8 +229,12 @@ def _called(state: _ExpansionState, current: str, job: dict[str, YamlValue],
     if "workflow_call" not in get_on_section(document) or not jobs:
         raise ValueError("called workflow has no workflow_call contract or executable jobs")
     bound = bind_call_inputs(
-        document, job, inputs, json.loads(callers[-1].matrix) if callers else None,
-        boolean_value=lambda expression: condition_boolean(expression, inputs, event=state.event))
+        document,
+        job,
+        inputs,
+        json.loads(callers[-1].matrix) if callers else None,
+        boolean_value=lambda expression: condition_boolean(expression, inputs, event=state.event),
+    )
     caller_name = job_id if state.qualified else bound_name(job.get("name", job_id), inputs)
     caller_prefix = prefix + caller_name + "/"
     if not state.qualified and caller_prefix in state.caller_prefixes:
@@ -208,18 +246,26 @@ def _called(state: _ExpansionState, current: str, job: dict[str, YamlValue],
         state.mapped_outputs.extend(_mapped_outputs(document, callers, state.outputs + tuple(state.mapped_outputs)))
 
 
-def expand_selection(files: tuple[ParsedYamlFile, ...], path: str, selected: str | None, *,
-                     qualified: bool = False, inputs: tuple[BoundInput, ...] = (),
-                     outputs: tuple[ReplayOutput, ...] = (),
-                     prove_outputs: OutputProver | None = None, event: str | None = None) -> ReplayExpansion:
+def expand_selection(
+    files: tuple[ParsedYamlFile, ...],
+    path: str,
+    selected: str | None,
+    *,
+    qualified: bool = False,
+    inputs: tuple[BoundInput, ...] = (),
+    outputs: tuple[ReplayOutput, ...] = (),
+    prove_outputs: OutputProver | None = None,
+    event: str | None = None,
+) -> ReplayExpansion:
     """Exclude virtual callers; require all their concrete jobs and prerequisites.
 
     Qualified mode derives caller IDs and every literal matrix leg from the
     source, optionally resolving matrices from previously proved outputs.
     Legacy display-name mode cannot disambiguate repeated callers.
     """
-    state = _ExpansionState(files, [], set(), set(), set(), qualified, outputs,
-                            prove_outputs=prove_outputs, event=event)
+    state = _ExpansionState(
+        files, [], set(), set(), set(), qualified, outputs, prove_outputs=prove_outputs, event=event
+    )
     try:
         roots = (selected,) if selected is not None else tuple(jobs_of(_document(files, path)))
         if not roots:
@@ -230,5 +276,6 @@ def expand_selection(files: tuple[ParsedYamlFile, ...], path: str, selected: str
         return ReplayExpansion((), str(exc), pending=True)
     except ValueError as exc:
         return ReplayExpansion((), str(exc))
-    return ReplayExpansion(tuple(sorted(state.jobs, key=lambda job: job.source_job)),
-                           outputs=state.outputs + tuple(state.mapped_outputs))
+    return ReplayExpansion(
+        tuple(sorted(state.jobs, key=lambda job: job.source_job)), outputs=state.outputs + tuple(state.mapped_outputs)
+    )

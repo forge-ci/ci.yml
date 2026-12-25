@@ -16,13 +16,18 @@ class OptionalFullRunReceiptTest(unittest.TestCase):
     def test_optional_na_is_explicit_and_is_not_a_pass(self) -> None:
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "receipt.json"
-            path.write_text(json.dumps({
-                "version": 1, "tree": TREE,
-                "passes": [{"lane": "lint", "secs": 1}, {"lane": "tests", "secs": 2}],
-                "not-applicable": ["winvm"],
-            }), encoding="utf-8")
-            result = load_receipt(path, tree=TREE, expected_lanes=("lint", "tests", "winvm"),
-                                  optional_lanes=("winvm",))
+            path.write_text(
+                json.dumps(
+                    {
+                        "version": 1,
+                        "tree": TREE,
+                        "passes": [{"lane": "lint", "secs": 1}, {"lane": "tests", "secs": 2}],
+                        "not-applicable": ["winvm"],
+                    }
+                ),
+                encoding="utf-8",
+            )
+            result = load_receipt(path, tree=TREE, expected_lanes=("lint", "tests", "winvm"), optional_lanes=("winvm",))
             self.assertIsNotNone(result.evidence, result.error)
             assert result.evidence is not None
             self.assertEqual(tuple(p.lane for p in result.evidence.passes), ("lint", "tests"))
@@ -33,11 +38,18 @@ class OptionalFullRunReceiptTest(unittest.TestCase):
             path = Path(scratch) / "receipt.json"
             for absent in (["tests", "winvm"], [], ["winvm", "winvm"], ["unknown", "winvm"]):
                 with self.subTest(absent=absent):
-                    path.write_text(json.dumps({
-                        "version": 1, "tree": TREE,
-                        "passes": [{"lane": "lint", "secs": 1}, {"lane": "tests", "secs": 2}],
-                        "not-applicable": absent,
-                    }), encoding="utf-8")
-                    result = load_receipt(path, tree=TREE, expected_lanes=("lint", "tests", "winvm"),
-                                          optional_lanes=("winvm",))
+                    path.write_text(
+                        json.dumps(
+                            {
+                                "version": 1,
+                                "tree": TREE,
+                                "passes": [{"lane": "lint", "secs": 1}, {"lane": "tests", "secs": 2}],
+                                "not-applicable": absent,
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    result = load_receipt(
+                        path, tree=TREE, expected_lanes=("lint", "tests", "winvm"), optional_lanes=("winvm",)
+                    )
                     self.assertIsNone(result.evidence)

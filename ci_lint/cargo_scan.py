@@ -18,8 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.repo_files import list_repo_files
-from ci_lint.toml_cursor import TomlValue
 from ci_lint.rust_lexer import find_attribute_and_macro_spans, strip_comments_and_strings
+from ci_lint.toml_cursor import TomlValue
 
 # Round-6B: match `cfg(feature`/`cfg_attr(feature` allowing whitespace
 # (including newlines) between the paren and `feature`, e.g.
@@ -170,9 +170,7 @@ def _resolve_bins(  # noqa: C901
                     bins[f.stem] = CargoBinTarget(name=f.stem, path=f"src/bin/{f.stem}.rs", test=True)
             for sub in sorted(bin_dir.iterdir()):
                 if sub.is_dir() and (sub / "main.rs").is_file() and sub.name not in bins:
-                    bins[sub.name] = CargoBinTarget(
-                        name=sub.name, path=f"src/bin/{sub.name}/main.rs", test=True
-                    )
+                    bins[sub.name] = CargoBinTarget(name=sub.name, path=f"src/bin/{sub.name}/main.rs", test=True)
     return tuple(bins.values())
 
 

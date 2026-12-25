@@ -51,35 +51,59 @@ def dependency_closure(document: dict[str, YamlValue], selected: str | None) -> 
     return DependencyProof(tuple(sorted(seen)))
 
 
-def check_selection_dependencies(config: ReplayConfig, document: dict[str, YamlValue],
-                                 files: tuple[ParsedYamlFile, ...] | None = None) -> list[Finding]:
+def check_selection_dependencies(
+    config: ReplayConfig, document: dict[str, YamlValue], files: tuple[ParsedYamlFile, ...] | None = None
+) -> list[Finding]:
     findings: list[Finding] = []
     selections = config.selections or ((ReplaySelection("full", None, "pull_request", ()),) if config.qualified else ())
     for selection in selections:
         path = selection.workflow or config.workflow
         workflow = path.rsplit("/", 1)[-1]
-        proof = (DependencyProof((), "alternate workflow requires parsed workflow evidence")
-                 if files is None and path != config.workflow
-                 else _selection_closure(path, document, selection.selected_job, files, qualified=config.qualified))
+        proof = (
+            DependencyProof((), "alternate workflow requires parsed workflow evidence")
+            if files is None and path != config.workflow
+            else _selection_closure(path, document, selection.selected_job, files, qualified=config.qualified)
+        )
         if proof.problem:
-            findings.append(Finding(rule="GATE-001", path=path, status=Status.NEEDS_REVIEW,
-                                    message=f"replay selection {selection.lane}: {proof.problem}",
-                                    fix="resolve the selected job's complete dependency graph"))
+            findings.append(
+                Finding(
+                    rule="GATE-001",
+                    path=path,
+                    status=Status.NEEDS_REVIEW,
+                    message=f"replay selection {selection.lane}: {proof.problem}",
+                    fix="resolve the selected job's complete dependency graph",
+                )
+            )
             continue
-        declared = {job.source_job if files is not None else job.source_job.split(":", 1)[1]
-                    for job in config.jobs if not config.selections or selection.lane in job.lanes
-                    and (files is not None or job.source_job.startswith(workflow + ":"))}
+        declared = {
+            job.source_job if files is not None else job.source_job.split(":", 1)[1]
+            for job in config.jobs
+            if not config.selections
+            or selection.lane in job.lanes
+            and (files is not None or job.source_job.startswith(workflow + ":"))
+        }
         missing = set(proof.jobs) - declared
         extra = declared - set(proof.jobs)
         if missing or extra:
-            findings.append(Finding(rule="GATE-001", path=path,
-                                    message=f"replay dependency coverage differs for {selection.lane}: omitted={sorted(missing)}, unreachable={sorted(extra)}",
-                                    fix="declare the selected job and every dependency for that lane"))
+            findings.append(
+                Finding(
+                    rule="GATE-001",
+                    path=path,
+                    message=f"replay dependency coverage differs for {selection.lane}: omitted={sorted(missing)}, unreachable={sorted(extra)}",
+                    fix="declare the selected job and every dependency for that lane",
+                )
+            )
     return findings
 
 
-def _selection_closure(path: str, document: dict[str, YamlValue], selected: str | None,
-                       files: tuple[ParsedYamlFile, ...] | None, *, qualified: bool = False) -> DependencyProof:
+def _selection_closure(
+    path: str,
+    document: dict[str, YamlValue],
+    selected: str | None,
+    files: tuple[ParsedYamlFile, ...] | None,
+    *,
+    qualified: bool = False,
+) -> DependencyProof:
     if files is None:
         return dependency_closure(document, selected)
     # Lazy import keeps the literal-needs parser shared with the resolver.

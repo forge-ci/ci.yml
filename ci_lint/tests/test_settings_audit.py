@@ -73,7 +73,9 @@ def _wrap_unknown(fetch):
     return fetch_status
 
 
-def _clean_table(*, default_branch: str = "main", gate_check_name: str = DEFAULT_GATE_CHECK_NAME) -> dict[str, tuple[int, object]]:
+def _clean_table(
+    *, default_branch: str = "main", gate_check_name: str = DEFAULT_GATE_CHECK_NAME
+) -> dict[str, tuple[int, object]]:
     """Every endpoint returning a "nothing to report" answer -- individual
     tests override one entry at a time to exercise one rule."""
 
@@ -92,7 +94,11 @@ def _clean_table(*, default_branch: str = "main", gate_check_name: str = DEFAULT
         f"{API}/repos/{REPO_SLUG}/rulesets": (200, []),
         f"{API}/repos/{REPO_SLUG}": (
             200,
-            {"owner": {"login": "org", "type": "Organization"}, "default_branch": default_branch, "allow_auto_merge": True},
+            {
+                "owner": {"login": "org", "type": "Organization"},
+                "default_branch": default_branch,
+                "allow_auto_merge": True,
+            },
         ),
     }
 
@@ -128,7 +134,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_sec_005_repo_secret_exists_is_violation(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/actions/secrets"] = (
-            200, {"total_count": 1, "secrets": [{"name": "PYPI_TOKEN"}]}
+            200,
+            {"total_count": 1, "secrets": [{"name": "PYPI_TOKEN"}]},
         )
         report = self._run(table)
         f = next(f for f in report.findings if f.rule == "SEC-005")
@@ -171,10 +178,12 @@ class SettingsAuditTest(unittest.TestCase):
     def test_sec_006_custom_policy_restricted_to_default_branch_is_clean(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/environments/pypi"] = (
-            200, {"deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}}
+            200,
+            {"deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}},
         )
         table[f"{API}/repos/{REPO_SLUG}/environments/pypi/deployment-branch-policies"] = (
-            200, {"branch_policies": [{"name": "main"}]}
+            200,
+            {"branch_policies": [{"name": "main"}]},
         )
         report = self._run(table)
         self.assertEqual([], [f for f in report.findings if f.rule == "SEC-006"])
@@ -182,10 +191,12 @@ class SettingsAuditTest(unittest.TestCase):
     def test_sec_006_custom_policy_allows_extra_branch_is_violation(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/environments/pypi"] = (
-            200, {"deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}}
+            200,
+            {"deployment_branch_policy": {"protected_branches": False, "custom_branch_policies": True}},
         )
         table[f"{API}/repos/{REPO_SLUG}/environments/pypi/deployment-branch-policies"] = (
-            200, {"branch_policies": [{"name": "main"}, {"name": "release/*"}]}
+            200,
+            {"branch_policies": [{"name": "main"}, {"name": "release/*"}]},
         )
         report = self._run(table)
         f = next(f for f in report.findings if f.rule == "SEC-006")
@@ -205,7 +216,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_sec_007_write_permissions_is_violation(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/actions/permissions/workflow"] = (
-            200, {"default_workflow_permissions": "write"}
+            200,
+            {"default_workflow_permissions": "write"},
         )
         report = self._run(table)
         f = next(f for f in report.findings if f.rule == "SEC-007")
@@ -228,7 +240,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_gen_006_strict_without_queue_is_violation(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (
-            200, {"required_status_checks": {"strict": True, "contexts": [DEFAULT_GATE_CHECK_NAME]}}
+            200,
+            {"required_status_checks": {"strict": True, "contexts": [DEFAULT_GATE_CHECK_NAME]}},
         )
         report = self._run(table)
         f = next(f for f in report.findings if f.rule == "GEN-006")
@@ -238,7 +251,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_gen_006_strict_with_active_merge_queue_is_clean(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (
-            200, {"required_status_checks": {"strict": True, "contexts": [DEFAULT_GATE_CHECK_NAME]}}
+            200,
+            {"required_status_checks": {"strict": True, "contexts": [DEFAULT_GATE_CHECK_NAME]}},
         )
         table[f"{API}/repos/{REPO_SLUG}/rulesets"] = (200, [{"id": 1}])
         table[f"{API}/repos/{REPO_SLUG}/rulesets/1"] = (
@@ -256,7 +270,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_gen_006_disabled_ruleset_does_not_count(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (
-            200, {"required_status_checks": {"strict": True, "contexts": [DEFAULT_GATE_CHECK_NAME]}}
+            200,
+            {"required_status_checks": {"strict": True, "contexts": [DEFAULT_GATE_CHECK_NAME]}},
         )
         table[f"{API}/repos/{REPO_SLUG}/rulesets"] = (200, [{"id": 1}])
         table[f"{API}/repos/{REPO_SLUG}/rulesets/1"] = (
@@ -293,7 +308,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_gen_011_missing_gate_check_is_violation(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (
-            200, {"required_status_checks": {"strict": False, "contexts": ["lint", "test"]}}
+            200,
+            {"required_status_checks": {"strict": False, "contexts": ["lint", "test"]}},
         )
         report = self._run(table)
         f = next(f for f in report.findings if f.rule == "GEN-011")
@@ -304,7 +320,12 @@ class SettingsAuditTest(unittest.TestCase):
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (
             200,
-            {"required_status_checks": {"strict": False, "checks": [{"context": DEFAULT_GATE_CHECK_NAME, "app_id": -1}]}},
+            {
+                "required_status_checks": {
+                    "strict": False,
+                    "checks": [{"context": DEFAULT_GATE_CHECK_NAME, "app_id": -1}],
+                }
+            },
         )
         report = self._run(table)
         self.assertEqual([], [f for f in report.findings if f.rule == "GEN-011"])
@@ -338,7 +359,8 @@ class SettingsAuditTest(unittest.TestCase):
     def test_exit_code_convention_violation_present(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/actions/permissions/workflow"] = (
-            200, {"default_workflow_permissions": "write"}
+            200,
+            {"default_workflow_permissions": "write"},
         )
         report = self._run(table)
         self.assertTrue(any(f.status == Status.VIOLATION for f in report.findings))
@@ -439,7 +461,8 @@ class SettingsAuditTest(unittest.TestCase):
 
         table = _clean_table()
         table[f"{API}/repos/{self.SOLDR_REPO}/commits/{self.SOLDR_SHA}"] = (
-            200, {"commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}}
+            200,
+            {"commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}},
         )
         table[f"{API}/repos/{self.SOLDR_REPO}/releases"] = (
             200,
@@ -470,7 +493,8 @@ class SettingsAuditTest(unittest.TestCase):
 
         table = _clean_table()
         table[f"{API}/repos/{self.SOLDR_REPO}/commits/{self.SOLDR_SHA}"] = (
-            200, {"commit": {"committer": {"date": "2026-09-01T00:00:00Z"}}}
+            200,
+            {"commit": {"committer": {"date": "2026-09-01T00:00:00Z"}}},
         )
         table[f"{API}/repos/{self.SOLDR_REPO}/releases"] = (
             200,
@@ -498,7 +522,8 @@ class SettingsAuditTest(unittest.TestCase):
 
         table = _clean_table()
         table[f"{API}/repos/{self.SOLDR_REPO}/commits/{self.SOLDR_SHA}"] = (
-            200, {"commit": {"committer": {"date": "2025-12-01T00:00:00Z"}}}
+            200,
+            {"commit": {"committer": {"date": "2025-12-01T00:00:00Z"}}},
         )
         releases = [
             {
@@ -527,7 +552,8 @@ class SettingsAuditTest(unittest.TestCase):
 
         table = _clean_table()
         table[f"{API}/repos/{self.SOLDR_REPO}/commits/{self.SOLDR_SHA}"] = (
-            200, {"commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}}
+            200,
+            {"commit": {"committer": {"date": "2026-01-01T00:00:00Z"}}},
         )
         releases = [
             {
@@ -637,36 +663,28 @@ class Gen022LiveTest(unittest.TestCase):
     def test_unreadable_owner_type_keeps_violation(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}"] = (403, {"message": "Forbidden"})
-        report = run_audit(
-            load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG
-        )
+        report = run_audit(load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG)
         f = next(f for f in report.findings if f.rule == "GEN-022")
         self.assertEqual(Status.VIOLATION, f.status)
 
     def test_queue_without_any_required_check_is_needs_review(self) -> None:
         table = _queued_table()
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (404, {"message": "Branch not protected"})
-        report = run_audit(
-            load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG
-        )
+        report = run_audit(load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG)
         f = next(f for f in report.findings if f.rule == "GEN-022")
         self.assertEqual(Status.NEEDS_REVIEW, f.status)
 
     def test_disabled_queue_ruleset_is_violation(self) -> None:
         table = _queued_table()
         table[f"{API}/repos/{REPO_SLUG}/rulesets/900"] = (200, {**_QUEUE_RULESET, "enforcement": "disabled"})
-        report = run_audit(
-            load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG
-        )
+        report = run_audit(load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG)
         f = next(f for f in report.findings if f.rule == "GEN-022")
         self.assertEqual(Status.VIOLATION, f.status)
 
     def test_forbidden_rulesets_is_needs_review_never_pass(self) -> None:
         table = _clean_table()
         table[f"{API}/repos/{REPO_SLUG}/rulesets"] = (403, {"message": "Forbidden"})
-        report = run_audit(
-            load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG
-        )
+        report = run_audit(load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG)
         f = next(f for f in report.findings if f.rule == "GEN-022")
         self.assertEqual(Status.NEEDS_REVIEW, f.status)
 
@@ -721,9 +739,7 @@ class Gen022LiveTest(unittest.TestCase):
     def test_excessive_build_depth_reported_alongside_missing_required_checks(self) -> None:
         table = self._queue_with_build_depth(5, 5)
         table[f"{API}/repos/{REPO_SLUG}/branches/main/protection"] = (404, {"message": "Branch not protected"})
-        report = run_audit(
-            load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG
-        )
+        report = run_audit(load_ci_toml(REPO).ci, fetch_status=_fetch_status_from(table), token=TOKEN, repo=REPO_SLUG)
         gen_022 = [f for f in report.findings if f.rule == "GEN-022"]
         self.assertEqual(
             {Status.NEEDS_REVIEW, Status.VIOLATION},

@@ -122,12 +122,14 @@ class PythonToolchainCargoExtraTest(unittest.TestCase):
             self.assertEqual([], list(commands(root / "Cargo.toml")))
 
     def test_gate_020_passes_when_python_lint_is_wired_via_cargo_toml_extras(self) -> None:
-        tmp = _git_repo({
-            "app.py": "x = 1\n",
-            "pyproject.toml": PYPROJECT_STANDARD,
-            "Cargo.toml": CARGO_WITH_SOLDR_EXTRAS,
-            "ci-attestations.yml": ATTESTATIONS_STANDARD,
-        })
+        tmp = _git_repo(
+            {
+                "app.py": "x = 1\n",
+                "pyproject.toml": PYPROJECT_STANDARD,
+                "Cargo.toml": CARGO_WITH_SOLDR_EXTRAS,
+                "ci-attestations.yml": ATTESTATIONS_STANDARD,
+            }
+        )
         self.addCleanup(tmp.cleanup)
         self.assertEqual([], check_gate_020(Path(tmp.name)))
 
@@ -136,12 +138,14 @@ class PythonToolchainCargoExtraTest(unittest.TestCase):
             '["uv", "run", "--no-project", "basedpyright"],',
             '["uv", "run", "--no-project", "basedpyright"],\n  ["uv", "run", "--no-project", "mypy", "."],',
         )
-        tmp = _git_repo({
-            "app.py": "x = 1\n",
-            "pyproject.toml": PYPROJECT_STANDARD,
-            "Cargo.toml": cargo,
-            "ci-attestations.yml": ATTESTATIONS_STANDARD,
-        })
+        tmp = _git_repo(
+            {
+                "app.py": "x = 1\n",
+                "pyproject.toml": PYPROJECT_STANDARD,
+                "Cargo.toml": cargo,
+                "ci-attestations.yml": ATTESTATIONS_STANDARD,
+            }
+        )
         self.addCleanup(tmp.cleanup)
         messages = " ".join(f.message for f in check_gate_020(Path(tmp.name)))
         self.assertIn("primary Python lint uses mypy", messages)
@@ -283,12 +287,14 @@ class Gen004SoldrLintTest(unittest.TestCase):
               - run: soldr lint --check
         """
         for cargo in (CARGO_WITH_SOLDR_EXTRAS, CARGO_WITH_STRING_EXTRAS):
-            with _Repo({
-                ".github/workflows/ci.yml": wf,
-                "Cargo.toml": cargo,
-                "pyproject.toml": PYPROJECT_STANDARD,
-                "app.py": "x = 1\n",
-            }) as root:
+            with _Repo(
+                {
+                    ".github/workflows/ci.yml": wf,
+                    "Cargo.toml": cargo,
+                    "pyproject.toml": PYPROJECT_STANDARD,
+                    "app.py": "x = 1\n",
+                }
+            ) as root:
                 self.assertEqual([], check_gen_004(root))
 
     def test_cargo_extras_not_credited_unless_workflow_runs_soldr_lint(self) -> None:
@@ -300,12 +306,14 @@ class Gen004SoldrLintTest(unittest.TestCase):
             steps:
               - run: echo nothing
         """
-        with _Repo({
-            ".github/workflows/ci.yml": wf,
-            "Cargo.toml": CARGO_WITH_SOLDR_EXTRAS,
-            "pyproject.toml": PYPROJECT_STANDARD,
-            "app.py": "x = 1\n",
-        }) as root:
+        with _Repo(
+            {
+                ".github/workflows/ci.yml": wf,
+                "Cargo.toml": CARGO_WITH_SOLDR_EXTRAS,
+                "pyproject.toml": PYPROJECT_STANDARD,
+                "app.py": "x = 1\n",
+            }
+        ) as root:
             findings = check_gen_004(root)
             self.assertEqual(["GEN-004"], [f.rule for f in findings])
             self.assertEqual([Status.VIOLATION], [f.status for f in findings])
@@ -323,12 +331,14 @@ class Gen004SoldrLintTest(unittest.TestCase):
             steps:
               - run: soldr lint
         """
-        with _Repo({
-            ".github/workflows/ci.yml": wf,
-            "Cargo.toml": cargo,
-            "pyproject.toml": PYPROJECT_STANDARD,
-            "app.py": "x = 1\n",
-        }) as root:
+        with _Repo(
+            {
+                ".github/workflows/ci.yml": wf,
+                "Cargo.toml": cargo,
+                "pyproject.toml": PYPROJECT_STANDARD,
+                "app.py": "x = 1\n",
+            }
+        ) as root:
             findings = check_gen_004(root)
             self.assertEqual(["GEN-004"], [f.rule for f in findings])
             self.assertIn("flake8", findings[0].message)
@@ -450,13 +460,15 @@ class EndToEnd598AcceptanceTest(unittest.TestCase):
             steps:
               - run: soldr lint --check
         """
-        tmp = _git_repo({
-            ".github/workflows/ci.yml": wf,
-            "Cargo.toml": CARGO_WITH_SOLDR_EXTRAS,
-            "pyproject.toml": PYPROJECT_STANDARD,
-            "ci-attestations.yml": ATTESTATIONS_STANDARD,
-            "app.py": "x = 1\n",
-        })
+        tmp = _git_repo(
+            {
+                ".github/workflows/ci.yml": wf,
+                "Cargo.toml": CARGO_WITH_SOLDR_EXTRAS,
+                "pyproject.toml": PYPROJECT_STANDARD,
+                "ci-attestations.yml": ATTESTATIONS_STANDARD,
+                "app.py": "x = 1\n",
+            }
+        )
         self.addCleanup(tmp.cleanup)
         repo = Path(tmp.name)
         self.assertEqual([], check_rust_002(repo))

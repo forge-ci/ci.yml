@@ -3,13 +3,14 @@
 import copy
 import unittest
 from unittest.mock import patch
-from ci_lint.tests import test_gate_trust as fixtures
-from ci_lint.tests.helpers import requires_yaml_tooling
+
 from ci_lint.attestations import make
 from ci_lint.gate_trust import TrustInput, decide
+from ci_lint.hosted_attestations import verified_jobs
 from ci_lint.local_gate_cli import _job_decisions
 from ci_lint.runtime.gate import compute_gate
-from ci_lint.hosted_attestations import verified_jobs
+from ci_lint.tests import test_gate_trust as fixtures
+from ci_lint.tests.helpers import requires_yaml_tooling
 
 
 @requires_yaml_tooling
@@ -23,8 +24,9 @@ class AttestedGateTest(unittest.TestCase):
         self.base = self.fixture.commit("definition", {"ci-attestations.yml": definition}, lanes=None)
         self.fixture.commit("feature", {"src.txt": "two\n"})
         tree = fixtures._git(self.repo, "rev-parse", "HEAD^{tree}")
-        trailer = make("rust/all/lint", tree=tree, parents=(self.base,), lane="lint", key="k",
-                       via="run", secs=1).trailer()
+        trailer = make(
+            "rust/all/lint", tree=tree, parents=(self.base,), lane="lint", key="k", via="run", secs=1
+        ).trailer()
         message = fixtures._git(self.repo, "log", "-1", "--format=%B")
         fixtures._git(self.repo, "commit", "-q", "--amend", "-m", message + "\n" + trailer)
         self.head = fixtures._git(self.repo, "rev-parse", "HEAD")
@@ -41,13 +43,17 @@ class AttestedGateTest(unittest.TestCase):
         self.assertTrue(report.ok, report.findings)
 
     def payload(self):
-        return {"pull_request": {"head": {"sha": self.head, "repo": {"full_name": "o/r"}},
-                                 "base": {"sha": self.base, "repo": {"full_name": "o/r"}},
-                                 "author_association": "OWNER", "labels": []}}
+        return {
+            "pull_request": {
+                "head": {"sha": self.head, "repo": {"full_name": "o/r"}},
+                "base": {"sha": self.base, "repo": {"full_name": "o/r"}},
+                "author_association": "OWNER",
+                "labels": [],
+            }
+        }
 
     def needs(self):
-        return {"verify": {"result": "success", "outputs": {"skip_lint": "true"}},
-                "lint": {"result": "skipped"}}
+        return {"verify": {"result": "success", "outputs": {"skip_lint": "true"}}, "lint": {"result": "skipped"}}
 
     def test_verifier_outputs_cannot_replace_the_original_proof(self):
         for alteration in (
@@ -70,12 +76,17 @@ class AttestedGateTest(unittest.TestCase):
                 self.assertFalse(report.ok)
 
     def test_push_dispatch_local_replay_and_other_workflow_never_credit_a_skip(self):
-        for workflow, event, local in (("ci.yml", "push", False), ("ci.yml", "workflow_dispatch", False),
-                                       ("ci.yml", "pull_request", True), ("other.yml", "pull_request", False),
-                                       ("../ci.yml", "pull_request", False)):
+        for workflow, event, local in (
+            ("ci.yml", "push", False),
+            ("ci.yml", "workflow_dispatch", False),
+            ("ci.yml", "pull_request", True),
+            ("other.yml", "pull_request", False),
+            ("../ci.yml", "pull_request", False),
+        ):
             with self.subTest(workflow=workflow, event=event, local=local):
-                jobs = verified_jobs(self.repo, workflow, self.payload(), event=event,
-                                     needs=self.needs(), local_replay=local)
+                jobs = verified_jobs(
+                    self.repo, workflow, self.payload(), event=event, needs=self.needs(), local_replay=local
+                )
                 self.assertEqual(jobs, ())
 
     def test_a_failed_missing_or_running_job_cannot_be_overridden(self):
@@ -84,8 +95,9 @@ class AttestedGateTest(unittest.TestCase):
         for needs in ({"lint": {"result": "failure"}}, {"lint": {"result": "running"}}, {}):
             with self.subTest(needs=needs):
                 self.assertFalse(compute_gate({"required_jobs": ["lint"]}, needs, attested_jobs=jobs).ok)
-        self.assertFalse(compute_gate({"required_jobs": ["lint"], "mergeable": False},
-                                      self.needs(), attested_jobs=jobs).ok)
+        self.assertFalse(
+            compute_gate({"required_jobs": ["lint"], "mergeable": False}, self.needs(), attested_jobs=jobs).ok
+        )
 
     def test_original_attestation_expiry_is_rechecked_by_the_aggregator(self):
         with patch("ci_lint.attestations.time.time", return_value=10**12):
@@ -97,13 +109,25 @@ class AttestedGateTest(unittest.TestCase):
         import io
         import json
         import os
+
         from ci_lint.cli import main
-        for name, raw in (("plan", {"required_jobs": ["lint"]}), ("needs", self.needs()),
-                          ("event", self.payload())):
+
+        for name, raw in (("plan", {"required_jobs": ["lint"]}), ("needs", self.needs()), ("event", self.payload())):
             (self.repo / (name + ".json")).write_text(json.dumps(raw))
-        argv = ["gate", "--repo", str(self.repo), "--plan", str(self.repo / "plan.json"),
-                "--needs", str(self.repo / "needs.json"), "--event", str(self.repo / "event.json"),
-                "--attested-workflow", "ci.yml", "--json"]
+        argv = [
+            "gate",
+            "--repo",
+            str(self.repo),
+            "--plan",
+            str(self.repo / "plan.json"),
+            "--needs",
+            str(self.repo / "needs.json"),
+            "--event",
+            str(self.repo / "event.json"),
+            "--attested-workflow",
+            "ci.yml",
+            "--json",
+        ]
         for event, expected in (("pull_request", 0), ("push", 1)):
             with patch.dict(os.environ, {"GITHUB_EVENT_NAME": event, "ACT": "false"}):
                 output = io.StringIO()
@@ -117,7 +141,9 @@ class AttestedGateTest(unittest.TestCase):
         import io
         import json
         import os
+
         from ci_lint.cli import main
+
         text = (self.repo / "local-gate.toml").read_text()
         # The trusted base requires a local gate, while the unproved head
         # changes only the head's requirement to shadow.
@@ -134,13 +160,16 @@ class AttestedGateTest(unittest.TestCase):
                 payload["pull_request"]["base"]["sha"] = base
                 event_path = self.repo / ".git" / "test-event.json"
                 event_path.write_text(json.dumps(payload))
-                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request",
-                                            "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}):
+                with patch.dict(
+                    os.environ,
+                    {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"},
+                ):
                     output = io.StringIO()
                     err = io.StringIO()
                     with contextlib.redirect_stdout(output), contextlib.redirect_stderr(err):
-                        code = main(["local-gate", "verify", "--repo", str(self.repo), "--trust",
-                                     "--author", "developer"])
+                        code = main(
+                            ["local-gate", "verify", "--repo", str(self.repo), "--trust", "--author", "developer"]
+                        )
                 # Base policy still governs (head cannot flip to shadow or exempt itself),
                 # while deprecated mode = enforce falls through to CI with exit 0 and skips nothing (#597).
                 self.assertEqual(code, 0, output.getvalue())
@@ -155,9 +184,10 @@ class AttestedGateTest(unittest.TestCase):
         import io
         import json
         import os
+
         from ci_lint.cli import main
-        text = (self.repo / "local-gate.toml").read_text().replace(
-            "[gate]\n", '[gate]\nmode = "shadow"\n', 1)
+
+        text = (self.repo / "local-gate.toml").read_text().replace("[gate]\n", '[gate]\nmode = "shadow"\n', 1)
         head = self.fixture.commit("unproved shadow", {"local-gate.toml": text}, lanes=None)
         for base in (None, "a" * 40):
             with self.subTest(base=base):
@@ -166,8 +196,10 @@ class AttestedGateTest(unittest.TestCase):
                 payload["pull_request"]["base"]["sha"] = base
                 event_path = self.repo / ".git" / "test-event.json"
                 event_path.write_text(json.dumps(payload))
-                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request",
-                                            "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}):
+                with patch.dict(
+                    os.environ,
+                    {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"},
+                ):
                     with contextlib.redirect_stdout(io.StringIO()):
                         code = main(["local-gate", "verify", "--repo", str(self.repo), "--trust"])
                 self.assertEqual(code, 2)
@@ -177,9 +209,10 @@ class AttestedGateTest(unittest.TestCase):
         import io
         import json
         import os
+
         from ci_lint.cli import main
-        text = (self.repo / "local-gate.toml").read_text().replace(
-            "[gate]\n", '[gate]\nmode = "shadow"\n', 1)
+
+        text = (self.repo / "local-gate.toml").read_text().replace("[gate]\n", '[gate]\nmode = "shadow"\n', 1)
         fixtures._git(self.repo, "rm", "-q", "local-gate.toml", "ci-attestations.yml")
         base = self.fixture.commit("before enrollment", {}, lanes=None)
         head = self.fixture.commit("initial enrollment", {"local-gate.toml": text}, lanes=None)
@@ -188,8 +221,9 @@ class AttestedGateTest(unittest.TestCase):
         payload["pull_request"]["base"]["sha"] = base
         event_path = self.repo / ".git" / "test-event.json"
         event_path.write_text(json.dumps(payload))
-        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request",
-                                    "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}):
+        with patch.dict(
+            os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}
+        ):
             output = io.StringIO()
             with contextlib.redirect_stdout(output):
                 code = main(["local-gate", "verify", "--repo", str(self.repo), "--trust"])
@@ -201,27 +235,36 @@ class AttestedGateTest(unittest.TestCase):
         import io
         import json
         import os
+
         from ci_lint.cli import main
         from ci_lint.local_gate import _git
-        text = (self.repo / "local-gate.toml").read_text().replace(
-            "[gate]\n", '[gate]\nmode = "shadow"\n', 1)
+
+        text = (self.repo / "local-gate.toml").read_text().replace("[gate]\n", '[gate]\nmode = "shadow"\n', 1)
         head = self.fixture.commit("unproved shadow", {"local-gate.toml": text}, lanes=None)
         missing = "a" * 40
-        blob_tree = _git(self.repo, "mktree", "--missing",
-                         stdin=f"100644 blob {missing}\tlocal-gate.toml\n").strip()
+        blob_tree = _git(self.repo, "mktree", "--missing", stdin=f"100644 blob {missing}\tlocal-gate.toml\n").strip()
         for tree in (missing, blob_tree):
             with self.subTest(tree=tree):
-                base = _git(self.repo, "hash-object", "-w", "-t", "commit", "--stdin",
-                            stdin=f"tree {tree}\nauthor Test <test@example.com> 1 +0000\n"
-                                  "committer Test <test@example.com> 1 +0000\n\nunreadable policy\n").strip()
+                base = _git(
+                    self.repo,
+                    "hash-object",
+                    "-w",
+                    "-t",
+                    "commit",
+                    "--stdin",
+                    stdin=f"tree {tree}\nauthor Test <test@example.com> 1 +0000\n"
+                    "committer Test <test@example.com> 1 +0000\n\nunreadable policy\n",
+                ).strip()
                 _git(self.repo, "cat-file", "-e", f"{base}^{{commit}}")
                 payload = self.payload()
                 payload["pull_request"]["head"]["sha"] = head
                 payload["pull_request"]["base"]["sha"] = base
                 event_path = self.repo / ".git" / "test-event.json"
                 event_path.write_text(json.dumps(payload))
-                with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request",
-                                            "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}):
+                with patch.dict(
+                    os.environ,
+                    {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"},
+                ):
                     with contextlib.redirect_stdout(io.StringIO()):
                         code = main(["local-gate", "verify", "--repo", str(self.repo), "--trust"])
                 self.assertEqual(code, 2)
@@ -231,23 +274,34 @@ class AttestedGateTest(unittest.TestCase):
         import io
         import json
         import os
+
         from ci_lint.cli import main
-        text = (self.repo / "local-gate.toml").read_text().replace(
-            "[gate]\n", '[gate]\nmode = "shadow"\n', 1)
+
+        text = (self.repo / "local-gate.toml").read_text().replace("[gate]\n", '[gate]\nmode = "shadow"\n', 1)
         fixtures._git(self.repo, "rm", "-q", "local-gate.toml")
-        base = self.fixture.commit("malformed base policy", {
-            "ci.toml": '[local.gate]\nmode = "enforce"\ninvalid = [\n',
-        }, lanes=None)
-        head = self.fixture.commit("unproved shadow", {
-            "ci.toml": "", "local-gate.toml": text,
-        }, lanes=None)
+        base = self.fixture.commit(
+            "malformed base policy",
+            {
+                "ci.toml": '[local.gate]\nmode = "enforce"\ninvalid = [\n',
+            },
+            lanes=None,
+        )
+        head = self.fixture.commit(
+            "unproved shadow",
+            {
+                "ci.toml": "",
+                "local-gate.toml": text,
+            },
+            lanes=None,
+        )
         payload = self.payload()
         payload["pull_request"]["head"]["sha"] = head
         payload["pull_request"]["base"]["sha"] = base
         event_path = self.repo / ".git" / "test-event.json"
         event_path.write_text(json.dumps(payload))
-        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "pull_request",
-                                    "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}):
+        with patch.dict(
+            os.environ, {"GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event_path), "ACT": "false"}
+        ):
             with contextlib.redirect_stdout(io.StringIO()):
                 code = main(["local-gate", "verify", "--repo", str(self.repo), "--trust"])
         self.assertEqual(code, 2)

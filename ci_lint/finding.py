@@ -56,11 +56,7 @@ class Finding:
             Status.APPROVED_EXCEPTION: "APPROVED EXCEPTION",
             Status.NEEDS_REVIEW: "NEEDS REVIEW",
         }[self.status]
-        return (
-            f"[{self.rule}] {tag} {self.location()}\n"
-            f"    what:  {self.message}\n"
-            f"    fix:   {self.fix}"
-        )
+        return f"[{self.rule}] {tag} {self.location()}\n    what:  {self.message}\n    fix:   {self.fix}"
 
 
 @dataclass(frozen=True)

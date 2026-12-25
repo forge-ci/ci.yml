@@ -138,9 +138,7 @@ def check_ct_006(ci: CiToml, repo_root: Path) -> list[Finding]:
             Finding(
                 rule="CT-006",
                 path="Cargo.toml",
-                message="[platforms] targets differ from [workspace.metadata.soldr].targets ("
-                + "; ".join(parts)
-                + ")",
+                message="[platforms] targets differ from [workspace.metadata.soldr].targets (" + "; ".join(parts) + ")",
                 fix="make ci.toml's [platforms].*.target set and Cargo.toml's "
                 "[workspace.metadata.soldr].targets set identical",
             )

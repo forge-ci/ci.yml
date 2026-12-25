@@ -55,11 +55,11 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint.finding import Finding, Status
+from ci_lint.input_audit import check_gate_022
+from ci_lint.mini_yaml import MiniYamlError, parse
 from ci_lint.python_attestation import check_gate_020
 from ci_lint.shell_lint import check_gate_021
-from ci_lint.input_audit import check_gate_022
-from ci_lint.finding import Finding, Status
-from ci_lint.mini_yaml import MiniYamlError, parse
 
 RULE_PUSH = "GATE-014"
 RULE_LINT_FIRST = "GATE-017"
@@ -71,10 +71,27 @@ LOCAL_GATE = "local-gate.toml"
 THIN_LINES = 25
 LINT_CHECKS = frozenset({"fmt", "lint", "clippy", "dylint", "types", "check", "static"})
 # A check whose name has one of these `-`/`_` words is a test: CI runs it (GATE-019).
-TEST_WORDS = frozenset({
-    "test", "tests", "unit", "nextest", "doctest", "doctests", "wine", "vm", "winvm", "replay",
-    "replays", "e2e", "integration", "run", "tier2", "tier3", "smoke",
-})
+TEST_WORDS = frozenset(
+    {
+        "test",
+        "tests",
+        "unit",
+        "nextest",
+        "doctest",
+        "doctests",
+        "wine",
+        "vm",
+        "winvm",
+        "replay",
+        "replays",
+        "e2e",
+        "integration",
+        "run",
+        "tier2",
+        "tier3",
+        "smoke",
+    }
+)
 LOCAL_FIDELITIES = frozenset({"vm", "emulation"})
 DELEGATE = 'os.execvp("prooft", ["prooft", "--push", *sys.argv[1:]])'
 FIX_DELEGATE = (
@@ -127,8 +144,9 @@ def _code_lines(text: str) -> list[CodeLine]:
     return lines
 
 
-def _finding(rule: str, message: str, fix: str, line: int | None = None,
-             status: Status = Status.VIOLATION, path: str = PUSH) -> Finding:
+def _finding(
+    rule: str, message: str, fix: str, line: int | None = None, status: Status = Status.VIOLATION, path: str = PUSH
+) -> Finding:
     return Finding(rule=rule, path=path, line=line, message=message, fix=fix, status=status)
 
 
@@ -149,18 +167,32 @@ def check_gate_014(repo_root: Path) -> list[Finding]:
         number, line = c.number, c.text
         match = _PUBLISH.search(" ".join(_ARGV_PUNCT.sub(" ", line).split()))
         if match:
-            findings.append(_finding(
-                RULE_PUSH, f"`./push` runs `{match.group(0)}` itself instead of leaving publishing to `prooft --push`",
-                FIX_DELEGATE, number))
+            findings.append(
+                _finding(
+                    RULE_PUSH,
+                    f"`./push` runs `{match.group(0)}` itself instead of leaving publishing to `prooft --push`",
+                    FIX_DELEGATE,
+                    number,
+                )
+            )
         if "--no-lint" in line:
-            findings.append(_finding(
-                RULE_PUSH, "`./push` skips lint (`--no-lint`); lint is the first stage of every push",
-                "drop `--no-lint`; a contributor who must skip lint runs `prooft --no-lint` by hand (discouraged)",
-                number))
+            findings.append(
+                _finding(
+                    RULE_PUSH,
+                    "`./push` skips lint (`--no-lint`); lint is the first stage of every push",
+                    "drop `--no-lint`; a contributor who must skip lint runs `prooft --no-lint` by hand (discouraged)",
+                    number,
+                )
+            )
     if len(code) > THIN_LINES and not findings:
-        findings.append(_finding(
-            RULE_PUSH, f"`./push` has {len(code)} lines of code; a delegation to `prooft --push` needs a few",
-            FIX_DELEGATE, status=Status.NEEDS_REVIEW))
+        findings.append(
+            _finding(
+                RULE_PUSH,
+                f"`./push` has {len(code)} lines of code; a delegation to `prooft --push` needs a few",
+                FIX_DELEGATE,
+                status=Status.NEEDS_REVIEW,
+            )
+        )
     return findings
 
 
@@ -168,8 +200,11 @@ def _lane_checks(gates: object, lane: str) -> list[str]:
     """The check names (last path segment) of every gate `lane` proves."""
     if not isinstance(gates, dict):
         return []
-    return [str(path).rsplit("/", 1)[-1] for path, body in gates.items()
-            if isinstance(body, dict) and body.get("lane") == lane]
+    return [
+        str(path).rsplit("/", 1)[-1]
+        for path, body in gates.items()
+        if isinstance(body, dict) and body.get("lane") == lane
+    ]
 
 
 def runnable_lint_lanes(doc: object) -> list[str]:
@@ -179,7 +214,7 @@ def runnable_lint_lanes(doc: object) -> list[str]:
         return []
     lanes = doc.get("lanes")
     found: list[str] = []
-    for lane, spec in (lanes.items() if isinstance(lanes, dict) else ()):
+    for lane, spec in lanes.items() if isinstance(lanes, dict) else ():
         if not isinstance(spec, dict) or "run" not in spec:
             continue
         stage = spec.get("stage")
@@ -196,16 +231,36 @@ def check_gate_017(repo_root: Path) -> list[Finding]:
         return []
     path = repo_root / DEFINITION
     if not path.is_file():
-        return [_finding(RULE_LINT_FIRST, "`./push` exists but there is no ci-attestations.yml to name its lint lane",
-                         FIX_LINT_LANE, path=DEFINITION)]
+        return [
+            _finding(
+                RULE_LINT_FIRST,
+                "`./push` exists but there is no ci-attestations.yml to name its lint lane",
+                FIX_LINT_LANE,
+                path=DEFINITION,
+            )
+        ]
     try:
         doc = parse(path.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, MiniYamlError) as exc:
-        return [_finding(RULE_LINT_FIRST, f"ci-attestations.yml is unreadable ({exc})", FIX_LINT_LANE,
-                         status=Status.NEEDS_REVIEW, path=DEFINITION)]
+        return [
+            _finding(
+                RULE_LINT_FIRST,
+                f"ci-attestations.yml is unreadable ({exc})",
+                FIX_LINT_LANE,
+                status=Status.NEEDS_REVIEW,
+                path=DEFINITION,
+            )
+        ]
     if not runnable_lint_lanes(doc):
-        return [_finding(RULE_LINT_FIRST, "ci-attestations.yml declares no runnable lint lane, so `prooft` cannot "
-                         "lint first and `prooft check-build` refuses every build", FIX_LINT_LANE, path=DEFINITION)]
+        return [
+            _finding(
+                RULE_LINT_FIRST,
+                "ci-attestations.yml declares no runnable lint lane, so `prooft` cannot "
+                "lint first and `prooft check-build` refuses every build",
+                FIX_LINT_LANE,
+                path=DEFINITION,
+            )
+        ]
     return []
 
 
@@ -226,23 +281,36 @@ def _push_passes_test(repo_root: Path) -> list[Finding]:
         code = _code_lines((repo_root / PUSH).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
         return []
-    return [_finding(RULE_TESTS_REMOTE, "`./push` passes `--test`; tests run in CI, not on the pushing host",
-                     "drop `--test` from `./push`", c.number)
-            for c in code if _PASSES_TEST.search(c.text)]
+    return [
+        _finding(
+            RULE_TESTS_REMOTE,
+            "`./push` passes `--test`; tests run in CI, not on the pushing host",
+            "drop `--test` from `./push`",
+            c.number,
+        )
+        for c in code
+        if _PASSES_TEST.search(c.text)
+    ]
 
 
 def _test_stage_lanes(doc: dict) -> list[Finding]:
     lanes = doc.get("lanes")
-    return [_finding(RULE_TESTS_REMOTE, f"prooft lane '{lane}' is `stage: test`; the push attests lint only",
-                     FIX_TESTS_REMOTE, path=DEFINITION)
-            for lane, spec in (lanes.items() if isinstance(lanes, dict) else ())
-            if isinstance(spec, dict) and spec.get("stage") == "test"]
+    return [
+        _finding(
+            RULE_TESTS_REMOTE,
+            f"prooft lane '{lane}' is `stage: test`; the push attests lint only",
+            FIX_TESTS_REMOTE,
+            path=DEFINITION,
+        )
+        for lane, spec in (lanes.items() if isinstance(lanes, dict) else ())
+        if isinstance(spec, dict) and spec.get("stage") == "test"
+    ]
 
 
 def _local_test_gates(doc: dict) -> list[Finding]:
     gates = doc.get("gates")
     findings: list[Finding] = []
-    for gate, body in (gates.items() if isinstance(gates, dict) else ()):
+    for gate, body in gates.items() if isinstance(gates, dict) else ():
         if not isinstance(body, dict) or "lane" not in body:
             continue
         check = str(gate).rsplit("/", 1)[-1]
@@ -250,9 +318,14 @@ def _local_test_gates(doc: dict) -> list[Finding]:
         if not (is_test_check(check) or fidelity in LOCAL_FIDELITIES):
             continue
         why = f"fidelity {fidelity}" if fidelity in LOCAL_FIDELITIES else f"check `{check}`"
-        findings.append(_finding(
-            RULE_TESTS_REMOTE, f"test-class gate '{gate}' ({why}) is attested by local lane "
-            f"'{body.get('lane')}'; CI must run it", FIX_TESTS_REMOTE, path=DEFINITION))
+        findings.append(
+            _finding(
+                RULE_TESTS_REMOTE,
+                f"test-class gate '{gate}' ({why}) is attested by local lane '{body.get('lane')}'; CI must run it",
+                FIX_TESTS_REMOTE,
+                path=DEFINITION,
+            )
+        )
     return findings
 
 
@@ -269,8 +342,11 @@ def _ci_toml_targets(repo_root: Path) -> list[str]:
     except (OSError, UnicodeDecodeError, tomllib.TOMLDecodeError):
         return []
     platforms = data.get("platforms")
-    targets = [str(spec["target"]) for spec in (platforms.values() if isinstance(platforms, dict) else ())
-               if isinstance(spec, dict) and spec.get("target")]
+    targets = [
+        str(spec["target"])
+        for spec in (platforms.values() if isinstance(platforms, dict) else ())
+        if isinstance(spec, dict) and spec.get("target")
+    ]
     return list(dict.fromkeys(targets))
 
 
@@ -328,14 +404,21 @@ def _missing_target_lint(repo_root: Path, doc: dict) -> list[Finding]:
     for target in targets:
         if soldr_all_lint and (not soldr_targets or target in soldr_targets):
             continue
-        missing = [c for c in ("clippy", "dylint")
-                   if f"rust/{target}/{c}" not in local and f"rust/all/{c}" not in local]
+        missing = [
+            c for c in ("clippy", "dylint") if f"rust/{target}/{c}" not in local and f"rust/all/{c}" not in local
+        ]
         if missing:
             source = "ci.toml" if target in ci_targets else "Cargo.toml"
-            findings.append(_finding(
-                RULE_TESTS_REMOTE, f"{source} target `{target}` has no locally attested "
-                f"{' or '.join(missing)} gate; the push lints every shipped target", FIX_ALL_TARGETS,
-                status=Status.NEEDS_REVIEW, path=DEFINITION))
+            findings.append(
+                _finding(
+                    RULE_TESTS_REMOTE,
+                    f"{source} target `{target}` has no locally attested "
+                    f"{' or '.join(missing)} gate; the push lints every shipped target",
+                    FIX_ALL_TARGETS,
+                    status=Status.NEEDS_REVIEW,
+                    path=DEFINITION,
+                )
+            )
     return findings
 
 
@@ -354,4 +437,11 @@ def check_gate_019(repo_root: Path) -> list[Finding]:
 
 
 def check_push_prooft(repo_root: Path) -> list[Finding]:
-    return [*check_gate_014(repo_root), *check_gate_017(repo_root), *check_gate_019(repo_root), *check_gate_020(repo_root), *check_gate_021(repo_root), *check_gate_022(repo_root)]
+    return [
+        *check_gate_014(repo_root),
+        *check_gate_017(repo_root),
+        *check_gate_019(repo_root),
+        *check_gate_020(repo_root),
+        *check_gate_021(repo_root),
+        *check_gate_022(repo_root),
+    ]

@@ -282,9 +282,7 @@ def _reuse_doc_jobs(raw_jobs: JsonValue) -> tuple[DefaultBranchReuseJob, ...] | 
         if not isinstance(name, str) or not name:
             continue
         job_id = raw.get("job_id")
-        jobs.append(
-            DefaultBranchReuseJob(name=name, job_id=job_id if isinstance(job_id, int) else None)
-        )
+        jobs.append(DefaultBranchReuseJob(name=name, job_id=job_id if isinstance(job_id, int) else None))
     return tuple(jobs)
 
 
@@ -357,7 +355,9 @@ def _default_branch_lane_digests(plan: dict[str, JsonValue]) -> tuple[str, ...]:
 
 
 def _default_branch_proving_jobs(
-    job_id: str, plan: dict[str, JsonValue], reuse: DefaultBranchReuse,
+    job_id: str,
+    plan: dict[str, JsonValue],
+    reuse: DefaultBranchReuse,
     workflow_jobs: WorkflowJobNames | None,
 ) -> tuple[DefaultBranchReuseJob, ...]:
     if workflow_jobs is None:
@@ -381,8 +381,13 @@ def _default_branch_proving_jobs(
 
 
 def _verify_default_branch_job(
-    job: DefaultBranchReuseJob, reuse: DefaultBranchReuse, fetch: FetchFn,
-    token: str, repo: str, *, native: bool,
+    job: DefaultBranchReuseJob,
+    reuse: DefaultBranchReuse,
+    fetch: FetchFn,
+    token: str,
+    repo: str,
+    *,
+    native: bool,
 ) -> ReuseVerdict:
     if job.job_id is None:
         return ReuseVerdict(status="needs_review", run_id=reuse.run_id)
@@ -454,22 +459,23 @@ class QueueReuse:
 
 def _queue_skip(job_id: str, result: str, queue: QueueReuse) -> _SkipOutcome | None:
     if any(item.job == job_id and item.skip for item in queue.jobs):
-        return _SkipOutcome(JobStatus(job_id, result, True, queue_reused_from_pr=queue.pr,
-                                      queue_tree=queue.tree), ())
+        return _SkipOutcome(JobStatus(job_id, result, True, queue_reused_from_pr=queue.pr, queue_tree=queue.tree), ())
     if queue.unverifiable is None:
         return None
     return _SkipOutcome(
         JobStatus(job_id, result, False),
-        (Finding(
-            rule="TEST-001",
-            status=Status.NEEDS_REVIEW,
-            path=job_id,
-            message=f"required job '{job_id}' is skipped on a merge_group run, but the queue trust "
-            f"decision could not be re-derived ({queue.unverifiable}) -- treated as needs_review, "
-            "never a silent pass",
-            fix="run 'ci-lint gate' where GITHUB_TOKEN can read the repository and the PR head commit "
-            "is fetched, or re-run the queue entry so the job is not skipped",
-        ),),
+        (
+            Finding(
+                rule="TEST-001",
+                status=Status.NEEDS_REVIEW,
+                path=job_id,
+                message=f"required job '{job_id}' is skipped on a merge_group run, but the queue trust "
+                f"decision could not be re-derived ({queue.unverifiable}) -- treated as needs_review, "
+                "never a silent pass",
+                fix="run 'ci-lint gate' where GITHUB_TOKEN can read the repository and the PR head commit "
+                "is fetched, or re-run the queue entry so the job is not skipped",
+            ),
+        ),
     )
 
 
@@ -554,26 +560,18 @@ def _handle_skipped(
     verdict = _verify_reuse(job_id, plan, reuse, head_sha, fetch, token, repo)
     if verdict.status == "ok":
         return _SkipOutcome(
-            status=JobStatus(
-                job_id=job_id, result="skipped", ok=True, reused_from_run=verdict.run_id
-            ),
+            status=JobStatus(job_id=job_id, result="skipped", ok=True, reused_from_run=verdict.run_id),
             findings=(),
         )
 
     if db_verdict.status == "needs_review":
         return _SkipOutcome(
-            status=JobStatus(
-                job_id=job_id, result="skipped", ok=False, reused_from_run=db_verdict.run_id
-            ),
-            findings=(
-                _unverified_reuse_finding(job_id, db_verdict.run_id, "the default-branch reuse decision"),
-            ),
+            status=JobStatus(job_id=job_id, result="skipped", ok=False, reused_from_run=db_verdict.run_id),
+            findings=(_unverified_reuse_finding(job_id, db_verdict.run_id, "the default-branch reuse decision"),),
         )
     if verdict.status == "needs_review":
         return _SkipOutcome(
-            status=JobStatus(
-                job_id=job_id, result="skipped", ok=False, reused_from_run=verdict.run_id
-            ),
+            status=JobStatus(job_id=job_id, result="skipped", ok=False, reused_from_run=verdict.run_id),
             findings=(_unverified_reuse_finding(job_id, verdict.run_id, "the plan's reuse map"),),
         )
 
@@ -708,13 +706,27 @@ def to_json_dict(report: GateReport) -> dict[str, JsonValue]:
     return {
         "required_jobs": list(report.required_jobs),
         "statuses": [
-            {"job_id": s.job_id, "result": s.result, "ok": s.ok, "reused_from_run": s.reused_from_run, "reused_from_pr": s.reused_from_pr,
-             "locally_attested": s.locally_attested,
-             "queue_reused_from_pr": s.queue_reused_from_pr, "queue_tree": s.queue_tree}
+            {
+                "job_id": s.job_id,
+                "result": s.result,
+                "ok": s.ok,
+                "reused_from_run": s.reused_from_run,
+                "reused_from_pr": s.reused_from_pr,
+                "locally_attested": s.locally_attested,
+                "queue_reused_from_pr": s.queue_reused_from_pr,
+                "queue_tree": s.queue_tree,
+            }
             for s in report.statuses
         ],
         "findings": [
-            {"rule": f.rule, "status": f.status.value, "path": f.path, "line": f.line, "message": f.message, "fix": f.fix}
+            {
+                "rule": f.rule,
+                "status": f.status.value,
+                "path": f.path,
+                "line": f.line,
+                "message": f.message,
+                "fix": f.fix,
+            }
             for f in report.findings
         ],
         "mergeable": report.mergeable,

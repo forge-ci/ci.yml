@@ -142,9 +142,7 @@ def build_history(snapshots: list[Snapshot]) -> HistoryReport:
             obs = seen[prev][key]
             state = "resolved" if key.repo in covered else "unscanned"
             first, last_seen = _streak_start(key, prev, seen, snaps), snaps[prev].date
-        entries.append(
-            HistoryEntry(key.repo, key.rule, key.subject, state, obs.status, first, last_seen, obs.message)
-        )
+        entries.append(HistoryEntry(key.repo, key.rule, key.subject, state, obs.status, first, last_seen, obs.message))
     entries.sort(key=lambda e: (e.repo, e.rule, e.subject))
     return HistoryReport(scans=tuple(f"{s.date} {s.path}" for s in snaps), entries=tuple(entries))
 

@@ -14,7 +14,7 @@ from ci_lint.tests.test_local_gate import TempRepoCase, _git, _repo
 class AttestationPushTest(TempRepoCase):
     def prepare(self, *, attest: bool = True, age: int = 0) -> str:
         _repo(self.tmp, "print('unused fixture command')\n")
-        (self.tmp / "local-gate.toml").write_text('''
+        (self.tmp / "local-gate.toml").write_text("""
 [gate]
 run = ["bosn", "ci", "run", "--wait", "--json"]
 [gate.lanes.rust]
@@ -35,19 +35,27 @@ provider-query = ["bosn", "ci", "runners", "list", "--json"]
 [[gate.replay.jobs]]
 source-job = "ci.yml:rust"
 lanes = ["rust", "cross"]
-''')
-        (self.tmp / "ci-attestations.yml").write_text('''
+""")
+        (self.tmp / "ci-attestations.yml").write_text("""
 version: 1
 gates:
   rust/all/fmt: {lane: rust}
   rust/x86_64-pc-windows-msvc/test: {lane: cross}
-''')
+""")
         _git(self.tmp, "add", "-A")
         _git(self.tmp, "commit", "-q", "-m", "enroll")
         tree = _git(self.tmp, "rev-parse", "HEAD^{tree}")
         parents = tuple(_git(self.tmp, "log", "-1", "--format=%P").split())
-        record = make("rust/all/fmt", tree=tree, parents=parents, lane="rust", key="fixture",
-                      via="run", secs=1, at=int(time.time()) - age)
+        record = make(
+            "rust/all/fmt",
+            tree=tree,
+            parents=parents,
+            lane="rust",
+            key="fixture",
+            via="run",
+            secs=1,
+            at=int(time.time()) - age,
+        )
         return stamp_head(self.tmp, Attestation(tree=tree, secs=1), (record.trailer(),) if attest else ())
 
     def push(self, sha: str) -> int:
@@ -71,14 +79,14 @@ gates:
     def test_malformed_transport_cannot_publish(self) -> None:
         sha = self.prepare()
         message = _git(self.tmp, "log", "-1", "--format=%B", sha)
-        _git(self.tmp, "commit", "-q", "--amend", "-m", message + '\nCi-Attestation: {broken}\n')
+        _git(self.tmp, "commit", "-q", "--amend", "-m", message + "\nCi-Attestation: {broken}\n")
         self.assertEqual(self.push(_git(self.tmp, "rev-parse", "HEAD")), 1)
 
     def test_duplicate_valid_record_cannot_publish(self) -> None:
         sha = self.prepare()
         message = _git(self.tmp, "log", "-1", "--format=%B", sha)
         record = next(line for line in message.splitlines() if line.startswith("Ci-Attestation:"))
-        _git(self.tmp, "commit", "-q", "--amend", "-m", message + '\n' + record + '\n')
+        _git(self.tmp, "commit", "-q", "--amend", "-m", message + "\n" + record + "\n")
         self.assertEqual(self.push(_git(self.tmp, "rev-parse", "HEAD")), 1)
 
     def test_hook_cli_cannot_bypass_outgoing_policy_with_broken_worktree(self) -> None:
@@ -98,8 +106,11 @@ gates:
         self.prepare()
         path = self.tmp / "local-gate.toml"
         text = path.read_text()
-        path.write_text(text.split("[gate.lanes.rust]")[0] + "[gate.replay]"
-                        + text.split("[gate.replay]")[1].replace('lanes = ["rust", "cross"]', ''))
+        path.write_text(
+            text.split("[gate.lanes.rust]")[0]
+            + "[gate.replay]"
+            + text.split("[gate.replay]")[1].replace('lanes = ["rust", "cross"]', "")
+        )
         _git(self.tmp, "add", "local-gate.toml")
         _git(self.tmp, "commit", "-q", "-m", "no lane enrollment")
         sha = stamp_head(self.tmp, Attestation(tree=_git(self.tmp, "rev-parse", "HEAD^{tree}"), secs=1))

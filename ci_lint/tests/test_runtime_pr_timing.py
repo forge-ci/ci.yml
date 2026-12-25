@@ -23,7 +23,15 @@ def rule_ids(findings) -> list[str]:
     return [f.rule for f in findings]
 
 
-def _sample(pr: int, recorded_at: str, *, ordinary: bool = True, queue: float = 30.0, crit: float = 400.0, job_exec: float = 400.0) -> dict:
+def _sample(
+    pr: int,
+    recorded_at: str,
+    *,
+    ordinary: bool = True,
+    queue: float = 30.0,
+    crit: float = 400.0,
+    job_exec: float = 400.0,
+) -> dict:
     return {
         "pr_number": pr,
         "ordinary": ordinary,
@@ -89,9 +97,7 @@ class PrTimingTest(unittest.TestCase):
         self.assertTrue(all(f.status == Status.NEEDS_REVIEW for f in report.findings))
 
     def test_queue_seconds_not_counted_toward_critical_path(self) -> None:
-        samples = [
-            _sample(i, "2026-09-01T00:00:00Z", queue=10_000.0, crit=300.0, job_exec=300.0) for i in range(6)
-        ]
+        samples = [_sample(i, "2026-09-01T00:00:00Z", queue=10_000.0, crit=300.0, job_exec=300.0) for i in range(6)]
         path = self._write("scan1.json", _history(samples))
         report = compute_pr_timing([HistoryScan(str(path), load_history_file(path))])
         self.assertEqual([], list(report.findings))

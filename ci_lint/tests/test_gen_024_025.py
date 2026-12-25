@@ -3,15 +3,13 @@
 from __future__ import annotations
 
 import unittest
-
-from ci_lint.finding import Status
-from ci_lint.rules.needs_graph import check_gen_024, check_gen_025
 from pathlib import Path
 
-from ci_lint.rules.needs_graph import check_needs_graph
+from ci_lint.finding import Status
+from ci_lint.rules.needs_graph import check_gen_024, check_gen_025, check_needs_graph
+from ci_lint.tests.helpers import requires_yaml_tooling
 from ci_lint.workflow_scan import ParsedYamlFile
 from ci_lint.yaml_io import LoadStatus
-from ci_lint.tests.helpers import requires_yaml_tooling
 
 GATE = {"runs-on": "ubuntu-latest", "outputs": {"mode": "x"}, "steps": [{"run": "python ci/ci_mode.py"}]}
 
@@ -38,10 +36,12 @@ class Gen024Test(unittest.TestCase):
     def test_to_json_of_whole_needs_consumes_every_dependency(self) -> None:
         aggregate = _job(
             "ubuntu-latest",
-            [{
-                "env": {"CI_OK_NEEDS_JSON": "${{ toJSON(needs) }}"},
-                "run": "echo '${{ needs.gate.outputs.mode }}'",
-            }],
+            [
+                {
+                    "env": {"CI_OK_NEEDS_JSON": "${{ toJSON(needs) }}"},
+                    "run": "echo '${{ needs.gate.outputs.mode }}'",
+                }
+            ],
             needs=["gate", "tests"],
         )
         jobs = {"gate": GATE, "tests": GATE, "ci-ok": aggregate}
@@ -66,7 +66,9 @@ class Gen024Test(unittest.TestCase):
                 self.assertEqual([finding.status for finding in findings], [Status.NEEDS_REVIEW])
 
     def test_artifact_or_other_output_is_exempt(self) -> None:
-        dl = _job("ubuntu-latest", [{"uses": "actions/download-artifact@v4"}, {"run": "echo ${{ needs.gate.outputs.mode }}"}])
+        dl = _job(
+            "ubuntu-latest", [{"uses": "actions/download-artifact@v4"}, {"run": "echo ${{ needs.gate.outputs.mode }}"}]
+        )
         other = _job("ubuntu-latest", [{"run": "echo ${{ needs.gate.outputs.matrix }}"}])
         self.assertEqual(check_gen_024(_wf({"gate": GATE, "dl": dl, "other": other})), [])
 

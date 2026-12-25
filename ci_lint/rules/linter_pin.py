@@ -44,10 +44,9 @@ than guessing. `--live` supplies the fetch and a dead pin becomes a finding.
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 from dataclasses import dataclass
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.github_api import FetchStatusFn
 from ci_lint.schema import CiToml
@@ -72,9 +71,7 @@ class LinterPinResult:
     detail: str
 
 
-def resolve_linter_pin(
-    fetch_status: FetchStatusFn, token: str, repo: str, sha: str
-) -> LinterPinResult:
+def resolve_linter_pin(fetch_status: FetchStatusFn, token: str, repo: str, sha: str) -> LinterPinResult:
     """Ask GitHub whether `sha` is a commit in `CI_YML`.
 
     A 200 means the pin resolves. Anything else -- 404, 422, or a transport
@@ -87,9 +84,7 @@ def resolve_linter_pin(
     try:
         status, _ = fetch_status(url, token)
     except Exception as exc:  # noqa: BLE001 -- a transport failure is data here
-        return LinterPinResult(
-            repo=repo, sha=sha, resolves=None, detail=f"lookup failed: {exc}"
-        )
+        return LinterPinResult(repo=repo, sha=sha, resolves=None, detail=f"lookup failed: {exc}")
     if status == 200:
         return LinterPinResult(repo=repo, sha=sha, resolves=True, detail="")
     if status in (401, 403):
@@ -101,9 +96,7 @@ def resolve_linter_pin(
             resolves=None,
             detail=f"GET {url} returned HTTP {status} (credentials required to resolve pins)",
         )
-    return LinterPinResult(
-        repo=repo, sha=sha, resolves=False, detail=f"GET {url} returned HTTP {status}"
-    )
+    return LinterPinResult(repo=repo, sha=sha, resolves=False, detail=f"GET {url} returned HTTP {status}")
 
 
 def check_ct_007(

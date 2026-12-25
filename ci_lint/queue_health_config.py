@@ -52,7 +52,9 @@ def _duration(sub: Cursor, key: str, default: int) -> int:
 
 def _bad(sub: Cursor, key: str, why: str) -> None:
     sub.findings.append(
-        Finding(rule="CT-002", path=sub.source, message=f"'{sub.key_path(key)}': {why}", fix=f"fix '{sub.key_path(key)}'")
+        Finding(
+            rule="CT-002", path=sub.source, message=f"'{sub.key_path(key)}': {why}", fix=f"fix '{sub.key_path(key)}'"
+        )
     )
 
 

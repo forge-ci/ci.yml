@@ -13,7 +13,7 @@ from pathlib import Path
 
 from ci_lint.gate_run_lock import hold
 from ci_lint.lane_cache import run_lock_path
-from ci_lint.local_gate import GitError, ZERO_SHA, _git, check_push, load_gate_config_at, tracked_changes
+from ci_lint.local_gate import ZERO_SHA, GitError, _git, check_push, load_gate_config_at, tracked_changes
 from ci_lint.proc import run_captured
 
 
@@ -39,8 +39,12 @@ def _source(repo: Path, sha: str) -> SourceState:
     branch = _git(repo, "symbolic-ref", "--quiet", "HEAD").strip()
     if not branch.startswith("refs/heads/") or _git(repo, "rev-parse", branch).strip() != sha:
         raise ValueError("publication requires the expected checked-out branch")
-    return SourceState(head, branch, _git(repo, "rev-parse", f"{sha}^{{tree}}").strip(),
-                       tuple(_git(repo, "log", "-1", "--format=%P", sha).split()))
+    return SourceState(
+        head,
+        branch,
+        _git(repo, "rev-parse", f"{sha}^{{tree}}").strip(),
+        tuple(_git(repo, "log", "-1", "--format=%P", sha).split()),
+    )
 
 
 def _remote_head(repo: Path, remote: str, branch: str) -> str:
@@ -67,8 +71,10 @@ def _compatible_remote(repo: Path, tip: str, source: SourceState) -> None:
     if result.returncode != 1:
         raise ValueError("remote commit is unavailable locally; fetch the branch before publishing")
     # A message-only attestation amend may replace the old remote head.
-    if (_git(repo, "rev-parse", f"{tip}^{{tree}}").strip() != source.tree
-            or tuple(_git(repo, "log", "-1", "--format=%P", tip).split()) != source.parents):
+    if (
+        _git(repo, "rev-parse", f"{tip}^{{tree}}").strip() != source.tree
+        or tuple(_git(repo, "log", "-1", "--format=%P", tip).split()) != source.parents
+    ):
         raise ValueError("remote branch is not an ancestor or a message-only version of the qualified head")
 
 
@@ -81,35 +87,62 @@ def _destination(repo: Path, remote: str) -> str:
 
 def _transport(repo: Path, source: SourceState, destination: str, tip: str) -> PublishOutcome | None:
     try:
-        pushed = run_captured(["git", "push", "--porcelain",
-                               f"--force-with-lease={source.branch}:{'' if tip == ZERO_SHA else tip}",
-                               "--", destination, f"{source.head}:{source.branch}"], cwd=repo, timeout=120)
+        pushed = run_captured(
+            [
+                "git",
+                "push",
+                "--porcelain",
+                f"--force-with-lease={source.branch}:{'' if tip == ZERO_SHA else tip}",
+                "--",
+                destination,
+                f"{source.head}:{source.branch}",
+            ],
+            cwd=repo,
+            timeout=120,
+        )
     except (OSError, subprocess.SubprocessError) as error:
         return PublishOutcome(2, f"local-gate push: publication of {source.head} is unconfirmed: {error}", source.head)
     if not pushed.ok:
-        return PublishOutcome(1, f"local-gate push: publication of {source.head} is unconfirmed; transport failed: "
-                              + (pushed.stderr.strip() or pushed.stdout.strip()), source.head)
+        return PublishOutcome(
+            1,
+            f"local-gate push: publication of {source.head} is unconfirmed; transport failed: "
+            + (pushed.stderr.strip() or pushed.stdout.strip()),
+            source.head,
+        )
     return None
 
 
 def _confirm(repo: Path, source: SourceState, destination: str, remote: str) -> PublishOutcome:
     try:
         if _remote_head(repo, destination, source.branch) != source.head:
-            return PublishOutcome(1, f"local-gate push: transported {source.head}, but remote changed afterward", source.head)
+            return PublishOutcome(
+                1, f"local-gate push: transported {source.head}, but remote changed afterward", source.head
+            )
         if _source(repo, source.head) != source:
             raise ValueError("source identity changed")
     except (OSError, GitError, ValueError, subprocess.SubprocessError) as error:
-        return PublishOutcome(1, f"local-gate push: transport succeeded for {source.head}, "
-                              f"but confirmation failed or local source changed: {error}", source.head)
-    return PublishOutcome(0, f"local-gate push: published qualified {source.head} to {remote}/{source.branch[11:]}", source.head)
+        return PublishOutcome(
+            1,
+            f"local-gate push: transport succeeded for {source.head}, "
+            f"but confirmation failed or local source changed: {error}",
+            source.head,
+        )
+    return PublishOutcome(
+        0, f"local-gate push: published qualified {source.head} to {remote}/{source.branch[11:]}", source.head
+    )
 
 
 def _publish(repo: Path, sha: str, remote: str) -> PublishOutcome:
     source = _source(repo, sha)
     loaded = load_gate_config_at(repo, sha)
     config = loaded.config
-    if (loaded.findings or config is None or config.replay is None
-            or not config.replay.qualified or not config.replay.provider_query):
+    if (
+        loaded.findings
+        or config is None
+        or config.replay is None
+        or not config.replay.qualified
+        or not config.replay.provider_query
+    ):
         raise ValueError("publication requires valid committed qualified replay enrollment")
     destination = _destination(repo, remote)
     tip = _remote_head(repo, destination, source.branch)

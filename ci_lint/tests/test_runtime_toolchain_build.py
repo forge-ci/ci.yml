@@ -57,7 +57,9 @@ class ToolchainBuildCheckTest(unittest.TestCase):
         self.assertTrue(any("Dylint driver was built from source" in f.message for f in report.findings))
 
     def test_allow_env_without_driver_build_trace_is_needs_review(self) -> None:
-        log = self._write("job.log", "+ SOLDR_ALLOW_DYLINT_DRIVER_BUILD=1 soldr dylint --all -- --workspace --all-targets\n")
+        log = self._write(
+            "job.log", "+ SOLDR_ALLOW_DYLINT_DRIVER_BUILD=1 soldr dylint --all -- --workspace --all-targets\n"
+        )
         report = compute_toolchain_build_report([log])
         self.assertIn("RUST-009", rule_ids(report.findings))
         self.assertTrue(all(f.status == Status.NEEDS_REVIEW for f in report.findings))
@@ -65,8 +67,7 @@ class ToolchainBuildCheckTest(unittest.TestCase):
     def test_actual_cargo_driver_name_is_detected_with_ansi(self) -> None:
         log = self._write(
             "job.log",
-            "\x1b[1m\x1b[92m   Compiling\x1b[0m dylint_driver v6.0.1\n"
-            "SOLDR_ALLOW_DYLINT_DRIVER_BUILD=1\n",
+            "\x1b[1m\x1b[92m   Compiling\x1b[0m dylint_driver v6.0.1\nSOLDR_ALLOW_DYLINT_DRIVER_BUILD=1\n",
         )
         report = compute_toolchain_build_report([log])
         self.assertEqual(["RUST-009"], rule_ids(report.findings))
@@ -79,8 +80,7 @@ class ToolchainBuildCheckTest(unittest.TestCase):
     def test_clean_log_has_no_findings(self) -> None:
         log = self._write(
             "job.log",
-            "   Compiling demo v0.1.0\n"
-            "    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.2s\n",
+            "   Compiling demo v0.1.0\n    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.2s\n",
         )
         report = compute_toolchain_build_report([log])
         self.assertEqual([], list(report.findings))

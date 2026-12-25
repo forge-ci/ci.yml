@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import unittest
 
-from ci_lint.finding import Finding, Status
+from ci_lint.finding import Finding
 from ci_lint.fleet import FleetReport, RepoScan
 from ci_lint.github_api import GitHubApiError
 from ci_lint.sync_issues import API_ROOT, run_apply

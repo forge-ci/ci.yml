@@ -17,19 +17,13 @@ class CachePagingTest(unittest.TestCase):
         return [f.message for f in check_cache_033(d)]
 
     def test_a_bare_single_page_read_is_a_finding(self) -> None:
-        found = self._scan(
-            "import requests\n"
-            "r = requests.get(f'https://api.github.com/repos/{repo}/actions/caches')\n"
-        )
+        found = self._scan("import requests\nr = requests.get(f'https://api.github.com/repos/{repo}/actions/caches')\n")
         self.assertEqual(len(found), 1)
         self.assertIn("without pagination", found[0])
 
     def test_a_page_walk_is_accepted(self) -> None:
         self.assertEqual(
-            self._scan(
-                "for page in range(1, 40):\n"
-                "    r = requests.get(url + f'?per_page=100&page={page}')\n"
-            ),
+            self._scan("for page in range(1, 40):\n    r = requests.get(url + f'?per_page=100&page={page}')\n"),
             [],
         )
 
@@ -38,10 +32,7 @@ class CachePagingTest(unittest.TestCase):
         so a repository delegating to it needs no page walk of its own."""
 
         self.assertEqual(
-            self._scan(
-                "import ci_lint.cache.audit as a\n"
-                "entries = a.list_caches()  # GET /repos/{r}/actions/caches\n"
-            ),
+            self._scan("import ci_lint.cache.audit as a\nentries = a.list_caches()  # GET /repos/{r}/actions/caches\n"),
             [],
         )
 
@@ -50,10 +41,12 @@ class CachePagingTest(unittest.TestCase):
         the truncated read, so it must NOT satisfy the rule."""
 
         self.assertEqual(
-            len(self._scan(
-                "import requests\n"
-                "r = requests.get('https://api.github.com/repos/o/r/actions/caches?per_page=100')\n"
-            )),
+            len(
+                self._scan(
+                    "import requests\n"
+                    "r = requests.get('https://api.github.com/repos/o/r/actions/caches?per_page=100')\n"
+                )
+            ),
             1,
         )
 

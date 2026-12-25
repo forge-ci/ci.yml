@@ -76,17 +76,20 @@ def _load_toml(path: Path, label: str) -> dict[str, TomlValue]:
 # most need to adopt the profile. What stays policy is the EVENT vocabulary,
 # checked separately by GEN-008 (an undeclared workflow file) and by precheck
 # group 12.
-_EXACT_REPO_SPECIFIC: frozenset[tuple[str, ...]] = frozenset({
-    ("linter",),
-    ("rust", "public"),
-    ("rust", "private"),
-    ("rust", "ship"),
-    ("rust", "tests", "binaries"),
-    ("allow", "platform-selector"),
-    ("allow", "platform-code"),
-    ("python", "cli", "name"),
-    ("python", "cli", "crate"),
-})
+_EXACT_REPO_SPECIFIC: frozenset[tuple[str, ...]] = frozenset(
+    {
+        ("linter",),
+        ("rust", "public"),
+        ("rust", "private"),
+        ("rust", "ship"),
+        ("rust", "tests", "binaries"),
+        ("allow", "platform-selector"),
+        ("allow", "platform-code"),
+        ("python", "cli", "name"),
+        ("python", "cli", "crate"),
+    }
+)
+
 
 @dataclass(frozen=True)
 class _TailRule:
@@ -130,9 +133,7 @@ def _walk(example: TomlValue, repo: TomlValue, path: tuple[str, ...], out: list[
         repo_keys = set(repo)
         for k in sorted(example_keys - repo_keys):
             p = path + (k,)
-            out.append(
-                DriftEntry(".".join(p), "missing_in_repo", _is_repo_specific(p), example[k], None)
-            )
+            out.append(DriftEntry(".".join(p), "missing_in_repo", _is_repo_specific(p), example[k], None))
         for k in sorted(repo_keys - example_keys):
             p = path + (k,)
             out.append(DriftEntry(".".join(p), "extra_in_repo", _is_repo_specific(p), None, repo[k]))
@@ -191,7 +192,6 @@ def render_text(entries: tuple[DriftEntry, ...], *, example_path: Path, repo_ci_
 
     lines.append("")
     lines.append(
-        f"ci-lint example drift: {len(drift)} policy violation(s), "
-        f"{len(repo_specific)} repo-specific difference(s)"
+        f"ci-lint example drift: {len(drift)} policy violation(s), {len(repo_specific)} repo-specific difference(s)"
     )
     return "\n".join(lines)

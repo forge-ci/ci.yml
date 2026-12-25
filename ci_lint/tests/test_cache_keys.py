@@ -36,6 +36,7 @@ class BuildFamilyKeyTest(unittest.TestCase):
         from ci_lint.cache.families import resolve_prefix
         from ci_lint.schema import load_ci_toml
         from ci_lint.tests.helpers import FIXTURES
+
         _loaded = load_ci_toml(FIXTURES / "CACHE-004" / "green-cpp")
         ci = _loaded.ci
         findings = _loaded.findings

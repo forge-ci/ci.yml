@@ -26,9 +26,7 @@ from ci_lint.yaml_io import yaml_tooling_available
 
 FIXTURES = Path(__file__).parent / "fixtures"
 
-requires_yaml_tooling = unittest.skipUnless(
-    yaml_tooling_available(), "PyYAML not importable and yq not on PATH"
-)
+requires_yaml_tooling = unittest.skipUnless(yaml_tooling_available(), "PyYAML not importable and yq not on PATH")
 
 
 def fixture(rule: str, kind: str) -> Path:

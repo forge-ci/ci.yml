@@ -62,7 +62,7 @@ from ci_lint.rules.tools import (
     find_commands,
 )
 from ci_lint.schema import CiToml
-from ci_lint.workflow_scan import as_dict, as_list, get_on_section, jobs_of, load_workflows, steps_of
+from ci_lint.workflow_scan import as_dict, get_on_section, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
 
 # ── GEN-007 ──────────────────────────────────────────────────────────────
@@ -380,9 +380,7 @@ def check_rust_010(repo_root: Path) -> list[Finding]:  # noqa: C901
                                 )
                             )
                         if _cook_is_save(remaining) and any(
-                            _is_build_like(t)
-                            for prior in steps[:i]
-                            for t in find_commands(prior.get("run") or "")
+                            _is_build_like(t) for prior in steps[:i] for t in find_commands(prior.get("run") or "")
                         ):
                             findings.append(
                                 Finding(

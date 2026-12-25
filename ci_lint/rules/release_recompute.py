@@ -87,8 +87,12 @@ def release_scope(
     include_dispatch: Callable[[str, dict[str, YamlValue]], bool] | None = None,
 ) -> list[ParsedYamlFile]:
     by_path = {wf.path: wf for wf in workflows}
-    pending = [wf for wf in workflows if is_release_workflow(wf.document)
-               or (include_dispatch is not None and include_dispatch(wf.path, as_dict(wf.document)))]
+    pending = [
+        wf
+        for wf in workflows
+        if is_release_workflow(wf.document)
+        or (include_dispatch is not None and include_dispatch(wf.path, as_dict(wf.document)))
+    ]
     seen: dict[str, ParsedYamlFile] = {}
     while pending:
         wf = pending.pop()
@@ -107,9 +111,7 @@ def _reachable_steps(wf: ParsedYamlFile) -> list[_Step]:
     for job_id, job in jobs_of(as_dict(wf.document)).items():
         if not reachable_from_release(job.get("if")):
             continue
-        steps.extend(
-            _Step(wf, job_id, step) for step in steps_of(job) if reachable_from_release(step.get("if"))
-        )
+        steps.extend(_Step(wf, job_id, step) for step in steps_of(job) if reachable_from_release(step.get("if")))
     return steps
 
 
@@ -131,24 +133,30 @@ def _step_findings(repo_root: Path, item: _Step) -> list[Finding]:
     findings: list[Finding] = []
     evidence = _EVIDENCE.search(run)
     if evidence:
-        findings.append(Finding(
-            rule=RULE, path=item.workflow.path,
-            message=f"{where} runs `{evidence.group(0)}` where a tag push or release can reach it; "
-            "a release must not skip or reuse a job on attestation or reuse evidence",
-            fix="confine the step with `if: github.event_name == 'pull_request'` (or a default-branch push "
-            f"ref), so the release executes every job itself ({POLICY})",
-        ))
+        findings.append(
+            Finding(
+                rule=RULE,
+                path=item.workflow.path,
+                message=f"{where} runs `{evidence.group(0)}` where a tag push or release can reach it; "
+                "a release must not skip or reuse a job on attestation or reuse evidence",
+                fix="confine the step with `if: github.event_name == 'pull_request'` (or a default-branch push "
+                f"ref), so the release executes every job itself ({POLICY})",
+            )
+        )
     for match in _SCRIPT.finditer(run):
         script = _script_path(repo_root, match)
         if script is None or not _reads_earlier_run_conclusion(script.read_text(encoding="utf-8")):
             continue
-        findings.append(Finding(
-            rule=RULE, path=item.workflow.path,
-            message=f"{where} runs `{script.relative_to(repo_root).as_posix()}`, which lists earlier workflow "
-            "runs and reads their conclusion; a release must not accept an earlier run as proof",
-            fix="replace the lookup with an in-run execution of the validation, e.g. a job that calls the CI "
-            f"workflow (`uses: ./.github/workflows/ci.yml`) on the release SHA ({POLICY})",
-        ))
+        findings.append(
+            Finding(
+                rule=RULE,
+                path=item.workflow.path,
+                message=f"{where} runs `{script.relative_to(repo_root).as_posix()}`, which lists earlier workflow "
+                "runs and reads their conclusion; a release must not accept an earlier run as proof",
+                fix="replace the lookup with an in-run execution of the validation, e.g. a job that calls the CI "
+                f"workflow (`uses: ./.github/workflows/ci.yml`) on the release SHA ({POLICY})",
+            )
+        )
     return findings
 
 

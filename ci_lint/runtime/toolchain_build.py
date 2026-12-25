@@ -26,9 +26,7 @@ _ANSI_RE = re.compile(r"(?:\x1b\[|\^\[\[)[0-9;]*[A-Za-z]")
 # that make up the standard library / compiler-builtins -- these are only
 # ever compiled from source when a per-run -Zbuild-std (or an unvendored
 # toolchain missing the prebuilt target std) forces it.
-_COMPILING_STD_RE = re.compile(
-    r"^\s*Compiling (core|std|alloc|compiler_builtins) v", re.MULTILINE
-)
+_COMPILING_STD_RE = re.compile(r"^\s*Compiling (core|std|alloc|compiler_builtins) v", re.MULTILINE)
 _BUILD_STD_FLAG_RE = re.compile(r"-Z\s*build-std\b")
 # Cargo prints the driver's package name as `dylint_driver`; retain the
 # hyphenated spelling used by existing setup/tool diagnostics too.
@@ -37,9 +35,7 @@ _DRIVER_SOURCE_BUILD_RE = re.compile(
     r"error: dylint-driver .* not found.*building from source",
     re.IGNORECASE,
 )
-_ALLOW_DRIVER_BUILD_ENV_RE = re.compile(
-    r"SOLDR_ALLOW_DYLINT_DRIVER_BUILD\s*=\s*(1|[Tt]rue)"
-)
+_ALLOW_DRIVER_BUILD_ENV_RE = re.compile(r"SOLDR_ALLOW_DYLINT_DRIVER_BUILD\s*=\s*(1|[Tt]rue)")
 
 
 class ToolchainBuildCheckError(Exception):

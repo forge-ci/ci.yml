@@ -44,8 +44,6 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from ci_lint.cache.families import resolve_prefixes, resolve_retired_prefix
-from ci_lint.cache_lineage import parse_ancestor_key
-from ci_lint.cargo_messages import JsonValue
 from ci_lint.cache.github_cache import (
     CacheApiError,
     CacheEntry,
@@ -53,6 +51,8 @@ from ci_lint.cache.github_cache import (
     fetch_pr_states,
     list_caches,
 )
+from ci_lint.cache_lineage import parse_ancestor_key
+from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
 from ci_lint.github_api import FetchFn, GitHubApiError, GraphQLFn
 from ci_lint.rules.cache_static import cardinality, family_footprint, parse_size
@@ -335,9 +335,7 @@ def _check_cache_001(classified: tuple[ClassifiedEntry, ...]) -> list[Finding]:
     return findings
 
 
-def _check_cache_003(
-    classified: tuple[ClassifiedEntry, ...], default_branch: str
-) -> list[Finding]:
+def _check_cache_003(classified: tuple[ClassifiedEntry, ...], default_branch: str) -> list[Finding]:
     default_ref = f"refs/heads/{default_branch}"
     findings: list[Finding] = []
     for c in classified:
@@ -451,8 +449,10 @@ _COOK_RE = re.compile(
     r"(?P<lock>l[0-9a-f]{16,64})(?:-x[^-]+)?-soldrv(?P<soldr>\d+\.\d+\.\d+)$"
 )
 _DYLINT_PREFIXES = (
-    "setup-soldr-dylint-v1-", "setup-soldr-dylint-v2-",
-    "setup-soldr-dylint-output-v1-", "setup-soldr-dylint-output-v2-",
+    "setup-soldr-dylint-v1-",
+    "setup-soldr-dylint-v2-",
+    "setup-soldr-dylint-output-v1-",
+    "setup-soldr-dylint-output-v2-",
 )
 
 
@@ -567,9 +567,7 @@ def _same_lock_finding(c: ClassifiedEntry, kind: str, epoch: float, detail: str)
     )
 
 
-def _same_lock_candidates(
-    ci: CiToml, classified: tuple[ClassifiedEntry, ...], default_ref: str
-) -> _SameLockCandidates:
+def _same_lock_candidates(ci: CiToml, classified: tuple[ClassifiedEntry, ...], default_ref: str) -> _SameLockCandidates:
     """Collect same-lock candidates: base, default-ref, non-lru entries of
     the four known shapes, grouped by restore family (cook across locks)."""
 
@@ -620,9 +618,11 @@ def _superseded_cook_findings(epoch: float, cook: tuple[_TimedEntry, ...]) -> li
         if item.created >= epoch or version is None:
             continue
         newer = [
-            other for other in cook
+            other
+            for other in cook
             if other.created > epoch
-            and other.family is not None and other.family.version is not None
+            and other.family is not None
+            and other.family.version is not None
             and other.family.version > version
         ]
         if not newer:
@@ -666,9 +666,7 @@ def _check_cache_006_same_lock(
 GEN_009_ROLLUP_RULES: frozenset[str] = frozenset({"CACHE-003", "CACHE-004", "CACHE-006", "CACHE-008"})
 
 
-def _check_gen_009(
-    contributing: list[Finding], *, total_bytes: int, budget_bytes: int | None
-) -> Finding | None:
+def _check_gen_009(contributing: list[Finding], *, total_bytes: int, budget_bytes: int | None) -> Finding | None:
     if not contributing:
         return None
     counts: dict[str, int] = {}
@@ -696,8 +694,7 @@ def _check_cache_009(classified: tuple[ClassifiedEntry, ...]) -> list[Finding]:
                     rule="CACHE-009",
                     path=f"cache:{c.entry.key}",
                     cache_id=c.entry.id,
-                    message=f"cache id={c.entry.id} key {c.entry.key!r} matches a retired family "
-                    "([cache].retired)",
+                    message=f"cache id={c.entry.id} key {c.entry.key!r} matches a retired family ([cache].retired)",
                     fix="delete it (ci-lint cache janitor); a retired family must never be written -- "
                     "check the writer flow's setup-soldr wrapper inputs for what is still producing it",
                 )
@@ -752,8 +749,7 @@ def _find_default_branch_dylint_run(
         if not isinstance(run_id, int):
             continue
         jobs_payload = fetch(
-            f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs"
-            f"?per_page={_RUST_004_JOBS_PER_PAGE}",
+            f"https://api.github.com/repos/{repo}/actions/runs/{run_id}/jobs?per_page={_RUST_004_JOBS_PER_PAGE}",
             token,
         )
         for raw_job in _as_list(_as_dict(jobs_payload).get("jobs")):
@@ -972,12 +968,8 @@ def _check_family_live_excess(
         # Per-entry ceiling: with `shapes`, the binding number is the largest
         # shape ceiling, not the family's single `max` -- `max` is only the
         # fallback when a family is uniformly sized.
-        entry_ceiling = max(
-            (parse_size(sh.max) or 0 for sh in fam.shapes), default=max_bytes
-        )
-        oversized = [
-            c for c in live if entry_ceiling is not None and c.entry.size_in_bytes > entry_ceiling
-        ]
+        entry_ceiling = max((parse_size(sh.max) or 0 for sh in fam.shapes), default=max_bytes)
+        oversized = [c for c in live if entry_ceiling is not None and c.entry.size_in_bytes > entry_ceiling]
         live_bytes = sum(c.entry.size_in_bytes for c in live)
         count_excess = len(live) > declared_count
         if count_excess and fam.evict == "lru" and not fam.shapes and max_bytes is not None:
@@ -1125,8 +1117,7 @@ def audit_classified(
             Finding(
                 rule="CACHE-004",
                 path="cache:budget",
-                message=f"live cache usage {total_bytes}B is {ratio:.0%} of [cache].budget "
-                f"({ci.cache.budget})",
+                message=f"live cache usage {total_bytes}B is {ratio:.0%} of [cache].budget ({ci.cache.budget})",
                 fix="run ci-lint cache janitor to reclaim undeclared/superseded/stale entries, or "
                 "raise [cache].budget (re-proving CACHE-004's static arithmetic still fits)",
             )

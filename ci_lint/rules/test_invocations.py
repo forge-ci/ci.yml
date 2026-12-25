@@ -370,9 +370,7 @@ def iter_command_sites(repo_root: Path) -> list[CommandSite]:
     for rel in referenced_scripts(repo_root):
         script = repo_root / rel
         for call in script_calls(script):
-            out.append(
-                CommandSite(call.tokens, rel, call.line, f"line {call.line}", source_line(script, call.line))
-            )
+            out.append(CommandSite(call.tokens, rel, call.line, f"line {call.line}", source_line(script, call.line)))
     return out
 
 

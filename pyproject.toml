@@ -45,7 +45,7 @@ line-length = 120
 extend-exclude = ["ci_lint/tests/fixtures"]
 
 [tool.ruff.lint]
-select = ["C901", "RUF100"]
+select = ["E4", "E7", "E9", "F", "I", "C901", "RUF100"]
 # Codes other linters (and ruff rules this file does not select) honour in
 # existing `# noqa` comments; RUF100 must not report those as unused.
 external = ["BLE001", "F401", "N802", "PLC0415", "S310"]

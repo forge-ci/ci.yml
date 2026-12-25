@@ -78,7 +78,9 @@ def _haystack(repo_root: Path, gate_runs: tuple[tuple[str, ...], ...]) -> str:
     return "\n".join(parts)
 
 
-def check_gate_018(repo_root: Path, gate_runs: tuple[tuple[str, ...], ...] = (), gate_declared: bool | None = None) -> list[Finding]:
+def check_gate_018(
+    repo_root: Path, gate_runs: tuple[tuple[str, ...], ...] = (), gate_declared: bool | None = None
+) -> list[Finding]:
     """`gate_runs` are the declared gate's `run` and lane argv; `gate_declared`
     defaults to whether any argv was given."""
     declared = bool(gate_runs) if gate_declared is None else gate_declared
@@ -92,7 +94,7 @@ def check_gate_018(repo_root: Path, gate_runs: tuple[tuple[str, ...], ...] = (),
                 path=".",
                 status=Status.VIOLATION,
                 message="the repository has tests but no workflow and no local gate: nothing runs them before a merge",
-                fix="declare a local gate (local-gate.toml [gate] with mode = \"enforce\") whose run executes the "
+                fix='declare a local gate (local-gate.toml [gate] with mode = "enforce") whose run executes the '
                 f"test suite and every script-style test, and install its pre-push hook ({POLICY})",
             )
         )

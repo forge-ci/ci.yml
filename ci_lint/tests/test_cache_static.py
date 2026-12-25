@@ -3,15 +3,12 @@
 from __future__ import annotations
 
 import pathlib
-
 import re
 import unittest
 import unittest.mock
 from dataclasses import replace
 
 from ci_lint.rules import cache_static
-from ci_lint.workflow_scan import ParsedYamlFile
-from ci_lint.yaml_io import LoadStatus
 from ci_lint.rules.cache_static import (
     check_cache_001,
     check_cache_002,
@@ -19,17 +16,19 @@ from ci_lint.rules.cache_static import (
     check_cache_004,
     check_cache_010,
     check_cache_014,
+    check_cache_024,
     check_cache_029,
     check_cache_030,
     check_cache_031,
     check_cache_032,
     check_cache_034,
-    check_cache_024,
     check_cache_038,
     parse_size,
 )
 from ci_lint.schema import CachePromote, LoadResult, load_ci_toml
 from ci_lint.tests.helpers import fixture, requires_yaml_tooling
+from ci_lint.workflow_scan import ParsedYamlFile
+from ci_lint.yaml_io import LoadStatus
 
 
 class CacheStaticFixtureTest(unittest.TestCase):
@@ -178,7 +177,9 @@ class CacheStaticFixtureTest(unittest.TestCase):
             shutil.copytree(fixture("CACHE-004", "green"), dst)
             toml = dst / "ci.toml"
             text = toml.read_text(encoding="utf-8")
-            toml.write_text(text.replace('budget   = "9GB"', 'budget   = "9GB"\nforge-budget = "50GB"'), encoding="utf-8")
+            toml.write_text(
+                text.replace('budget   = "9GB"', 'budget   = "9GB"\nforge-budget = "50GB"'), encoding="utf-8"
+            )
             loaded = load_ci_toml(dst)
             self.assertEqual([], loaded.findings)
             assert loaded.ci is not None
@@ -197,7 +198,9 @@ class CacheStaticFixtureTest(unittest.TestCase):
             shutil.copytree(fixture("CACHE-004", "green"), dst)
             toml = dst / "ci.toml"
             text = toml.read_text(encoding="utf-8")
-            toml.write_text(text.replace('budget   = "9GB"', 'budget   = "9GB"\nforge-budget = "bogus"'), encoding="utf-8")
+            toml.write_text(
+                text.replace('budget   = "9GB"', 'budget   = "9GB"\nforge-budget = "bogus"'), encoding="utf-8"
+            )
             loaded = load_ci_toml(dst)
             self.assertTrue(any(f.rule == "CT-002" and "forge-budget" in f.message for f in loaded.findings))
             assert loaded.ci is not None
@@ -328,10 +331,9 @@ class CacheStaticFixtureTest(unittest.TestCase):
         from ci_lint.rules.cache_static import cardinality, family_footprint
 
         base = (
-            pathlib.Path(__file__).resolve().parents[2]
-            / "examples" / "rust-pypi-app" / "ci.toml"
-        ).read_text(encoding="utf-8").replace(
-            "zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40
+            (pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml")
+            .read_text(encoding="utf-8")
+            .replace("zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40)
         )
         row = _re.search(r"^compile\s*=.*$", base, _re.M).group(0)
         shapes = '{ "macos-arm-shared" = { max = "1300MB" }, "linux" = { max = "1100MB" } }'
@@ -340,8 +342,7 @@ class CacheStaticFixtureTest(unittest.TestCase):
         findings = _loaded.findings
         self.assertEqual([f.rule for f in findings], [])
         fam = ci.cache.family["compile"]
-        self.assertEqual([(s.scope, s.max) for s in fam.shapes],
-                         [("macos-arm-shared", "1300MB"), ("linux", "1100MB")])
+        self.assertEqual([(s.scope, s.max) for s in fam.shapes], [("macos-arm-shared", "1300MB"), ("linux", "1100MB")])
         self.assertEqual(cardinality(ci, fam.per, len(fam.shapes)), 2)
         self.assertEqual(family_footprint(ci, fam), 2400 * 1024**2)
         # Without shapes the same family models max x cardinality instead.
@@ -356,10 +357,9 @@ class CacheStaticFixtureTest(unittest.TestCase):
         import re as _re
 
         base = (
-            pathlib.Path(__file__).resolve().parents[2]
-            / "examples" / "rust-pypi-app" / "ci.toml"
-        ).read_text(encoding="utf-8").replace(
-            "zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40
+            (pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml")
+            .read_text(encoding="utf-8")
+            .replace("zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40)
         )
         row = _re.search(r"^compile\s*=.*$", base, _re.M).group(0)
         findings = load_ci_toml_text(
@@ -390,15 +390,11 @@ class CacheStaticFixtureTest(unittest.TestCase):
     @requires_yaml_tooling
     def test_cache_014_measured_delta_exceeds_max_per_pr(self) -> None:
         ci = load_ci_toml(fixture("CACHE-004", "green")).ci
-        red = replace(
-            ci, cache=replace(ci.cache, pr=replace(ci.cache.pr, measured_largest_delta="200MB"))
-        )
+        red = replace(ci, cache=replace(ci.cache, pr=replace(ci.cache.pr, measured_largest_delta="200MB")))
         findings = check_cache_014(red)
         self.assertIn("CACHE-014", [f.rule for f in findings])
 
-        green = replace(
-            ci, cache=replace(ci.cache, pr=replace(ci.cache.pr, measured_largest_delta="64MB"))
-        )
+        green = replace(ci, cache=replace(ci.cache, pr=replace(ci.cache.pr, measured_largest_delta="64MB")))
         findings2 = check_cache_014(green)
         self.assertNotIn("CACHE-014", [f.rule for f in findings2])
 
@@ -452,12 +448,12 @@ class Cache034PrepruneTest(unittest.TestCase):
             else (
                 'schema = 3\nprofile = "library"\n'
                 '[platforms]\nlinux-x64 = { target = "x86_64-unknown-linux-gnu", runs-on = "ubuntu-24.04", group = "linux" }\n'
-                "[suites]\nunit = { run = \"pytest\", required = true }\n"
-                "[flow.main]\nextends = \"main\"\ncache = \"write\"\n"
+                '[suites]\nunit = { run = "pytest", required = true }\n'
+                '[flow.main]\nextends = "main"\ncache = "write"\n'
                 + ("pre-prune = true\n" if declared else "")
-                + "[cache]\nbudget = \"9GB\"\nwrite-on = [\"main\"]\n"
-                "[cache.family]\nsmall = { via = \"setup-uv\", max = \"5MB\", per = \"none\" }\n"
-                "[allow]\nworkflows = { \"ci.yml\" = [\"push:main\"] }\n"
+                + '[cache]\nbudget = "9GB"\nwrite-on = ["main"]\n'
+                '[cache.family]\nsmall = { via = "setup-uv", max = "5MB", per = "none" }\n'
+                '[allow]\nworkflows = { "ci.yml" = ["push:main"] }\n'
             ),
             encoding="utf-8",
         )
@@ -598,9 +594,8 @@ class Cache038RacingSoldrWritersTest(unittest.TestCase):
 
     @staticmethod
     def _job(name: str, runs_on: str, with_: str) -> str:
-        return (
-            f"  {name}:\n    runs-on: {runs_on}\n    steps:\n"
-            f"      - uses: zackees/setup-soldr@v0\n" + (f"        with:\n{with_}" if with_ else "")
+        return f"  {name}:\n    runs-on: {runs_on}\n    steps:\n      - uses: zackees/setup-soldr@v0\n" + (
+            f"        with:\n{with_}" if with_ else ""
         )
 
     def _check(self, workflow: str, action: str | None = None) -> list[tuple[str, str]]:
@@ -610,9 +605,7 @@ class Cache038RacingSoldrWritersTest(unittest.TestCase):
 
     @requires_yaml_tooling
     def test_two_unsuffixed_writers_on_one_runner_race(self) -> None:
-        wf = "on: [push]\njobs:\n" + self._job("check", "ubuntu-24.04", "") + self._job(
-            "facade", "ubuntu-24.04", ""
-        )
+        wf = "on: [push]\njobs:\n" + self._job("check", "ubuntu-24.04", "") + self._job("facade", "ubuntu-24.04", "")
         self.assertEqual(self._check(wf), [("CACHE-038", "violation")])
 
     @requires_yaml_tooling
@@ -664,9 +657,7 @@ class Cache038RacingSoldrWritersTest(unittest.TestCase):
             + self._job("a", "ubuntu-24.04", "          cache-key-suffix: ${{ github.job }}\n")
             + self._job("b", "${{ matrix.os }}", "")
         )
-        self.assertEqual(
-            self._check(wf), [("CACHE-038", "needs_review"), ("CACHE-038", "needs_review")]
-        )
+        self.assertEqual(self._check(wf), [("CACHE-038", "needs_review"), ("CACHE-038", "needs_review")])
 
     @requires_yaml_tooling
     def test_cook_subaction_is_not_a_build_cache_writer(self) -> None:
@@ -687,11 +678,8 @@ class Cache038RacingSoldrWritersTest(unittest.TestCase):
         call = "    runs-on: ubuntu-24.04\n    steps:\n      - uses: ./.github/actions/soldr\n"
         racing = "on: [push]\njobs:\n  a:\n" + call + "  b:\n" + call
         self.assertEqual(self._check(racing, action), [("CACHE-038", "violation")])
-        distinct = (
-            "on: [push]\njobs:\n  a:\n" + call + "        with:\n          suffix: x\n  b:\n" + call
-        )
+        distinct = "on: [push]\njobs:\n  a:\n" + call + "        with:\n          suffix: x\n  b:\n" + call
         self.assertEqual(self._check(distinct, action), [])
-
 
     @requires_yaml_tooling
     def test_template_compound_suffix_wrapper_is_resolved(self) -> None:
@@ -708,14 +696,22 @@ class Cache038RacingSoldrWritersTest(unittest.TestCase):
     @requires_yaml_tooling
     def test_cross_target_distinguishes_shared_suffix(self) -> None:
         def job(name: str, target: str) -> str:
-            return self._job(name, "ubuntu-24.04", f"          cache-key-suffix: x\n          cross-targets: {target}\n")
+            return self._job(
+                name, "ubuntu-24.04", f"          cache-key-suffix: x\n          cross-targets: {target}\n"
+            )
 
         distinct = "on: [push]\njobs:\n" + job("a", "aarch64-unknown-linux-gnu") + job("b", "x86_64-unknown-linux-musl")
         self.assertEqual(self._check(distinct), [])
         same = "on: [push]\njobs:\n" + job("a", "aarch64-unknown-linux-gnu") + job("b", "AARCH64-unknown-linux-gnu")
         self.assertEqual(self._check(same), [("CACHE-038", "violation")])
-        legs = "on: [push]\njobs:\n" + job("a", "${{ matrix.target }}") + self._job(
-            "b", "ubuntu-24.04", "          cache-key-suffix: x\n          cross-targets: aarch64-unknown-linux-gnu\n"
+        legs = (
+            "on: [push]\njobs:\n"
+            + job("a", "${{ matrix.target }}")
+            + self._job(
+                "b",
+                "ubuntu-24.04",
+                "          cache-key-suffix: x\n          cross-targets: aarch64-unknown-linux-gnu\n",
+            )
         )
         self.assertEqual(self._check(legs), [])
 
@@ -732,7 +728,9 @@ class Cache038RacingSoldrWritersTest(unittest.TestCase):
         }
         plain = possible_values(expr, Context(caller=caller, defaults=(), composite=True))
         self.assertEqual(plain, frozenset({"", "pr-1"}))
-        named = possible_values(expr, Context(caller={**caller, "cache-key-suffix": "lint"}, defaults=(), composite=True))
+        named = possible_values(
+            expr, Context(caller={**caller, "cache-key-suffix": "lint"}, defaults=(), composite=True)
+        )
         self.assertTrue(named and "lint" in named and not (named & frozenset({"", "pr-1"})))
         self.assertIsNone(possible_values("${{ github.job }}", Context(caller={}, defaults=(), composite=False)))
         self.assertIsNone(possible_values("${{ inputs.x }}", Context(caller={}, defaults=(), composite=False)))
@@ -791,7 +789,10 @@ class Cache024AutoKeyTrustedWritersTest(unittest.TestCase):
             "        with:\n          key: ${{ inputs.key }}\n"
             "inputs:\n  key:\n    default: auto\n"
         )
-        repo = self._repo("on: [push]\njobs:\n  b:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: ./.github/actions/soldr\n", action)
+        repo = self._repo(
+            "on: [push]\njobs:\n  b:\n    runs-on: ubuntu-24.04\n    steps:\n      - uses: ./.github/actions/soldr\n",
+            action,
+        )
         ci = load_ci_toml(repo).ci
         self.assertEqual([(f.rule, f.status.value) for f in check_cache_024(ci, repo)], [("CACHE-024", "violation")])
 
@@ -836,8 +837,9 @@ class SetupUvImpliedSaveGateTest(unittest.TestCase):
             repo = pathlib.Path(tmp) / "repo"
             shutil.copytree(src, repo)
             wf = repo / ".github" / "workflows" / "ci.yml"
-            wf.write_text(wf.read_text(encoding="utf-8").replace('save-cache: "true"', "enable-cache: false"),
-                          encoding="utf-8")
+            wf.write_text(
+                wf.read_text(encoding="utf-8").replace('save-cache: "true"', "enable-cache: false"), encoding="utf-8"
+            )
             ci, _ = self._ci("red", "none")
             self.assertEqual([], check_cache_003_setup_uv(ci, repo))
 

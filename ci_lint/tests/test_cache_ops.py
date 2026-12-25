@@ -80,9 +80,12 @@ class DeleteStatusTest(unittest.TestCase):
                         result = heal(delete=delete, token=TOKEN, repo=REPO_SLUG, key="k")
                     else:
                         result = janitor(
-                            ci, fetch=_fetch_from(_load("caches-synthetic-rules.json")),
-                            graphql=_graphql_from(_load("pr-states.json")), delete=delete,
-                            token=TOKEN, repo=REPO_SLUG,
+                            ci,
+                            fetch=_fetch_from(_load("caches-synthetic-rules.json")),
+                            graphql=_graphql_from(_load("pr-states.json")),
+                            delete=delete,
+                            token=TOKEN,
+                            repo=REPO_SLUG,
                         ).result
                     self.assertTrue(result.planned)
                     self.assertEqual((), result.deleted)
@@ -108,7 +111,12 @@ class TrimTest(unittest.TestCase):
 
     def test_dry_run_plans_both_cache_008_deltas_but_deletes_nothing(self) -> None:
         result = trim(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=None, token=TOKEN, repo=REPO_SLUG,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
             dry_run=True,
         )
         self.assertTrue(result.dry_run)
@@ -119,8 +127,13 @@ class TrimTest(unittest.TestCase):
     def test_live_run_deletes_exactly_the_planned_ids(self) -> None:
         calls: list[str] = []
         result = trim(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=_recording_delete(calls),
-            token=TOKEN, repo=REPO_SLUG, dry_run=False,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=_recording_delete(calls),
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=False,
         )
         self.assertFalse(result.dry_run)
         self.assertEqual({9001, 9002}, {p.id for p in result.deleted})
@@ -129,15 +142,27 @@ class TrimTest(unittest.TestCase):
 
     def test_max_deletes_caps_the_plan(self) -> None:
         result = trim(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=None, token=TOKEN, repo=REPO_SLUG,
-            dry_run=True, max_deletes=1,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            max_deletes=1,
         )
         self.assertEqual(1, len(result.planned))
 
     def test_never_deletes_a_non_cache_008_entry(self) -> None:
         result = trim(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=None, token=TOKEN, repo=REPO_SLUG,
-            dry_run=True, max_deletes=100,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            max_deletes=100,
         )
         planned_ids = {p.id for p in result.planned}
         self.assertNotIn(9003, planned_ids)  # CACHE-009 (retired), not CACHE-008 -- trim's job, not janitor's
@@ -146,8 +171,13 @@ class TrimTest(unittest.TestCase):
 
     def test_delete_error_is_recorded_not_raised(self) -> None:
         result = trim(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=_failing_delete(), token=TOKEN,
-            repo=REPO_SLUG, dry_run=False,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=_failing_delete(),
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=False,
         )
         self.assertEqual(2, len(result.errors))
         self.assertEqual((), result.deleted)
@@ -169,8 +199,14 @@ class JanitorTest(unittest.TestCase):
         trim's job."""
 
         report = janitor(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=None, token=TOKEN, repo=REPO_SLUG,
-            dry_run=True, stale_days=999999,  # disable the stale-entry sweep for this assertion
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            stale_days=999999,  # disable the stale-entry sweep for this assertion
         )
         result, table = report.result, report.text
         planned_ids = {p.id for p in result.planned}
@@ -184,8 +220,16 @@ class JanitorTest(unittest.TestCase):
 
         far_future = datetime.datetime(2030, 1, 1, tzinfo=datetime.timezone.utc).timestamp()
         report = janitor(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=None, token=TOKEN, repo=REPO_SLUG,
-            dry_run=True, stale_days=5, now=far_future, max_deletes=100,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            stale_days=5,
+            now=far_future,
+            max_deletes=100,
         )
         result, _table = report.result, report.text
         planned_ids = {p.id for p in result.planned}
@@ -197,8 +241,14 @@ class JanitorTest(unittest.TestCase):
     def test_before_after_table_reflects_a_live_delete(self) -> None:
         calls: list[str] = []
         report = janitor(
-            self.ci, fetch=self.fetch, graphql=self.graphql, delete=_recording_delete(calls), token=TOKEN,
-            repo=REPO_SLUG, dry_run=False, stale_days=999999,
+            self.ci,
+            fetch=self.fetch,
+            graphql=self.graphql,
+            delete=_recording_delete(calls),
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=False,
+            stale_days=999999,
         )
         result, table = report.result, report.text
         self.assertEqual(4, len(result.deleted))
@@ -213,15 +263,24 @@ class JanitorTest(unittest.TestCase):
         `max`, a pre-prune, or eviction after review, never a blind sweep)."""
 
         entry = {
-            "id": 7777, "ref": "refs/heads/main",
+            "id": 7777,
+            "ref": "refs/heads/main",
             "key": f"setup-soldr-buildcache-v2-LinuxX64-{'d' * 16}",
-            "version": "v", "size_in_bytes": 500_000_000,
-            "created_at": "2026-10-20T00:00:00Z", "last_accessed_at": "2026-10-25T00:00:00Z",
+            "version": "v",
+            "size_in_bytes": 500_000_000,
+            "created_at": "2026-10-20T00:00:00Z",
+            "last_accessed_at": "2026-10-25T00:00:00Z",
         }
         fetch = _fetch_from({"total_count": 1, "actions_caches": [entry]})
         report = janitor(
-            self.ci, fetch=fetch, graphql=self.graphql, delete=None, token=TOKEN, repo=REPO_SLUG,
-            dry_run=True, stale_days=999999,
+            self.ci,
+            fetch=fetch,
+            graphql=self.graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            stale_days=999999,
         )
         result, _table = report.result, report.text
         warning = result.warning or ""
@@ -233,8 +292,13 @@ class JanitorTest(unittest.TestCase):
 
 def _entry(cid: int, key: str, ref: str, size: int, created: str, accessed: str) -> dict[str, object]:
     return {
-        "id": cid, "ref": ref, "key": key, "version": "v", "size_in_bytes": size,
-        "created_at": created, "last_accessed_at": accessed,
+        "id": cid,
+        "ref": ref,
+        "key": key,
+        "version": "v",
+        "size_in_bytes": size,
+        "created_at": created,
+        "last_accessed_at": accessed,
     }
 
 
@@ -263,16 +327,31 @@ class JanitorIssue23Test(unittest.TestCase):
         old = _iso(-3600)
         self.entries = [
             _entry(1, "setup-soldr-buildcache-v2-linux-x64-pr-7-aaaaaaaaaaaaaaaa", "refs/heads/feat", 5 * MB, old, old),
-            _entry(2, "setup-soldr-buildcache-v2-linux-x64-pr-8-bbbbbbbbbbbbbbbb", "refs/heads/other", 5 * MB, old, old),
+            _entry(
+                2, "setup-soldr-buildcache-v2-linux-x64-pr-8-bbbbbbbbbbbbbbbb", "refs/heads/other", 5 * MB, old, old
+            ),
             # PR #7 is closed, but this one is inside the 10-minute grace window
-            _entry(3, "setup-soldr-buildcache-v2-linux-x64-pr-7-young-cccccccccccccccc", "refs/heads/feat", 5 * MB,
-                   _iso(-60), _iso(-60)),
+            _entry(
+                3,
+                "setup-soldr-buildcache-v2-linux-x64-pr-7-young-cccccccccccccccc",
+                "refs/heads/feat",
+                5 * MB,
+                _iso(-60),
+                _iso(-60),
+            ),
         ]
 
     def _run(self, entries, graphql, ci=None):
         report = janitor(
-            ci or self.ci, fetch=_fetch_from({"actions_caches": entries}), graphql=graphql, delete=None,
-            token=TOKEN, repo=REPO_SLUG, dry_run=True, stale_days=999999, now=NOW,
+            ci or self.ci,
+            fetch=_fetch_from({"actions_caches": entries}),
+            graphql=graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            stale_days=999999,
+            now=NOW,
         )
         result, _table = report.result, report.text
         return result
@@ -297,8 +376,13 @@ class JanitorIssue23Test(unittest.TestCase):
         result = self._run(entries, graphql)
         self.assertEqual({20}, {p.id for p in result.planned})
         trimmed = trim(
-            self.ci, fetch=_fetch_from({"actions_caches": entries}), graphql=graphql, delete=None,
-            token=TOKEN, repo=REPO_SLUG, dry_run=True,
+            self.ci,
+            fetch=_fetch_from({"actions_caches": entries}),
+            graphql=graphql,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
         )
         self.assertNotIn(21, {p.id for p in trimmed.planned})
 
@@ -343,12 +427,30 @@ class JanitorIssue23Test(unittest.TestCase):
 
         old = _iso(-7200)
         entries = [
-            _entry(31, "setup-soldr-dylint-v2-3081971d3321c28a-test-f0b451a55dc2de6d", "refs/heads/main",
-                   50 * MB, old, _iso(-100)),
-            _entry(32, "setup-soldr-dylint-v2-3081971d3321c28a-integration-f0b451a55dc2de6d", "refs/heads/main",
-                   60 * MB, old, _iso(-200)),
-            _entry(33, "setup-soldr-dylint-v2-1111111111111111-test-f0b451a55dc2de6d", "refs/heads/main",
-                   10 * MB, old, _iso(-300)),
+            _entry(
+                31,
+                "setup-soldr-dylint-v2-3081971d3321c28a-test-f0b451a55dc2de6d",
+                "refs/heads/main",
+                50 * MB,
+                old,
+                _iso(-100),
+            ),
+            _entry(
+                32,
+                "setup-soldr-dylint-v2-3081971d3321c28a-integration-f0b451a55dc2de6d",
+                "refs/heads/main",
+                60 * MB,
+                old,
+                _iso(-200),
+            ),
+            _entry(
+                33,
+                "setup-soldr-dylint-v2-1111111111111111-test-f0b451a55dc2de6d",
+                "refs/heads/main",
+                10 * MB,
+                old,
+                _iso(-300),
+            ),
         ]
         planned = {p.id: p.reason for p in self._run(entries, None, self._lru_ci()).planned}
         self.assertNotIn(31, planned)
@@ -359,10 +461,17 @@ class JanitorIssue23Test(unittest.TestCase):
     def test_poisoned_entry_does_not_take_the_protected_slot(self) -> None:
         old = _iso(-7200)
         entries = [
-            _entry(41, "setup-soldr-dylint-v2-49c064eaa429735b-2b403828b00c09ec", "refs/heads/main",
-                   200, old, _iso(-100)),
-            _entry(42, "setup-soldr-dylint-v2-06f0ef039c4ec3d1-2b403828b00c09ec", "refs/heads/main",
-                   90 * MB, old, _iso(-200)),
+            _entry(
+                41, "setup-soldr-dylint-v2-49c064eaa429735b-2b403828b00c09ec", "refs/heads/main", 200, old, _iso(-100)
+            ),
+            _entry(
+                42,
+                "setup-soldr-dylint-v2-06f0ef039c4ec3d1-2b403828b00c09ec",
+                "refs/heads/main",
+                90 * MB,
+                old,
+                _iso(-200),
+            ),
         ]
         planned = {p.id: p.reason for p in self._run(entries, None, self._lru_ci()).planned}
         self.assertTrue(planned[41].startswith("CACHE-005"))
@@ -371,14 +480,33 @@ class JanitorIssue23Test(unittest.TestCase):
     def test_abandoned_variant_loses_protection_after_stale_window(self) -> None:
         old = _iso(-30 * 86400)
         entries = [
-            _entry(51, "setup-soldr-dylint-v2-aaaaaaaaaaaaaaaa-test-f0b451a55dc2de6d", "refs/heads/main",
-                   70 * MB, old, _iso(-100)),
-            _entry(52, "setup-soldr-dylint-v2-bbbbbbbbbbbbbbbb-gone-f0b451a55dc2de6d", "refs/heads/main",
-                   30 * MB, old, _iso(-20 * 86400)),
+            _entry(
+                51,
+                "setup-soldr-dylint-v2-aaaaaaaaaaaaaaaa-test-f0b451a55dc2de6d",
+                "refs/heads/main",
+                70 * MB,
+                old,
+                _iso(-100),
+            ),
+            _entry(
+                52,
+                "setup-soldr-dylint-v2-bbbbbbbbbbbbbbbb-gone-f0b451a55dc2de6d",
+                "refs/heads/main",
+                30 * MB,
+                old,
+                _iso(-20 * 86400),
+            ),
         ]
         report = janitor(
-            self._lru_ci(), fetch=_fetch_from({"actions_caches": entries}), graphql=None, delete=None,
-            token=TOKEN, repo=REPO_SLUG, dry_run=True, stale_days=7, now=NOW,
+            self._lru_ci(),
+            fetch=_fetch_from({"actions_caches": entries}),
+            graphql=None,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            stale_days=7,
+            now=NOW,
         )
         self.assertIn(52, {p.id for p in report.result.planned})
         self.assertNotIn(51, {p.id for p in report.result.planned})
@@ -423,8 +551,14 @@ class PrepruneTest(unittest.TestCase):
 
     def test_under_budget_without_lockfile_change_prunes_nothing(self) -> None:
         report = preprune(
-            self.ci, fetch=_fetch_from(_load("caches-live-template.json")), graphql=None, delete=None,
-            token=TOKEN, repo=REPO_SLUG, lockfile_changed=False, dry_run=True,
+            self.ci,
+            fetch=_fetch_from(_load("caches-live-template.json")),
+            graphql=None,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            lockfile_changed=False,
+            dry_run=True,
         )
         result, summary = report.result, report.text
         self.assertEqual((), result.planned)
@@ -435,8 +569,14 @@ class PrepruneTest(unittest.TestCase):
 
         ci_tiny_budget = replace(self.ci, cache=replace(self.ci.cache, budget="1B"))
         report = preprune(
-            ci_tiny_budget, fetch=_fetch_from(_load("caches-registry-per-job.json")), graphql=None, delete=None,
-            token=TOKEN, repo=REPO_SLUG, lockfile_changed=True, dry_run=True,
+            ci_tiny_budget,
+            fetch=_fetch_from(_load("caches-registry-per-job.json")),
+            graphql=None,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            lockfile_changed=True,
+            dry_run=True,
         )
         result, summary = report.result, report.text
         self.assertIn("OVER budget", summary)
@@ -470,24 +610,35 @@ class LruFootprintTest(unittest.TestCase):
         return _replace(ci, cache=_replace(ci.cache, family={"compile": fam}))
 
     def _entry(self, eid: int, used: str, mb: int) -> object:
-        from ci_lint.cache.audit import ClassifiedEntry
 
         return ClassifiedEntry(
             entry=CacheEntry(
-                id=eid, ref="refs/heads/main", key=f"k{eid}", version="v",
+                id=eid,
+                ref="refs/heads/main",
+                key=f"k{eid}",
+                version="v",
                 size_in_bytes=mb * 1024**2,
-                created_at="2026-10-01T00:00:00Z", last_accessed_at=used,
+                created_at="2026-10-01T00:00:00Z",
+                last_accessed_at=used,
             ),
-            family_id="compile", is_delta=False, delta=None,
-            is_retired=False, pr=None, pr_in_key=False,
+            family_id="compile",
+            is_delta=False,
+            delta=None,
+            is_retired=False,
+            pr=None,
+            pr_in_key=False,
         )
 
     def _family(self, shapes: tuple) -> object:
         from ci_lint.schema import CacheFamily
 
         return CacheFamily(
-            id="compile", via="setup-soldr:build-cache", max="1300MB",
-            per="none", evict="lru", shapes=shapes,
+            id="compile",
+            via="setup-soldr:build-cache",
+            max="1300MB",
+            per="none",
+            evict="lru",
+            shapes=shapes,
         )
 
     def test_a_shapes_family_is_evicted_against_its_shape_sum(self) -> None:
@@ -496,19 +647,15 @@ class LruFootprintTest(unittest.TestCase):
         # shapes sum to 2900 MB, so 2400 MB of live entries FITS. The old
         # `max x cardinality(per)` was 1300 x 1 = 1300 MB and would have
         # evicted both.
-        ci = self._ci(self._family((CacheShape("a", "1300MB"),
-                                    CacheShape("b", "1100MB"),
-                                    CacheShape("c", "500MB"))))
-        entries = [self._entry(1, "2026-10-04T00:00:00Z", 1200),
-                   self._entry(2, "2026-10-03T00:00:00Z", 1200)]
+        ci = self._ci(self._family((CacheShape("a", "1300MB"), CacheShape("b", "1100MB"), CacheShape("c", "500MB"))))
+        entries = [self._entry(1, "2026-10-04T00:00:00Z", 1200), self._entry(2, "2026-10-03T00:00:00Z", 1200)]
         self.assertEqual(_lru_evictions(ci, entries), ())
 
     def test_an_over_budget_shapes_family_still_evicts(self) -> None:
         from ci_lint.schema import CacheShape
 
         ci = self._ci(self._family((CacheShape("a", "1300MB"),)))
-        entries = [self._entry(1, "2026-10-04T00:00:00Z", 1200),
-                   self._entry(2, "2026-10-03T00:00:00Z", 1200)]
+        entries = [self._entry(1, "2026-10-04T00:00:00Z", 1200), self._entry(2, "2026-10-03T00:00:00Z", 1200)]
         self.assertEqual({e.cache_id for e in _lru_evictions(ci, entries)}, {2})
 
 
@@ -528,8 +675,16 @@ class JanitorRepoBudgetTest(unittest.TestCase):
 
     def _run(self, entries, **kwargs):
         report = janitor(
-            self.ci, fetch=_fetch_from({"actions_caches": entries}), graphql=None, delete=None,
-            token=TOKEN, repo=REPO_SLUG, dry_run=True, stale_days=999999, now=NOW, **kwargs,
+            self.ci,
+            fetch=_fetch_from({"actions_caches": entries}),
+            graphql=None,
+            delete=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            dry_run=True,
+            stale_days=999999,
+            now=NOW,
+            **kwargs,
         )
         result, _table = report.result, report.text
         return result

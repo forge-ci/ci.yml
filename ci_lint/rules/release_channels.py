@@ -55,8 +55,11 @@ def _c(name: str, pattern: str) -> Channel:
 # `apt-get install`, `choco install` of a build tool) publishes nothing and is
 # not matched: a pattern names a tap/bucket/manifest or a publish verb.
 EXTERNAL_CHANNELS: tuple[Channel, ...] = (
-    _c("Homebrew", r"homebrew-tap|homebrew-core|\bbrew\s+(?:bump-formula-pr|bump-cask-pr|bump|tap-new|test-bot)\b"
-       r"|bump-homebrew-formula|action-homebrew-bump"),
+    _c(
+        "Homebrew",
+        r"homebrew-tap|homebrew-core|\bbrew\s+(?:bump-formula-pr|bump-cask-pr|bump|tap-new|test-bot)\b"
+        r"|bump-homebrew-formula|action-homebrew-bump",
+    ),
     _c("Scoop", r"scoop-bucket|\bscoop\s+(?:bucket|checkver)\b"),
     _c("winget", r"winget-pkgs|wingetcreate|winget-releaser"),
     _c("Chocolatey", r"\bchoco\s+push\b|push\.chocolatey\.org"),
@@ -131,11 +134,14 @@ def check_rel_010(repo_root: Path) -> list[Finding]:
             hits = channels_in("\n".join(_strings(job)))
             if not hits:
                 continue
-            findings.append(Finding(
-                rule=RULE, path=wf.path,
-                message=f"release job '{job_id}' publishes to an external package channel ({', '.join(hits)}); "
-                "a channel failure would turn a completed release red and could not be retried alone",
-                fix="move the channel to its own workflow triggered by the published stable release "
-                f"(or the release workflow's completion) plus workflow_dispatch, and drop any `needs:` on it ({POLICY})",
-            ))
+            findings.append(
+                Finding(
+                    rule=RULE,
+                    path=wf.path,
+                    message=f"release job '{job_id}' publishes to an external package channel ({', '.join(hits)}); "
+                    "a channel failure would turn a completed release red and could not be retried alone",
+                    fix="move the channel to its own workflow triggered by the published stable release "
+                    f"(or the release workflow's completion) plus workflow_dispatch, and drop any `needs:` on it ({POLICY})",
+                )
+            )
     return findings

@@ -118,16 +118,20 @@ class Rust019SettingsTest(unittest.TestCase):
 
     def test_clippy_toml_well_formedness_only(self) -> None:
         # Absent key: fine (registration completeness is Candidate).
-        with _Repo({"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "clippy.toml": "# none\n"}) as root:
+        with _Repo(
+            {"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "clippy.toml": "# none\n"}
+        ) as root:
             self.assertEqual([], check_rust_019(root))
         # Present but malformed: violation.
-        bad = "await-holding-invalid-types = [{ path = \"x::Guard\" }]\n"
+        bad = 'await-holding-invalid-types = [{ path = "x::Guard" }]\n'
         with _Repo({"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "clippy.toml": bad}) as root:
             findings = check_rust_019(root)
         self.assertEqual(["clippy.toml"], _where(findings))
         self.assertIn("reason", findings[0].message)
         not_a_list = 'await-holding-invalid-types = "x::Guard"\n'
-        with _Repo({"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "clippy.toml": not_a_list}) as root:
+        with _Repo(
+            {"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "clippy.toml": not_a_list}
+        ) as root:
             findings = check_rust_019(root)
         self.assertEqual(["clippy.toml"], _where(findings))
 

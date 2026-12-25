@@ -34,8 +34,8 @@ import hashlib
 import re
 import tomllib
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from ci_lint.attestations import VALID, Definition
 from ci_lint.attestations import load_definition as load_attestation_definition
@@ -175,8 +175,14 @@ def audit_sampled(head_sha: str, rate: int) -> bool:
     return int(hashlib.sha256(head_sha.encode()).hexdigest()[:8], 16) % rate == 0
 
 
-def automatic_surfaces(repo: Path, rev: str, config_source: str, gate_run: tuple[str, ...],
-                       lane_runs: tuple[tuple[str, ...], ...], workflows: tuple[str, ...]) -> tuple[str, ...]:
+def automatic_surfaces(
+    repo: Path,
+    rev: str,
+    config_source: str,
+    gate_run: tuple[str, ...],
+    lane_runs: tuple[tuple[str, ...], ...],
+    workflows: tuple[str, ...],
+) -> tuple[str, ...]:
     """Files whose change alters what "passed locally" or the skipped jobs
     mean: the declaration, every repository file named in the gate's or a
     lane's argv, their statically resolvable tracked Python imports, each
@@ -221,10 +227,13 @@ def trust_surfaces(repo: Path, rev: str, base: GateConfig) -> tuple[str, ...]:
     """The declared plus automatic surfaces of the gate declared at `rev`."""
 
     assert base.trust is not None
-    workflows = tuple(sorted({job.split(":", 1)[0] for job in base.trust.skip}
-                             | ({base.verify.workflow} if base.verify else set())))
-    return (*base.trust.surfaces, *automatic_surfaces(
-        repo, rev, base.source, base.run, tuple(lane.run for lane in base.lanes), workflows))
+    workflows = tuple(
+        sorted({job.split(":", 1)[0] for job in base.trust.skip} | ({base.verify.workflow} if base.verify else set()))
+    )
+    return (
+        *base.trust.surfaces,
+        *automatic_surfaces(repo, rev, base.source, base.run, tuple(lane.run for lane in base.lanes), workflows),
+    )
 
 
 def standalone_trust(definition: Definition) -> TrustConfig:
@@ -283,8 +292,9 @@ def _resolve_base_trust(repo: Path, base_sha: str) -> _BaseTrust | None:
     return None
 
 
-def _valid_ci_gates(repo: Path, head_sha: str, definition: Definition | None,
-                    base: GateConfig | None) -> tuple[str, ...]:
+def _valid_ci_gates(
+    repo: Path, head_sha: str, definition: Definition | None, base: GateConfig | None
+) -> tuple[str, ...]:
     if definition is None:
         return ()
     ages: dict[str, float] = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
@@ -307,7 +317,8 @@ def _missing_local_gate_lanes(repo: Path, head_sha: str, base: GateConfig) -> tu
     # as present for the head-level check; its gates simply carry no
     # attestation (GATE-010: omission = not run, so CI runs them).
     return tuple(
-        lane.id for lane in base.lanes
+        lane.id
+        for lane in base.lanes
         if lane.id not in provenance and not (lane.optional and lane.id in not_applicable)
     )
 
@@ -318,8 +329,9 @@ def _check_head_proof(repo: Path, head_sha: str, resolved: _BaseTrust) -> _HeadP
     tampered = tampered_attestation_problems(repo, head_sha)
     if tampered:
         detail = "; ".join(tampered)
-        return _HeadProof(False, "head-not-attested",
-                          f"{head_sha[:12]} has tampered or malformed Ci-Attestation trailer(s): {detail}")
+        return _HeadProof(
+            False, "head-not-attested", f"{head_sha[:12]} has tampered or malformed Ci-Attestation trailer(s): {detail}"
+        )
     state = check_commit(repo, head_sha)
     if state.state == "attested":
         if resolved.base is not None and resolved.base.lanes:
@@ -328,8 +340,9 @@ def _check_head_proof(repo: Path, head_sha: str, resolved: _BaseTrust) -> _HeadP
                 valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
                 if valid_gates:
                     return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
-                return _HeadProof(False, "lanes-missing",
-                                  f"the trailer lacks base-declared lane(s) {', '.join(missing)}")
+                return _HeadProof(
+                    False, "lanes-missing", f"the trailer lacks base-declared lane(s) {', '.join(missing)}"
+                )
         return _HeadProof(True, "attested", "")
     # `attested-parent` (GitHub's "Update branch" merge) is fine for GATE-003
     # but not here: its tree includes base changes the local gate never saw.
@@ -350,8 +363,12 @@ def _surfaces_for(repo: Path, base_sha: str, resolved: _BaseTrust) -> tuple[str,
     surfaces = standalone_trust_surfaces(repo, base_sha, resolved.definition)
     if resolved.base is not None:
         extra = automatic_surfaces(
-            repo, base_sha, resolved.base.source, resolved.base.run,
-            tuple(lane.run for lane in resolved.base.lanes), (),
+            repo,
+            base_sha,
+            resolved.base.source,
+            resolved.base.run,
+            tuple(lane.run for lane in resolved.base.lanes),
+            (),
         )
         return tuple(dict.fromkeys((*surfaces, *extra)))
     return surfaces
@@ -400,7 +417,9 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         return _no("base-unavailable", f"cannot relate base {inp.base_sha[:12]} to head (fetch full history): {exc}")
     resolved = _resolve_base_trust(repo, inp.base_sha)
     if resolved is None:
-        return _no("not-opted-in", "the base commit does not enable [gate.trust] or standalone ci-attestations.yml jobs")
+        return _no(
+            "not-opted-in", "the base commit does not enable [gate.trust] or standalone ci-attestations.yml jobs"
+        )
     trust = resolved.trust
     hit = sorted(set((*inp.labels, *inp.title_tags)) & set(trust.full_labels))
     if hit:
@@ -408,7 +427,9 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
     if inp.head_repo and inp.base_repo and inp.head_repo != inp.base_repo:
         return _no("fork", f"head repository {inp.head_repo} is a fork of {inp.base_repo}")
     if (inp.author_association or "") not in TRUSTED_ASSOCIATIONS:
-        return _no("author-not-trusted", f"author association {inp.author_association or 'unknown'!r} has no write access")
+        return _no(
+            "author-not-trusted", f"author association {inp.author_association or 'unknown'!r} has no write access"
+        )
     proof = _check_head_proof(repo, inp.head_sha, resolved)
     if not proof.ok:
         return _no(proof.reason, proof.detail)
@@ -421,17 +442,25 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
     by_owner = bool(hits) and (inp.author_login or "").casefold() in trusted_owners(repo, inp.base_sha)
     blocking = next((hit for hit in hits if not by_owner or hit.path in OWNER_FIXED_SURFACES), None)
     if blocking is not None:
-        return _no("surface-changed",
-                   f"the PR changes {blocking.path} (surface {blocking.pattern}); only a remote run can validate it")
+        return _no(
+            "surface-changed",
+            f"the PR changes {blocking.path} (surface {blocking.pattern}); only a remote run can validate it",
+        )
     if audit_sampled(inp.head_sha, trust.audit_rate):
-        return _no("audit-sample", f"1-in-{trust.audit_rate} audit: this head runs remotely to measure attestation honesty")
+        return _no(
+            "audit-sample", f"1-in-{trust.audit_rate} audit: this head runs remotely to measure attestation honesty"
+        )
     if proof.via_ci_attestation:
         suffix = f"; Ci-Attestation gates {', '.join(proof.valid_gates)}"
     elif resolved.base is not None and resolved.base.lanes:
         suffix = f"; lanes {', '.join(lane.id for lane in resolved.base.lanes)}"
     else:
         suffix = ""
-    touched = f"{len(hits)} gate surface(s) touched by trusted owner {inp.author_login}" if hits else "no gate surface touched"
+    touched = (
+        f"{len(hits)} gate surface(s) touched by trusted owner {inp.author_login}"
+        if hits
+        else "no gate surface touched"
+    )
     detail = f"{inp.head_sha[:12]} attested for its tree, {len(changed)} changed path(s), {touched}{suffix}"
     if trust.mode == "shadow":
         return TrustDecision(False, True, "shadow", detail + " (mode = shadow: reported, not applied)")
@@ -460,32 +489,53 @@ class WorkflowFacts:
         return None
 
 
-def _decision_findings(job: WorkflowJob, workflow: str, workflows: WorkflowFacts, needle: str, per_job: str,
-                       path: str) -> list[Finding]:
+def _decision_findings(
+    job: WorkflowJob, workflow: str, workflows: WorkflowFacts, needle: str, per_job: str, path: str
+) -> list[Finding]:
     """The skip job's `if:` reads a trust decision, and every
     `needs.<id>.outputs.*` it reads is produced by a job `<id>` in the SAME
     workflow that runs `local-gate verify`: `needs:` cannot cross workflow
     files, so a missing or non-verify producer leaves the decision empty."""
 
-    decision_re = re.compile(rf"needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.(?:{TRUSTED_OUTPUT}|skip_{re.escape(job.job_id)})\b")
+    decision_re = re.compile(
+        rf"needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.(?:{TRUSTED_OUTPUT}|skip_{re.escape(job.job_id)})\b"
+    )
     producers = sorted(set(decision_re.findall(job.condition or "")))
     if not producers:
-        return [Finding(rule="GATE-008", path=path,
-                        message=f"skip job '{job.job_id}' has no job-level if: consuming {per_job} (or {needle}), so trust never skips it",
-                        fix=f"add `{per_job} != 'true'` to its if:")]
+        return [
+            Finding(
+                rule="GATE-008",
+                path=path,
+                message=f"skip job '{job.job_id}' has no job-level if: consuming {per_job} (or {needle}), so trust never skips it",
+                fix=f"add `{per_job} != 'true'` to its if:",
+            )
+        ]
     out: list[Finding] = []
     for producer in producers:
         backing = workflows.job(workflow, producer)
         if backing is None or not backing.runs_verify:
             what = "no such job" if backing is None else "that job never runs `local-gate verify`"
-            out.append(Finding(rule="GATE-008", path=path, status=Status.VIOLATION,
-                               message=f"skip job '{job.job_id}' consumes needs.{producer}.outputs.* but {workflow} has {what}",
-                               fix=f"add a job '{producer}' to {workflow} that runs `ci-lint local-gate verify --trust --github-output`"))
+            out.append(
+                Finding(
+                    rule="GATE-008",
+                    path=path,
+                    status=Status.VIOLATION,
+                    message=f"skip job '{job.job_id}' consumes needs.{producer}.outputs.* but {workflow} has {what}",
+                    fix=f"add a job '{producer}' to {workflow} that runs `ci-lint local-gate verify --trust --github-output`",
+                )
+            )
     return out
 
 
-def check_trust_static(trust: TrustConfig | None, *, verify_job: str | None, mirrors: tuple[str, ...],
-                       lane_ids: tuple[str, ...], source: str, workflows: WorkflowFacts) -> list[Finding]:
+def check_trust_static(
+    trust: TrustConfig | None,
+    *,
+    verify_job: str | None,
+    mirrors: tuple[str, ...],
+    lane_ids: tuple[str, ...],
+    source: str,
+    workflows: WorkflowFacts,
+) -> list[Finding]:
     """GATE-008 static half: every skip job consumes the verify job's
     `trusted` output, non-mirror skip jobs name their covering lanes, and
     the workflow still runs on default-branch pushes (the post-merge catch)."""
@@ -494,8 +544,14 @@ def check_trust_static(trust: TrustConfig | None, *, verify_job: str | None, mir
         return []
     out: list[Finding] = []
     if verify_job is None:
-        out.append(Finding(rule="GATE-008", path=source, message="[gate.trust] needs a 'verify' job to decide trust",
-                           fix="declare verify = '<workflow>:<job>' (GATE-002)"))
+        out.append(
+            Finding(
+                rule="GATE-008",
+                path=source,
+                message="[gate.trust] needs a 'verify' job to decide trust",
+                fix="declare verify = '<workflow>:<job>' (GATE-002)",
+            )
+        )
         return out
     verify_id = verify_job.split(":", 1)[1]
     for ref in trust.skip:
@@ -503,8 +559,14 @@ def check_trust_static(trust: TrustConfig | None, *, verify_job: str | None, mir
         path = f".github/workflows/{workflow}"
         job = workflows.job(workflow, job_id)
         if job is None:
-            out.append(Finding(rule="GATE-008", path=source, message=f"skip job '{ref}' does not exist",
-                               fix=f"point [gate.trust].skip at a real job in {path}"))
+            out.append(
+                Finding(
+                    rule="GATE-008",
+                    path=source,
+                    message=f"skip job '{ref}' does not exist",
+                    fix=f"point [gate.trust].skip at a real job in {path}",
+                )
+            )
             continue
         needle = f"needs.{verify_id}.outputs.{TRUSTED_OUTPUT}"
         per_job = f"needs.{verify_id}.outputs.skip_{job_id}"  # GATE-010 per-job decision
@@ -512,17 +574,33 @@ def check_trust_static(trust: TrustConfig | None, *, verify_job: str | None, mir
         if ref not in mirrors:
             lanes = trust.lanes_for(ref)
             if lanes is None:
-                out.append(Finding(rule="GATE-008", path=source,
-                                   message=f"skip job '{ref}' is not a GATE-001 mirror and names no covering lanes",
-                                   fix=f"add [gate.trust].covered-by.\"{ref}\" = [<lane ids>] after confirming those lanes run what it runs"))
+                out.append(
+                    Finding(
+                        rule="GATE-008",
+                        path=source,
+                        message=f"skip job '{ref}' is not a GATE-001 mirror and names no covering lanes",
+                        fix=f'add [gate.trust].covered-by."{ref}" = [<lane ids>] after confirming those lanes run what it runs',
+                    )
+                )
             else:
                 unknown = [lane for lane in lanes if lane not in lane_ids]
                 if unknown:
-                    out.append(Finding(rule="GATE-008", path=source,
-                                       message=f"covered-by for '{ref}' names undeclared lane(s) {', '.join(unknown)}",
-                                       fix="name lanes declared under [gate.lanes]"))
+                    out.append(
+                        Finding(
+                            rule="GATE-008",
+                            path=source,
+                            message=f"covered-by for '{ref}' names undeclared lane(s) {', '.join(unknown)}",
+                            fix="name lanes declared under [gate.lanes]",
+                        )
+                    )
         if workflow not in workflows.push_triggered:
-            out.append(Finding(rule="GATE-008", path=path, status=Status.VIOLATION,
-                               message=f"{workflow} has no push trigger, so a skipped PR run is never re-run after merge",
-                               fix="trigger the workflow on pushes to the default branch; that run is the post-merge catch"))
+            out.append(
+                Finding(
+                    rule="GATE-008",
+                    path=path,
+                    status=Status.VIOLATION,
+                    message=f"{workflow} has no push trigger, so a skipped PR run is never re-run after merge",
+                    fix="trigger the workflow on pushes to the default branch; that run is the post-merge catch",
+                )
+            )
     return out

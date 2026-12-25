@@ -114,9 +114,7 @@ def _to_job(path: Path, sample_index: int, job_index: int, raw: object) -> JobSa
     if not isinstance(required, bool):
         raise PrTimingError(f"{path}: samples[{sample_index}].jobs[{job_index}].required must be a bool")
     if not isinstance(exec_s, (int, float)) or isinstance(exec_s, bool):
-        raise PrTimingError(
-            f"{path}: samples[{sample_index}].jobs[{job_index}].execution_seconds must be a number"
-        )
+        raise PrTimingError(f"{path}: samples[{sample_index}].jobs[{job_index}].execution_seconds must be a number")
     return JobSample(name=name, required=required, execution_seconds=float(exec_s))
 
 
@@ -257,15 +255,21 @@ def compute_pr_timing(
     if breaching:
         last = results[-1]
         last_breaches = not last.insufficient_samples and (last.job_breach or last.critical_path_breach)
-        two_successive = len(results) >= 2 and last_breaches and (
-            not results[-2].insufficient_samples and (results[-2].job_breach or results[-2].critical_path_breach)
+        two_successive = (
+            len(results) >= 2
+            and last_breaches
+            and (not results[-2].insufficient_samples and (results[-2].job_breach or results[-2].critical_path_breach))
         )
         for r in breaching:
             what: list[str] = []
             if r.job_breach:
-                what.append(f"p75 required-job execution {r.p75_job_execution_seconds:.0f}s > {job_threshold_seconds:.0f}s")
+                what.append(
+                    f"p75 required-job execution {r.p75_job_execution_seconds:.0f}s > {job_threshold_seconds:.0f}s"
+                )
             if r.critical_path_breach:
-                what.append(f"p75 critical path {r.p75_critical_path_seconds:.0f}s > {critical_path_threshold_seconds:.0f}s")
+                what.append(
+                    f"p75 critical path {r.p75_critical_path_seconds:.0f}s > {critical_path_threshold_seconds:.0f}s"
+                )
             status = Status.VIOLATION if (r is last and two_successive) else Status.NEEDS_REVIEW
             note = (
                 "confirmed on two successive scans"

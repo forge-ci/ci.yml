@@ -65,8 +65,16 @@ def _write_dist(root: Path, sha: str = SHA) -> Path:
     entries = []
     for name, data in (("app-1.0-cp310-abi3-win_amd64.whl", b"wheel"), ("app-1.0.tar.gz", b"sdist")):
         (dist / name).write_bytes(data)
-        entries.append({"path": name, "kind": "x", "platform": None, "version": "1.0", "sha256": hashlib.sha256(data).hexdigest()})
-    manifest = {"schema_version": 1, "candidate_sha": sha, "ci_toml_digest": "d", "version": "1.0", "artifacts": entries}
+        entries.append(
+            {"path": name, "kind": "x", "platform": None, "version": "1.0", "sha256": hashlib.sha256(data).hexdigest()}
+        )
+    manifest = {
+        "schema_version": 1,
+        "candidate_sha": sha,
+        "ci_toml_digest": "d",
+        "version": "1.0",
+        "artifacts": entries,
+    }
     (dist / "release-manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
     return dist
 
@@ -170,8 +178,22 @@ class ResumePlanTest(unittest.TestCase):
         replay = self.root / "replay.json"
         replay.write_text(json.dumps(_happy()), encoding="utf-8")
         out = self.root / "gh_out"
-        argv = ["release", "resume-plan", "--repo", REPO, "--from-run", RUN, "--sha", SHA, "--dist", str(self.dist),
-                "--replay", str(replay), "--github-output", "--json"]
+        argv = [
+            "release",
+            "resume-plan",
+            "--repo",
+            REPO,
+            "--from-run",
+            RUN,
+            "--sha",
+            SHA,
+            "--dist",
+            str(self.dist),
+            "--replay",
+            str(replay),
+            "--github-output",
+            "--json",
+        ]
         for job in REQUIRED:
             argv += ["--required-job", job]
         with mock.patch.dict(os.environ, {"GITHUB_OUTPUT": str(out)}), redirect_stdout(io.StringIO()) as buf:
@@ -182,7 +204,9 @@ class ResumePlanTest(unittest.TestCase):
 
     def test_cli_usage_error(self) -> None:
         with redirect_stdout(io.StringIO()):
-            code = cli.main(["release", "resume-plan", "--repo", REPO, "--sha", "nope", "--dist", ".", "--required-job", "x"])
+            code = cli.main(
+                ["release", "resume-plan", "--repo", REPO, "--sha", "nope", "--dist", ".", "--required-job", "x"]
+            )
         self.assertEqual(2, code)
 
 

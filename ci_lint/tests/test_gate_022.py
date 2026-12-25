@@ -49,7 +49,9 @@ class InputAuditTest(TestCase):
 
     def test_cpp_lane(self) -> None:
         definition = _definition('["src/**"]', "  cpp/all/lint: {lane: lint}\n")
-        findings = self.audit({"src/a.cpp": "", "include/a.h": "", "CMakeLists.txt": "", "ci-attestations.yml": definition})
+        findings = self.audit(
+            {"src/a.cpp": "", "include/a.h": "", "CMakeLists.txt": "", "ci-attestations.yml": definition}
+        )
         self.assertIn("include/a.h", findings[0].message)
         self.assertIn("CMakeLists.txt", findings[0].message)
 

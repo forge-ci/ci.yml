@@ -30,7 +30,9 @@ CANDIDATE_SHA = "a" * 40
 def _write_sdist(directory: Path, *, dist: str = "demo_cli", version: str = "0.1.0", backend: str = "soldr") -> Path:
     sdist = directory / f"{dist}-{version}.tar.gz"
     pyproject = directory / "pyproject.toml"
-    pyproject.write_text(f'[build-system]\nrequires = ["soldr==1.2.3"]\nbuild-backend = "{backend}"\n', encoding="utf-8")
+    pyproject.write_text(
+        f'[build-system]\nrequires = ["soldr==1.2.3"]\nbuild-backend = "{backend}"\n', encoding="utf-8"
+    )
     with tarfile.open(sdist, "w:gz") as tf:
         tf.add(pyproject, arcname=f"{dist}-{version}/pyproject.toml")
     return sdist
@@ -44,7 +46,10 @@ class ExpectedWheelTagPatternTest(unittest.TestCase):
 
     def test_linux_arm64_declared_wheel_base(self) -> None:
         p = Platform(
-            id="linux-arm64", target="aarch64-unknown-linux-gnu", runs_on="ubuntu-24.04-arm", group="linux",
+            id="linux-arm64",
+            target="aarch64-unknown-linux-gnu",
+            runs_on="ubuntu-24.04-arm",
+            group="linux",
             wheel="manylinux_2_17",
         )
         self.assertRegex("manylinux_2_17_aarch64", expected_wheel_tag_pattern(p))
@@ -86,9 +91,7 @@ class ReleaseVerifyTest(unittest.TestCase):
 
     def test_green_set_has_no_pkg_006_findings(self) -> None:
         self._stage_green_set()
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         pkg006 = [f for f in report.findings if f.rule == "PKG-006"]
         self.assertEqual([], pkg006, [f.render() for f in pkg006])
         self.assertEqual("0.1.0", report.version)
@@ -108,21 +111,19 @@ class ReleaseVerifyTest(unittest.TestCase):
         _build_wheel(self.dist, platform_tag="manylinux_2_17_x86_64.manylinux2014_x86_64")
         _build_wheel(self.dist, platform_tag="win_amd64", cli_bytes=PE_X64)
         _write_sdist(self.dist)
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         pkg006 = [f for f in report.findings if f.rule == "PKG-006"]
         self.assertEqual([], pkg006, [f.render() for f in pkg006])
 
     def test_missing_platform_wheel_is_pkg_006(self) -> None:
         _build_wheel(self.dist, platform_tag="manylinux_2_17_x86_64")
         _write_sdist(self.dist)  # windows-x64's wheel never staged
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         self.assertTrue(
-            any(f.rule == "PKG-006" and "windows-x64" in f.message and "no staged wheel" in f.message
-                for f in report.findings)
+            any(
+                f.rule == "PKG-006" and "windows-x64" in f.message and "no staged wheel" in f.message
+                for f in report.findings
+            )
         )
 
     def test_duplicate_platform_wheel_is_pkg_006(self) -> None:
@@ -130,42 +131,32 @@ class ReleaseVerifyTest(unittest.TestCase):
         _build_wheel(self.dist, platform_tag="manylinux_2_17_x86_64", python_tag="cp311")
         _build_wheel(self.dist, platform_tag="win_amd64", cli_bytes=PE_X64)
         _write_sdist(self.dist)
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         self.assertTrue(
-            any(f.rule == "PKG-006" and "linux-x64" in f.message and "2 staged wheels" in f.message
-                for f in report.findings)
+            any(
+                f.rule == "PKG-006" and "linux-x64" in f.message and "2 staged wheels" in f.message
+                for f in report.findings
+            )
         )
 
     def test_extra_unmatched_wheel_is_pkg_006(self) -> None:
         self._stage_green_set()
         _build_wheel(self.dist, dist="demo_cli", platform_tag="musllinux_1_2_x86_64")
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
-        self.assertTrue(
-            any(f.rule == "PKG-006" and "matches no declared" in f.message for f in report.findings)
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
+        self.assertTrue(any(f.rule == "PKG-006" and "matches no declared" in f.message for f in report.findings))
 
     def test_version_mismatch_is_pkg_006(self) -> None:
         _build_wheel(self.dist, platform_tag="manylinux_2_17_x86_64", version="0.1.0")
         _build_wheel(self.dist, platform_tag="win_amd64", cli_bytes=PE_X64, version="0.2.0")
         _write_sdist(self.dist, version="0.1.0")
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
-        self.assertTrue(
-            any(f.rule == "PKG-006" and "inconsistent versions" in f.message for f in report.findings)
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
+        self.assertTrue(any(f.rule == "PKG-006" and "inconsistent versions" in f.message for f in report.findings))
         self.assertIsNone(report.version)
 
     def test_missing_sdist_is_pkg_006(self) -> None:
         _build_wheel(self.dist, platform_tag="manylinux_2_17_x86_64")
         _build_wheel(self.dist, platform_tag="win_amd64", cli_bytes=PE_X64)
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         self.assertTrue(any(f.rule == "PKG-006" and "no sdist" in f.message for f in report.findings))
 
     def test_underlying_wheel_check_findings_surface(self) -> None:
@@ -174,9 +165,7 @@ class ReleaseVerifyTest(unittest.TestCase):
         _build_wheel(self.dist, platform_tag="manylinux_2_17_x86_64", include_native=False)
         _build_wheel(self.dist, platform_tag="win_amd64", cli_bytes=PE_X64)
         _write_sdist(self.dist)
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         self.assertTrue(any(f.rule == "PKG-005" for f in report.findings))
 
     def test_bad_sha_raises(self) -> None:
@@ -186,9 +175,7 @@ class ReleaseVerifyTest(unittest.TestCase):
 
     def test_manifest_written_with_sha256_and_candidate_sha(self) -> None:
         self._stage_green_set()
-        report = verify_staged_artifacts(
-            self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef"
-        )
+        report = verify_staged_artifacts(self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef")
         manifest_path = write_release_manifest(report, self.dist)
         self.assertTrue(manifest_path.is_file())
         payload = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -226,8 +213,10 @@ class ReleaseVerifyTest(unittest.TestCase):
             self.ci, self.dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="deadbeef", smoke_dir=smoke_dir
         )
         self.assertTrue(
-            any(f.rule == "PKG-006" and "smoke failed" in f.message and "win_amd64" in f.message
-                for f in report.findings)
+            any(
+                f.rule == "PKG-006" and "smoke failed" in f.message and "win_amd64" in f.message
+                for f in report.findings
+            )
         )
 
     def test_smoke_all_passing_is_clean(self) -> None:
