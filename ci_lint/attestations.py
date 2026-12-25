@@ -71,8 +71,10 @@ CPP_OSES: tuple[str, ...] = ("linux", "windows", "macos", "freebsd", "android", 
 CPP_ARCHES: tuple[str, ...] = ("x64", "x86", "arm64", "armv7", "riscv64", "universal")
 _CPP_OS_ARCH = re.compile(rf"^(?:{'|'.join(CPP_OSES)})-(?:{'|'.join(CPP_ARCHES)})$")
 _TRAILER = re.compile(rf"^{TRAILER_KEY}:\s*(?P<body>\{{.*\}})\s*$", re.MULTILINE)
-# A record that was started (`{`) but never closed. Prose naming the key is not one.
-_CUT_OFF = re.compile(rf"^{TRAILER_KEY}:[ \t]*\{{(?:.*[^}}\s])?[ \t\r]*$", re.MULTILINE)
+# Every line that starts with a key of a record ci-lint reads: `Ci-Attestation`,
+# `Ci-Remote-Attestation` and the GATE-003 `Local-Gate`.
+_RECORD_LINE = re.compile(r"^(?P<key>Ci-Attestation|Ci-Remote-Attestation|Local-Gate):(?P<rest>.*)$", re.MULTILINE)
+_LOCAL_GATE_BODY = re.compile(r"v1 tree=[0-9a-f]{40}( secs=\d+)?( lanes=[^\s,:]+:[^\s,]+(,[^\s,:]+:[^\s,]+)*)?")
 _REMOTE_TRAILER = re.compile(r"^Ci-Remote-Attestation:\s*(?P<body>\{.*\})\s*$", re.MULTILINE)
 _JOB = re.compile(r"^[^/:]+:[^:]+$")
 # prooft's `remote:` section (prooft `policy.py`, `_remote`): who may sign a
@@ -484,7 +486,10 @@ class CommitAttestations:
 
     @property
     def valid(self) -> tuple[str, ...]:
-        """The gates that count as proof. Read this, never `statuses`."""
+        """The gates that count as proof. Read this, never `statuses`. None do
+        when a record is unreadable: it may have named any gate."""
+        if self.malformed:
+            return ()
         return tuple(s.gate for s in self.statuses if s.state == VALID and self.state(s.gate) == VALID)
 
     @property
@@ -547,8 +552,40 @@ def verify_commit(  # noqa: C901
     for gate in definition.gates:
         if gate.path not in attested:
             statuses.append(GateStatus(gate.path, MISSING, "omitted: not run locally"))
-    cut_off = (f"malformed {TRAILER_KEY} trailer: the record is cut off" for _ in _CUT_OFF.finditer(message))
-    return CommitAttestations(sha, tuple(statuses), (*(i.error for i in parsed if i.error), *cut_off))
+    return CommitAttestations(sha, tuple(statuses), unreadable_records(message))
+
+
+def unreadable_records(message: str) -> tuple[str, ...]:
+    """One problem per record line of `message` that cannot be read (cut off or
+    garbled). Any of them means the commit proves nothing (ci.yml#701)."""
+    problems: list[str] = []
+    for match in _RECORD_LINE.finditer(message):
+        key, body = match.group("key"), match.group("rest").strip()
+        if key == "Local-Gate":
+            if not _LOCAL_GATE_BODY.fullmatch(body):
+                problems.append(f"malformed {key} trailer: expected `v1 tree=<sha> [secs=N] [lanes=id:via,...]`")
+        elif not (body.startswith("{") and body.endswith("}")):
+            why = "the record is cut off" if body.startswith("{") else "expected a JSON object"
+            problems.append(f"malformed {key} trailer: {why}")
+        elif key == TRAILER_KEY:
+            problems.extend(i.error for i in parse_trailers(f"{key}: {body}") if i.error)
+        elif _remote_gate(body) is None:
+            problems.append(f"malformed {key} trailer: not a version 1 record with gate, tree and evidence")
+    return tuple(problems)
+
+
+def _remote_gate(body: str) -> str | None:
+    """The gate a well-formed `Ci-Remote-Attestation` body names, else None."""
+    try:
+        raw: JsonValue = json.loads(body)
+    except ValueError:
+        return None
+    if not isinstance(raw, dict) or raw.get("v") != 1:
+        return None
+    gate = raw.get("gate")
+    if isinstance(gate, str) and isinstance(raw.get("tree"), str) and isinstance(raw.get("evidence"), str):
+        return gate
+    return None
 
 
 def _repeated_remote_gates(message: str) -> tuple[str, ...]:
@@ -557,14 +594,8 @@ def _repeated_remote_gates(message: str) -> tuple[str, ...]:
     seen: set[str] = set()
     repeated: list[str] = []
     for match in _REMOTE_TRAILER.finditer(message):
-        try:
-            raw: JsonValue = json.loads(match.group("body"))
-        except ValueError:
-            continue
-        if not isinstance(raw, dict) or raw.get("v") != 1:
-            continue
-        gate = raw.get("gate")
-        if not (isinstance(gate, str) and isinstance(raw.get("tree"), str) and isinstance(raw.get("evidence"), str)):
+        gate = _remote_gate(match.group("body"))
+        if gate is None:
             continue
         if gate in seen:
             repeated.append(gate)
@@ -590,6 +621,10 @@ def decide_jobs(
     for job in skip_jobs:
         if not head_trusted:
             out.append(JobDecision(job, False, "head not trusted (GATE-008)"))
+            continue
+        if commit is not None and commit.malformed:
+            why = "; ".join(commit.malformed)
+            out.append(JobDecision(job, False, f"unreadable record on the head (amend its message): {why}"))
             continue
         if definition is None or commit is None:
             out.append(JobDecision(job, True, "trusted head; no ci-attestations.yml on the base"))
