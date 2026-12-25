@@ -4,7 +4,9 @@ candidate)."""
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from ci_lint.finding import Status
 from ci_lint.rules.m2_22 import check_gen_007, check_rust_008, check_rust_010
@@ -72,6 +74,25 @@ class Rust010Test(unittest.TestCase):
     def test_green_linux_guarded_pre_build_save_is_clean(self) -> None:
         findings = check_rust_010(fixture("RUST-010", "green"))
         self.assertEqual([], findings)
+
+    def test_non_string_run_before_a_cook_save_is_a_violation(self) -> None:
+        # ci.yml#589: a list here was stringified, matched no build command,
+        # and the post-build save passed without a word.
+        for value in ("[cargo, build]", "{cmd: cargo build}", "1"):
+            with self.subTest(value=value), tempfile.TemporaryDirectory() as tmp:
+                workflows = Path(tmp) / ".github" / "workflows"
+                workflows.mkdir(parents=True)
+                (workflows / "ci.yml").write_text(
+                    "on: push\njobs:\n  build:\n    runs-on: ubuntu-24.04\n    steps:\n"
+                    f"      - run: {value}\n"
+                    "      - run: soldr cook save\n        if: github.ref_name == 'main'\n",
+                    encoding="utf-8",
+                )
+                findings = check_rust_010(Path(tmp))
+                bad = [f for f in findings if f.status == Status.VIOLATION]
+                self.assertEqual(["RUST-010"], rule_ids(bad), findings)
+                self.assertEqual(".github/workflows/ci.yml", bad[0].path)
+                self.assertIn("jobs.build.steps[0].run is not a string", bad[0].message)
 
 
 if __name__ == "__main__":

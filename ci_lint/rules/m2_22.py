@@ -328,6 +328,31 @@ def _step_has_default_branch_guard(step: dict[str, YamlValue]) -> bool:
     return any(hint in lowered for hint in _DEFAULT_BRANCH_GUARD_HINTS)
 
 
+def _run_texts(steps: list[dict[str, YamlValue]]) -> list[str]:
+    """Every `run:` that is a string; `_malformed_run_findings` reports the rest."""
+
+    return [run for step in steps if isinstance(run := step.get("run"), str)]
+
+
+def _malformed_run_findings(path: str, job_id: str, steps: list[dict[str, YamlValue]]) -> list[Finding]:
+    """A non-string `run:` cannot be read as shell commands, so what it builds
+    is unknown: report it rather than stringify it and find nothing."""
+
+    return [
+        Finding(
+            rule="RUST-010",
+            path=path,
+            message=(
+                f"jobs.{job_id}.steps[{index}].run is not a string (got {type(run).__name__}), so RUST-010 "
+                "cannot tell whether it builds before a 'soldr cook' save"
+            ),
+            fix=f"make jobs.{job_id}.steps[{index}].run a shell string in {path}",
+        )
+        for index, step in enumerate(steps)
+        if (run := step.get("run")) is not None and not isinstance(run, str)
+    ]
+
+
 def check_rust_010(repo_root: Path) -> list[Finding]:  # noqa: C901
     findings: list[Finding] = []
     for wf in load_workflows(repo_root):
@@ -379,8 +404,10 @@ def check_rust_010(repo_root: Path) -> list[Finding]:  # noqa: C901
                                     "repository's default branch, so a save never runs from an arbitrary ref",
                                 )
                             )
+                        if _cook_is_save(remaining):
+                            findings.extend(_malformed_run_findings(wf.path, job_id, steps[:i]))
                         if _cook_is_save(remaining) and any(
-                            _is_build_like(t) for prior in steps[:i] for t in find_commands(str(prior.get("run") or ""))
+                            _is_build_like(t) for text in _run_texts(steps[:i]) for t in find_commands(text)
                         ):
                             findings.append(
                                 Finding(
