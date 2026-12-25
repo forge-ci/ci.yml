@@ -15,6 +15,7 @@ default cannot be resolved offline and is not checked here (RUST-014 covers it).
 import re
 import tomllib
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ci_lint.finding import Finding
@@ -26,6 +27,7 @@ RULE = "GATE-021"
 SKIPPED_PARTS = frozenset({"tests", "fixtures", "vendor", "_vender", "node_modules", "target"})
 WEAK_SEVERITIES = frozenset({"error", "warning"})
 SHEBANG = re.compile(rb"^#!\s*(?:/\S*/env\s+(?:-\S+\s+)*)?(?:/\S*/)?(?:ba|da|k)?sh(?:\s|$)")
+TomlValue = str | int | float | bool | list["TomlValue"] | dict[str, "TomlValue"] | None
 SEVERITY = re.compile(r"^(?:-S|--severity=?)(.*)$")
 SOLDR_TOOLS = frozenset({"soldr"})
 SOLDR_SHELL_SINCE = (0, 9, 69)
@@ -72,24 +74,30 @@ def _runs_shell_step(command: tuple[str, ...], path: str) -> bool:
     return words[0] == "lint" and (len(words) == 1 or words[1] not in SHELL_FREE_SUITES)
 
 
-def _soldr_shell_config(repo: Path) -> tuple[bool, str | None]:
+@dataclass(frozen=True)
+class SoldrShell:
+    enabled: bool = True
+    weak_severity: str | None = None
+
+
+def _soldr_shell_config(repo: Path) -> SoldrShell:
     """Whether `[*.metadata.soldr.lint]` keeps the shell step, and its weak severity."""
     try:
         manifest = tomllib.loads((repo / "Cargo.toml").read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return True, None
+        return SoldrShell()
     for section in ("workspace", "package"):
-        node: object = manifest
+        node: TomlValue = manifest
         for key in (section, "metadata", "soldr", "lint"):
             node = node.get(key) if isinstance(node, dict) else None
         if not isinstance(node, dict):
             continue
         shell, steps = node.get("shell", True), node.get("steps")
         if shell is False or (isinstance(steps, list) and "shell" not in steps):
-            return False, None
+            return SoldrShell(enabled=False)
         severity = shell.get("severity") if isinstance(shell, dict) else None
-        return True, severity if severity in WEAK_SEVERITIES else None
-    return True, None
+        return SoldrShell(weak_severity=severity if severity in WEAK_SEVERITIES else None)
+    return SoldrShell()
 
 
 def _step_lists(node: YamlValue) -> Iterator[list[YamlValue]]:
@@ -135,13 +143,13 @@ def _soldr_lint_findings(repo: Path, paths: list[str]) -> list[Finding] | None:
         for path in surface
         for command in commands(repo / path, SOLDR_TOOLS)
     )
-    enabled, weak = _soldr_shell_config(repo)
-    if not invoked or not enabled or any(_pins_old_soldr(repo, path) for path in surface):
+    shell = _soldr_shell_config(repo)
+    if not invoked or not shell.enabled or any(_pins_old_soldr(repo, path) for path in surface):
         return None
-    if weak is None:
+    if shell.weak_severity is None:
         return []
     return [Finding(
-        RULE, f"soldr lint's shell step runs shellcheck at severity {weak}; use info or lower",
+        RULE, f"soldr lint's shell step runs shellcheck at severity {shell.weak_severity}; use info or lower",
         fix="drop `severity` from [workspace.metadata.soldr.lint] shell (the default is info)",
         path="Cargo.toml",
     )]
