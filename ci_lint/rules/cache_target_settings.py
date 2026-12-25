@@ -161,7 +161,9 @@ def _uses_pyo3(repo_root: Path) -> bool:
     return False
 
 
-def _job_calls(repo_root: Path, wf_path: str, job_id: str, job: dict[str, YamlValue], base_env: dict[str, str], raw: list[str]) -> list[BuildCall]:  # noqa: C901
+def _job_calls(  # noqa: C901
+    repo_root: Path, wf_path: str, job_id: str, job: dict[str, YamlValue], base_env: dict[str, str], raw: list[str]
+) -> list[BuildCall]:
     out: list[BuildCall] = []
     job_env = dict(base_env)
     merge_env(job_env, job)
@@ -191,8 +193,14 @@ def _job_calls(repo_root: Path, wf_path: str, job_id: str, job: dict[str, YamlVa
                     for call in script_calls(repo_root / rel):
                         if call.has_cwd:
                             continue  # a different cwd may mean a different target dir
-                        site = BuildCall(rel, call.line, f"{loc} -> {rel} line {call.line}",
-                                         source_line(repo_root / rel, call.line), "", Settings("", "", ""))
+                        site = BuildCall(
+                            rel,
+                            call.line,
+                            f"{loc} -> {rel} line {call.line}",
+                            source_line(repo_root / rel, call.line),
+                            "",
+                            Settings("", "", ""),
+                        )
                         found = _call(call.tokens, cmd_env, cwd, site)
                         if found is not None:
                             out.append(found)

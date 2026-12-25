@@ -26,12 +26,11 @@ first job of `ci.yml`). Nothing is called "precheck" any more:
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
@@ -52,6 +51,7 @@ JANITOR_GROUP = "cache-janitor"
 
 INSTALL_ACTIONS: frozenset[str] = frozenset({"astral-sh/setup-uv", "actions/setup-python"})
 INSTALL_RUN_RE = re.compile(r"(?:^|[\s;&|(])(?:uv|uvx|pip|pip3|pipx)(?=\s|$)|-m\s+pip\b")
+
 
 @dataclass(frozen=True)
 class PrKeyInput:

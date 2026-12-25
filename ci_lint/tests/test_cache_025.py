@@ -17,8 +17,8 @@ from pathlib import Path
 from ci_lint.exceptions import apply_exceptions
 from ci_lint.finding import Status
 from ci_lint.precheck import run_precheck
-from ci_lint.schema import ExceptionEntry, load_ci_toml
 from ci_lint.rules.swatinem_ban import check_cache_025, scan_text
+from ci_lint.schema import ExceptionEntry, load_ci_toml
 from ci_lint.tests.helpers import fixture, requires_yaml_tooling
 
 

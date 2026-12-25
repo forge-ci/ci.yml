@@ -75,9 +75,15 @@ def settings(**overrides: str) -> sp.Settings:
 
 class LeaseSelectionTest(unittest.TestCase):
     def reserve(self, responses: list[dict], step: float = 3) -> tuple[sp.Decision, list[str]]:
-        lease = settings(source="lease", lease_class="linux-x64-large", lease_job="build", run_id="42",
-                         run_attempt="1", oidc_url="https://pipelines.actions.githubusercontent.com/oidc",
-                         oidc_token=TOKEN)
+        lease = settings(
+            source="lease",
+            lease_class="linux-x64-large",
+            lease_job="build",
+            run_id="42",
+            run_attempt="1",
+            oidc_url="https://pipelines.actions.githubusercontent.com/oidc",
+            oidc_token=TOKEN,
+        )
         now = [0.0]
         urls = []
 
@@ -86,30 +92,43 @@ class LeaseSelectionTest(unittest.TestCase):
             self.assertGreater(timeout, 0)
             urls.append(url)
             if url == sp.LEDGER_URL:
-                self.assertEqual(body, {"class": "linux-x64-large", "job": "build",
-                                        "run_id": 42, "run_attempt": 1, "labels": []})
+                self.assertEqual(
+                    body, {"class": "linux-x64-large", "job": "build", "run_id": 42, "run_attempt": 1, "labels": []}
+                )
                 return responses.pop(0)
             return {"released": True}
 
         fetch = FakeApi({"value": "signed-identity"})
-        result = sp.reserve_runner(lease, fetch, '"ubuntu-latest"', post=post, clock=lambda: now[0],
-                                   delay=lambda _: now.__setitem__(0, now[0] + step))
+        result = sp.reserve_runner(
+            lease,
+            fetch,
+            '"ubuntu-latest"',
+            post=post,
+            clock=lambda: now[0],
+            delay=lambda _: now.__setitem__(0, now[0] + step),
+        )
         self.assertEqual(fetch.urls, [lease.oidc_url + "?audience=signal.forge-ci.com"])
         return result, urls
 
     def test_waits_for_online_runner_without_releasing_the_grant(self) -> None:
         lease_id = "a" * 24
         labels = ["self-hosted", "lease-" + lease_id]
-        result, urls = self.reserve([{"grant": False, "reason": "runner_starting", "lease_id": lease_id},
-                                     {"grant": True, "runs_on": labels, "lease_id": lease_id, "ttl_s": 120}], step=69)
+        result, urls = self.reserve(
+            [
+                {"grant": False, "reason": "runner_starting", "lease_id": lease_id},
+                {"grant": True, "runs_on": labels, "lease_id": lease_id, "ttl_s": 120},
+            ],
+            step=69,
+        )
         self.assertTrue(result.pool)
         self.assertEqual(json.loads(result.runs_on), labels)
         self.assertEqual(urls, [sp.LEDGER_URL, sp.LEDGER_URL])
 
     def test_timeout_releases_the_reservation_and_uses_hosted(self) -> None:
         lease_id = "b" * 24
-        result, urls = self.reserve([{"grant": False, "reason": "runner_starting", "lease_id": lease_id}],
-                                    step=sp.LEASE_WAIT_SECONDS)
+        result, urls = self.reserve(
+            [{"grant": False, "reason": "runner_starting", "lease_id": lease_id}], step=sp.LEASE_WAIT_SECONDS
+        )
         self.assertFalse(result.pool)
         self.assertEqual(json.loads(result.runs_on), "ubuntu-latest")
         self.assertEqual(urls, [sp.LEDGER_URL, f"{sp.LEDGER_URL}/{lease_id}/release"])
@@ -170,7 +189,9 @@ class EventTrust(unittest.TestCase):
         self.assertFalse(self._pr_event(None).pool)
 
     def test_unreadable_event_payload_is_hosted(self) -> None:
-        decision, _ = run(settings(event="pull_request", event_path="/nonexistent/event.json"), FakeApi(page(runner(1))))
+        decision, _ = run(
+            settings(event="pull_request", event_path="/nonexistent/event.json"), FakeApi(page(runner(1)))
+        )
         self.assertFalse(decision.pool)
 
     def test_pull_request_target_is_never_pooled(self) -> None:
@@ -241,8 +262,14 @@ class TokenAndErrors(unittest.TestCase):
                 self.assertIn("::warning::", out)
 
     def test_invalid_config_falls_back_without_api(self) -> None:
-        for override in ({"labels": "self-hosted"}, {"labels": '["a", ""]'}, {"labels": '{"a": 1}'},
-                         {"min_idle": "x"}, {"min_idle": "0"}, {"mode": "always"}):
+        for override in (
+            {"labels": "self-hosted"},
+            {"labels": '["a", ""]'},
+            {"labels": '{"a": 1}'},
+            {"min_idle": "x"},
+            {"min_idle": "0"},
+            {"mode": "always"},
+        ):
             with self.subTest(override=override):
                 api = FakeApi(page(runner(1)))
                 decision, out = run(settings(**override), api)
@@ -362,10 +389,22 @@ QUICK = ["Linux", "forge-quick", "self-hosted"]
 
 
 def status(*groups: dict, org: str = "FastLED", state: str = "ok", age: object = 1.5, **top: object) -> dict:
-    entry = {"state": state, "error": None, "fetched_at": "2026-11-21T08:29:57Z", "age_s": age,
-             "runners": list(groups), "dispatcher": None}
-    doc = {"schema": "forge-ci.pool-status", "version": 1, "generated_at": "2026-11-21T08:29:58Z",
-           "ttl_s": 10, "max_age_s": 30, "orgs": {org: entry}}
+    entry = {
+        "state": state,
+        "error": None,
+        "fetched_at": "2026-11-21T08:29:57Z",
+        "age_s": age,
+        "runners": list(groups),
+        "dispatcher": None,
+    }
+    doc = {
+        "schema": "forge-ci.pool-status",
+        "version": 1,
+        "generated_at": "2026-11-21T08:29:58Z",
+        "ttl_s": 10,
+        "max_age_s": 30,
+        "orgs": {org: entry},
+    }
     doc.update(top)
     return doc
 
@@ -489,8 +528,12 @@ class SignalSource(unittest.TestCase):
                 self.assertIn("::warning::", out)
 
     def test_http_errors_and_timeouts_are_hosted(self) -> None:
-        for error in (HTTPError(STATUS_URL, 503, "unavailable", None, None), HTTPError(STATUS_URL, 502, "x", None, None),
-                      URLError("refused"), TimeoutError("slow")):
+        for error in (
+            HTTPError(STATUS_URL, 503, "unavailable", None, None),
+            HTTPError(STATUS_URL, 502, "x", None, None),
+            URLError("refused"),
+            TimeoutError("slow"),
+        ):
             with self.subTest(error=type(error).__name__):
                 decision, out = run(signal(), FakeApi(error=error))
                 self.assertFalse(decision.pool)
@@ -512,10 +555,24 @@ class SignalSource(unittest.TestCase):
 
     @staticmethod
     def _lane(spare: int, labels: list[str] | None = None, age: object = 12.0, host: str = "dell-fsx3mn2") -> dict:
-        names = labels if labels is not None else [
-            "self-hosted", "linux", "x64", "nixos-host", "forge-pool", "forge-dispatch", host, "obs-ubuntu-2604"]
-        return {"host": host, "age_s": age, "lane": "obs-rust", "labels": names, "idle": 0, "busy": 0,
-                "starting": 0, "max": 10, "room": spare, "queued": 0, "spare": spare}
+        names = (
+            labels
+            if labels is not None
+            else ["self-hosted", "linux", "x64", "nixos-host", "forge-pool", "forge-dispatch", host, "obs-ubuntu-2604"]
+        )
+        return {
+            "host": host,
+            "age_s": age,
+            "lane": "obs-rust",
+            "labels": names,
+            "idle": 0,
+            "busy": 0,
+            "starting": 0,
+            "max": 10,
+            "room": spare,
+            "queued": 0,
+            "spare": spare,
+        }
 
     def test_floor_zero_lane_with_room_is_selectable(self) -> None:
         labels = '["self-hosted","forge-pool","obs-ubuntu-2604"]'
@@ -605,8 +662,13 @@ class SignalSource(unittest.TestCase):
         self.assertIn("count-room:", action)
 
     def test_settings_from_env_reads_source_and_url(self) -> None:
-        cfg = sp.settings_from_env({"GITHUB_REPOSITORY": "forge-ci/soldr", "POOL_SOURCE": "signal",
-                                    "POOL_STATUS_URL": "https://x.test/v1/pool"})
+        cfg = sp.settings_from_env(
+            {
+                "GITHUB_REPOSITORY": "forge-ci/soldr",
+                "POOL_SOURCE": "signal",
+                "POOL_STATUS_URL": "https://x.test/v1/pool",
+            }
+        )
         self.assertEqual((cfg.source, cfg.status_url), ("signal", "https://x.test/v1/pool"))
 
     def test_github_fetch_sends_no_authorization_without_token(self) -> None:
@@ -740,8 +802,9 @@ class Bypass(unittest.TestCase):
         self.assertEqual(api.urls, [])
 
     def test_offset_expiry_is_honoured(self) -> None:
-        decision, _ = run_at(settings(bypass_reason=REASON, bypass_until="2026-11-28T13:00:00+02:00"),
-                             FakeApi(page(runner(1))))
+        decision, _ = run_at(
+            settings(bypass_reason=REASON, bypass_until="2026-11-28T13:00:00+02:00"), FakeApi(page(runner(1)))
+        )
         self.assertTrue(decision.pool)  # 11:00Z is before NOW: expired
 
     def test_expired_bypass_is_ignored_and_reported(self) -> None:
@@ -780,15 +843,22 @@ class ConfigErrorPublishing(unittest.TestCase):
             self.assertIn(FUTURE, text)
 
     def test_settings_from_env_reads_bound_and_bypass(self) -> None:
-        cfg = sp.settings_from_env({"GITHUB_REPOSITORY": "forge-ci/soldr", "POOL_MAX_MIN_IDLE": "6",
-                                    "POOL_BYPASS_REASON": REASON, "POOL_BYPASS_UNTIL": FUTURE})
+        cfg = sp.settings_from_env(
+            {
+                "GITHUB_REPOSITORY": "forge-ci/soldr",
+                "POOL_MAX_MIN_IDLE": "6",
+                "POOL_BYPASS_REASON": REASON,
+                "POOL_BYPASS_UNTIL": FUTURE,
+            }
+        )
         self.assertEqual((cfg.max_min_idle, cfg.bypass_reason, cfg.bypass_until), ("6", REASON, FUTURE))
 
 
 class ActionWiresPolicyInputs(unittest.TestCase):
     def test_config_error_fails_the_action_instead_of_falling_back(self) -> None:
         action = (Path(__file__).resolve().parents[2] / "actions" / "pool-select" / "action.yml").read_text(
-            encoding="utf-8")
+            encoding="utf-8"
+        )
         for name in ("max-min-idle", "bypass-reason", "bypass-until"):
             self.assertIn(f"\n  {name}:\n", action)
         self.assertIn("POOL_BYPASS_UNTIL: ${{ inputs.bypass-until }}", action)
@@ -821,8 +891,9 @@ class RouteSelection(unittest.TestCase):
         self.assertEqual(route.args[0].full_url, "https://signal.forge-ci.com/v2/route")
         self.assertEqual(route.args[0].get_method(), "POST")
         self.assertEqual(route.args[0].get_header("Authorization"), "Bearer job-identity")
-        self.assertEqual(json.loads(route.args[0].data),
-                         {key: case[key] for key in ("repo", "ref", "event", "labels", "job")})
+        self.assertEqual(
+            json.loads(route.args[0].data), {key: case[key] for key in ("repo", "ref", "event", "labels", "job")}
+        )
         self.assertEqual(route.kwargs["timeout"], 3)
         return decision
 
@@ -830,8 +901,9 @@ class RouteSelection(unittest.TestCase):
         # Exact bytes from Signal ed51bdbe53ad38c8bbed27118db12dcc777886ee,
         # proto/fixtures/routing-decisions.json, also used by its ledger HTTP test.
         fixture = (Path(__file__).parent / "fixtures/pool_select/routing-decisions.json").read_bytes()
-        self.assertEqual(sha256(fixture).hexdigest(),
-                         "2b785a89f680f4fd14c4f5e6d3229e9a3d6c5ca5b5275a8ac94294eaf476e363")
+        self.assertEqual(
+            sha256(fixture).hexdigest(), "2b785a89f680f4fd14c4f5e6d3229e9a3d6c5ca5b5275a8ac94294eaf476e363"
+        )
         lease_id = "a" * 24
         for case in json.loads(fixture):
             with self.subTest(job=case["job"]):
@@ -840,8 +912,13 @@ class RouteSelection(unittest.TestCase):
                     continue
                 dell = case["target"] == "dell"
                 labels = ["self-hosted", f"lease-{lease_id}"] if dell else ["ubuntu-latest"]
-                response = dict(target=case["target"], reason=case["reason"], runs_on=labels,
-                                policy_hash="fixture", ttl_s=120 if dell else 0)
+                response = dict(
+                    target=case["target"],
+                    reason=case["reason"],
+                    runs_on=labels,
+                    policy_hash="fixture",
+                    ttl_s=120 if dell else 0,
+                )
                 if dell:
                     response["lease_id"] = lease_id
                 decision = self.route(case, io.BytesIO(json.dumps(response).encode()))
@@ -850,11 +927,12 @@ class RouteSelection(unittest.TestCase):
                 self.assertEqual(decision.reason, case["reason"])
                 with tempfile.TemporaryDirectory() as directory:
                     summary = Path(directory) / "summary"
-                    sp.publish(decision, {"GITHUB_STEP_SUMMARY": str(summary),
-                                          "GITHUB_OUTPUT": str(Path(directory) / "output")})
+                    sp.publish(
+                        decision,
+                        {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(Path(directory) / "output")},
+                    )
                     self.assertIn(case["reason"], summary.read_text(encoding="utf-8"))
-                    self.assertIn("https://signal.forge-ci.com/v2/decisions/12345",
-                                  summary.read_text(encoding="utf-8"))
+                    self.assertIn("https://signal.forge-ci.com/v2/decisions/12345", summary.read_text(encoding="utf-8"))
 
     def test_signal_timeout_falls_back_without_retry(self):
         case = dict(repo="owner/repo", ref="refs/heads/main", event="push", labels=["linux"], job="test")
@@ -866,15 +944,27 @@ class RouteSelection(unittest.TestCase):
 
 class DellFirstDefaults(unittest.TestCase):
     def route_settings(self, **overrides):
-        config = settings(source="", owner="forge-ci", repository="forge-ci/example", labels='["linux-x64"]',
-                        git_ref="refs/heads/main", lease_job="test", oidc_token=TOKEN,
-                        oidc_url="https://runner.actions.githubusercontent.com/token")
+        config = settings(
+            source="",
+            owner="forge-ci",
+            repository="forge-ci/example",
+            labels='["linux-x64"]',
+            git_ref="refs/heads/main",
+            lease_job="test",
+            oidc_token=TOKEN,
+            oidc_url="https://runner.actions.githubusercontent.com/token",
+        )
         return replace(config, **overrides)
 
     def test_house_defaults_to_dell_after_cold_start(self):
         lease_id = "a" * 24
-        pending = {"target": "hosted", "reason": "runner_starting", "runs_on": ["ubuntu-latest"],
-                   "lease_id": lease_id, "ttl_s": 0}
+        pending = {
+            "target": "hosted",
+            "reason": "runner_starting",
+            "runs_on": ["ubuntu-latest"],
+            "lease_id": lease_id,
+            "ttl_s": 0,
+        }
         grant = dict(pending, target="dell", reason="granted", ttl_s=120, runs_on=["self-hosted", f"lease-{lease_id}"])
         now = [0.0]
 
@@ -885,9 +975,11 @@ class DellFirstDefaults(unittest.TestCase):
                 return grant
             return pending if now[0] == 0 else {k: v for k, v in pending.items() if k != "lease_id"}
 
-        with (patch.object(sp, "lease_post", side_effect=post),
-              patch.object(sp.time, "monotonic", side_effect=lambda: now[0]),
-              patch.object(sp.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds))):
+        with (
+            patch.object(sp, "lease_post", side_effect=post),
+            patch.object(sp.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(sp.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)),
+        ):
             decision = sp.select(self.route_settings(), FakeApi({"value": "signed-identity"}))
         self.assertTrue(decision.pool)
         self.assertEqual(json.loads(decision.runs_on), grant["runs_on"])
@@ -896,9 +988,16 @@ class DellFirstDefaults(unittest.TestCase):
     def test_fork_is_hosted_even_with_legacy_trust_override(self):
         with tempfile.TemporaryDirectory() as directory:
             event = Path(directory) / "event.json"
-            event.write_text(json.dumps({"pull_request": {
-                "head": {"repo": {"full_name": "contributor/example"}},
-            }}), encoding="utf-8")
+            event.write_text(
+                json.dumps(
+                    {
+                        "pull_request": {
+                            "head": {"repo": {"full_name": "contributor/example"}},
+                        }
+                    }
+                ),
+                encoding="utf-8",
+            )
             config = self.route_settings(event="pull_request", event_path=str(event), trusted_only="false")
             for source in ("", "route", "github", "lease"):
                 with self.subTest(source=source):
@@ -918,15 +1017,21 @@ class DellFirstDefaults(unittest.TestCase):
         self.assertEqual(json.loads(decision.runs_on), "ubuntu-24.04")
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"
-            sp.publish(decision, {"GITHUB_STEP_SUMMARY": str(summary),
-                                  "GITHUB_OUTPUT": str(Path(directory) / "output")})
+            sp.publish(
+                decision, {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(Path(directory) / "output")}
+            )
             self.assertIn("signal_timeout", summary.read_text(encoding="utf-8"))
 
     def test_cold_runner_timeout_releases_and_reports_the_reason(self):
         lease_id = "b" * 24
         now = [0.0]
-        pending = {"target": "hosted", "reason": "runner_starting",
-                   "runs_on": ["ubuntu-latest"], "lease_id": lease_id, "ttl_s": 0}
+        pending = {
+            "target": "hosted",
+            "reason": "runner_starting",
+            "runs_on": ["ubuntu-latest"],
+            "lease_id": lease_id,
+            "ttl_s": 0,
+        }
 
         def post(url, token, body, timeout):
             if url == sp.ROUTE_URL:
@@ -936,27 +1041,31 @@ class DellFirstDefaults(unittest.TestCase):
             now[0] += timeout
             return {}
 
-        with (patch.object(sp, "lease_post", side_effect=post),
-              patch.object(sp.time, "monotonic", side_effect=lambda: now[0]),
-              patch.object(sp.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds))):
+        with (
+            patch.object(sp, "lease_post", side_effect=post),
+            patch.object(sp.time, "monotonic", side_effect=lambda: now[0]),
+            patch.object(sp.time, "sleep", side_effect=lambda seconds: now.__setitem__(0, now[0] + seconds)),
+        ):
             decision = sp.select(self.route_settings(), FakeApi({"value": "signed-identity"}))
         self.assertEqual(now[0], 117)
         self.assertFalse(decision.pool)
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"
-            sp.publish(decision, {"GITHUB_STEP_SUMMARY": str(summary),
-                                  "GITHUB_OUTPUT": str(Path(directory) / "output")})
+            sp.publish(
+                decision, {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(Path(directory) / "output")}
+            )
             self.assertIn("runner_start_timeout", summary.read_text(encoding="utf-8"))
 
     def test_explicit_source_wins(self):
-        decision = sp.select(self.route_settings(source="github"),
-                             FakeApi(page(runner(1, labels=("linux-x64",)))))
+        decision = sp.select(self.route_settings(source="github"), FakeApi(page(runner(1, labels=("linux-x64",)))))
         self.assertTrue(decision.pool)
         self.assertEqual(json.loads(decision.runs_on), ["linux-x64"])
 
     def test_ci_full_and_macos_are_hosted_by_default(self):
-        for config in (replace(self.route_settings(), lease_job="ci-full"),
-                       self.route_settings(fallback="macos-latest")):
+        for config in (
+            replace(self.route_settings(), lease_job="ci-full"),
+            self.route_settings(fallback="macos-latest"),
+        ):
             with self.subTest(config=config):
                 fetch = FakeApi()
                 self.assertFalse(sp.select(config, fetch).pool)
@@ -969,7 +1078,9 @@ class PoolEligibility(unittest.TestCase):
         self.assertEqual(decision.runs_on, '"ubuntu-latest"')
         with tempfile.TemporaryDirectory() as directory:
             summary = Path(directory) / "summary"
-            sp.publish(decision, {"GITHUB_OUTPUT": str(Path(directory) / "output"), "GITHUB_STEP_SUMMARY": str(summary)})
+            sp.publish(
+                decision, {"GITHUB_OUTPUT": str(Path(directory) / "output"), "GITHUB_STEP_SUMMARY": str(summary)}
+            )
             self.assertIn(f'Selected **hosted** (`"ubuntu-latest"`): {reason}', summary.read_text(encoding="utf-8"))
 
     def test_fork_stays_hosted_even_with_eligible_labels(self):
@@ -994,8 +1105,10 @@ class PoolEligibility(unittest.TestCase):
         config = settings(source="signal")
         for fetch, reason in (
             (FakeApi(error=TimeoutError()), "runner availability probe failed (TimeoutError)"),
-            (FakeApi(error=HTTPError(STATUS_URL, 503, "unavailable", {}, None)),
-             "runner availability probe failed (HTTPError 503)"),
+            (
+                FakeApi(error=HTTPError(STATUS_URL, 503, "unavailable", {}, None)),
+                "runner availability probe failed (HTTPError 503)",
+            ),
             (FakeApi(status()), "not enough pool capacity"),
         ):
             with self.subTest(reason=reason):
@@ -1043,7 +1156,7 @@ class PoolEligibility(unittest.TestCase):
             self.assertEqual(
                 summary.read_bytes(),
                 b'### Runner pool selection\n\nSelected **self-hosted pool** (`["self-hosted","forge-pool"]`): '
-                b'idle pool capacity (source=github, online=1, busy=0, idle=1, required=1, room=0).\n',
+                b"idle pool capacity (source=github, online=1, busy=0, idle=1, required=1, room=0).\n",
             )
             self.assertIn("/actions/runner-groups?visible_to_repository=FastLED&", fetch.urls[1])
             self.assertIn("/actions/runner-groups/7/runners?", fetch.urls[2])
@@ -1065,20 +1178,37 @@ class MergeQueuePriority(unittest.TestCase):
                 ("pull_request", "refs/pull/1/merge", "fork/example", {"merge_method": "squash"}, ""),
             ):
                 with self.subTest(event=event, ref=ref, head=head, auto_merge=auto_merge):
-                    path.write_text(json.dumps({"pull_request": {
-                        "head": {"repo": {"full_name": head}}, "auto_merge": auto_merge,
-                    }}), encoding="utf-8")
-                    config = settings(source="merge-queue", event=event, git_ref=ref, event_path=str(path),
-                                      owner="forge-ci", repository="forge-ci/example", labels=self.labels,
-                                      fallback=self.labels)
+                    path.write_text(
+                        json.dumps(
+                            {
+                                "pull_request": {
+                                    "head": {"repo": {"full_name": head}},
+                                    "auto_merge": auto_merge,
+                                }
+                            }
+                        ),
+                        encoding="utf-8",
+                    )
+                    config = settings(
+                        source="merge-queue",
+                        event=event,
+                        git_ref=ref,
+                        event_path=str(path),
+                        owner="forge-ci",
+                        repository="forge-ci/example",
+                        labels=self.labels,
+                        fallback=self.labels,
+                    )
                     fetch = FakeApi(self.pool_status())
                     decision = sp.select(config, fetch)
                     if priority_reason:
                         self.assertTrue(decision.pool)
                         self.assertEqual(json.loads(decision.runs_on), ["self-hosted", "forge-pool-mq"])
                         self.assertIn(priority_reason, decision.reason)
-                        sp.publish(decision, {"GITHUB_STEP_SUMMARY": str(summary),
-                                              "GITHUB_OUTPUT": str(Path(directory) / "output")})
+                        sp.publish(
+                            decision,
+                            {"GITHUB_STEP_SUMMARY": str(summary), "GITHUB_OUTPUT": str(Path(directory) / "output")},
+                        )
                         self.assertIn(priority_reason, summary.read_text(encoding="utf-8"))
                     else:
                         expected = '"ubuntu-latest"' if head == "fork/example" else self.labels
@@ -1088,17 +1218,39 @@ class MergeQueuePriority(unittest.TestCase):
     @staticmethod
     def pool_status():
         return {
-            "schema": "forge-ci.pool-status", "version": 1, "max_age_s": 30,
-            "orgs": {"forge-ci": {"state": "ok", "age_s": 1, "dispatcher": {"state": "ok", "hosts": [
-                {"lane": "forge-ci", "age_s": 1, "max": 8, "spare": 0,
-                 "merge_queue_labels": ["forge-pool-mq"]},
-            ]}}},
+            "schema": "forge-ci.pool-status",
+            "version": 1,
+            "max_age_s": 30,
+            "orgs": {
+                "forge-ci": {
+                    "state": "ok",
+                    "age_s": 1,
+                    "dispatcher": {
+                        "state": "ok",
+                        "hosts": [
+                            {
+                                "lane": "forge-ci",
+                                "age_s": 1,
+                                "max": 8,
+                                "spare": 0,
+                                "merge_queue_labels": ["forge-pool-mq"],
+                            },
+                        ],
+                    },
+                }
+            },
         }
 
     def test_stale_runner_sample_keeps_priority(self):
         """Signal composes fresh dispatcher reports onto a cached runner sample (#660)."""
-        config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
-                          repository="forge-ci/example", labels=self.labels, fallback=self.labels)
+        config = settings(
+            source="merge-queue",
+            event="merge_group",
+            owner="forge-ci",
+            repository="forge-ci/example",
+            labels=self.labels,
+            fallback=self.labels,
+        )
         status = self.pool_status()
         status["orgs"]["forge-ci"].update(stale=True, age_s=45)
         decision = sp.select(config, FakeApi(status))
@@ -1106,8 +1258,14 @@ class MergeQueuePriority(unittest.TestCase):
         self.assertEqual(json.loads(decision.runs_on), ["self-hosted", "forge-pool-mq"])
 
     def test_stale_dispatcher_report_or_org_error_keeps_fallback(self):
-        config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
-                          repository="forge-ci/example", labels=self.labels, fallback=self.labels)
+        config = settings(
+            source="merge-queue",
+            event="merge_group",
+            owner="forge-ci",
+            repository="forge-ci/example",
+            labels=self.labels,
+            fallback=self.labels,
+        )
         stale_host = self.pool_status()
         stale_host["orgs"]["forge-ci"]["dispatcher"]["hosts"][0]["age_s"] = sp.DISPATCHER_MAX_AGE_S + 1
         errored = self.pool_status()
@@ -1118,8 +1276,14 @@ class MergeQueuePriority(unittest.TestCase):
             self.assertEqual(decision.runs_on, self.labels)
 
     def test_signal_outage_keeps_existing_fallback(self):
-        config = settings(source="merge-queue", event="merge_group", owner="forge-ci",
-                          repository="forge-ci/example", labels=self.labels, fallback="ubuntu-24.04")
+        config = settings(
+            source="merge-queue",
+            event="merge_group",
+            owner="forge-ci",
+            repository="forge-ci/example",
+            labels=self.labels,
+            fallback="ubuntu-24.04",
+        )
         decision = sp.select(config, FakeApi(error=TimeoutError()))
         self.assertFalse(decision.pool)
         self.assertEqual(decision.runs_on, '"ubuntu-24.04"')

@@ -31,31 +31,59 @@ class MergeQueueGateTest(TrustCase):
 
     def payload(self, base: str | None = None) -> dict[str, JsonValue]:
         base = base or self.base
-        return {"repository": {"full_name": "o/r"},
-                "merge_group": {"head_ref": f"refs/heads/gh-readonly-queue/main/pr-7-{base}",
-                                "head_sha": self.queue, "base_sha": base}}
+        return {
+            "repository": {"full_name": "o/r"},
+            "merge_group": {
+                "head_ref": f"refs/heads/gh-readonly-queue/main/pr-7-{base}",
+                "head_sha": self.queue,
+                "base_sha": base,
+            },
+        }
 
     def needs(self) -> dict[str, JsonValue]:
         return {"verify": {"result": "success", "outputs": {"skip_lint": "true"}}, "lint": {"result": "skipped"}}
 
-    def fixtures(self, *, queue_tree: str | None = None, compare: str = "identical",
-                 parents: list[str] | None = None) -> dict[str, tuple[int, JsonValue]]:
+    def fixtures(
+        self, *, queue_tree: str | None = None, compare: str = "identical", parents: list[str] | None = None
+    ) -> dict[str, tuple[int, JsonValue]]:
         return {
-            f"{API}/git/commits/{self.queue}": (200, {"tree": {"sha": queue_tree or self.tree},
-                                                      "parents": [{"sha": p} for p in (parents or [self.base])]}),
+            f"{API}/git/commits/{self.queue}": (
+                200,
+                {"tree": {"sha": queue_tree or self.tree}, "parents": [{"sha": p} for p in (parents or [self.base])]},
+            ),
             f"{API}/compare/main...{self.base}": (200, {"status": compare}),
-            f"{API}/pulls/7": (200, {"state": "open", "author_association": "OWNER", "labels": [],
-                                     "head": {"sha": self.head, "repo": {"full_name": "o/r"}},
-                                     "base": {"ref": "main", "repo": {"full_name": "o/r"}}}),
+            f"{API}/pulls/7": (
+                200,
+                {
+                    "state": "open",
+                    "author_association": "OWNER",
+                    "labels": [],
+                    "head": {"sha": self.head, "repo": {"full_name": "o/r"}},
+                    "base": {"ref": "main", "repo": {"full_name": "o/r"}},
+                },
+            ),
             f"{API}/git/commits/{self.head}": (200, {"tree": {"sha": self.tree}}),
         }
 
-    def gate(self, *, event: str = "merge_group", payload: dict[str, JsonValue] | None = None,
-             needs: dict[str, JsonValue] | None = None, fetch: Replay | None = None, token: str = "t"):  # type: ignore[no-untyped-def]
+    def gate(
+        self,
+        *,
+        event: str = "merge_group",
+        payload: dict[str, JsonValue] | None = None,
+        needs: dict[str, JsonValue] | None = None,
+        fetch: Replay | None = None,
+        token: str = "t",
+    ):  # type: ignore[no-untyped-def]
         needs = needs if needs is not None else self.needs()
         queue = verified_merge_group_jobs(
-            self.repo, "ci.yml", payload if payload is not None else self.payload(), event=event, needs=needs,
-            fetch=fetch if fetch is not None else Replay(self.fixtures()), token=token)
+            self.repo,
+            "ci.yml",
+            payload if payload is not None else self.payload(),
+            event=event,
+            needs=needs,
+            fetch=fetch if fetch is not None else Replay(self.fixtures()),
+            token=token,
+        )
         return queue, compute_gate(PLAN, needs, queue_reuse=queue)
 
     def test_rederived_single_pr_attested_entry_is_accepted_with_provenance(self) -> None:
@@ -93,8 +121,11 @@ class MergeQueueGateTest(TrustCase):
         self.assertTest001Failure(self.gate()[1])
 
     def test_verifier_outputs_never_replace_the_rederivation(self) -> None:
-        for alteration in ('needs["verify"]["result"] = "failure"', 'needs.pop("verify")',
-                           'needs["verify"]["outputs"]["skip_lint"] = "false"'):
+        for alteration in (
+            'needs["verify"]["result"] = "failure"',
+            'needs.pop("verify")',
+            'needs["verify"]["outputs"]["skip_lint"] = "false"',
+        ):
             with self.subTest(alteration=alteration):
                 needs = copy.deepcopy(self.needs())
                 exec(alteration)
@@ -105,14 +136,16 @@ class MergeQueueGateTest(TrustCase):
     def test_unreadable_api_or_no_token_is_needs_review(self) -> None:
         broken = self.fixtures()
         broken[f"{API}/pulls/7"] = (403, {"message": "Forbidden"})
-        for name, kwargs in {"timeout": {"fetch": Replay({}, broken=True)}, "403": {"fetch": Replay(broken)},
-                             "no token": {"token": ""}}.items():
+        for name, kwargs in {
+            "timeout": {"fetch": Replay({}, broken=True)},
+            "403": {"fetch": Replay(broken)},
+            "no token": {"token": ""},
+        }.items():
             with self.subTest(name):
                 queue, report = self.gate(**kwargs)
                 self.assertIsNotNone(queue.unverifiable if queue else None)
                 self.assertFalse(report.ok)
-                self.assertEqual([(f.rule, f.status) for f in report.findings],
-                                 [("TEST-001", Status.NEEDS_REVIEW)])
+                self.assertEqual([(f.rule, f.status) for f in report.findings], [("TEST-001", Status.NEEDS_REVIEW)])
 
     def test_push_and_pull_request_never_take_the_queue_path(self) -> None:
         for event in ("push", "pull_request", "workflow_dispatch"):

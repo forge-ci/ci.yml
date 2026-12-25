@@ -16,11 +16,11 @@ from pathlib import Path
 
 from ci_lint.finding import Finding
 from ci_lint.runtime.wheel import (
+    SoldrVersion,
     check_installed,
     check_magic,
     check_wheel,
     parse_wheel_filename,
-    SoldrVersion,
     soldr_requires_floor,
 )
 from ci_lint.schema import load_ci_toml
@@ -231,9 +231,7 @@ class WheelCheckTest(unittest.TestCase):
         whl = _build_wheel(self.tmp_path)
         sdist = self.tmp_path / "demo_cli-0.1.0.tar.gz"
         pyproject = self.tmp_path / "pyproject.toml"
-        pyproject.write_text(
-            '[build-system]\nrequires = ["soldr==1.2.3"]\nbuild-backend = "soldr"\n', encoding="utf-8"
-        )
+        pyproject.write_text('[build-system]\nrequires = ["soldr==1.2.3"]\nbuild-backend = "soldr"\n', encoding="utf-8")
         with tarfile.open(sdist, "w:gz") as tf:
             tf.add(pyproject, arcname="demo_cli-0.1.0/pyproject.toml")
         report = check_wheel(self.ci, whl, sdist_path=sdist)

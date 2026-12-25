@@ -53,9 +53,7 @@ class ComputeReuseTest(unittest.TestCase):
 
     def test_matching_digest_on_a_successful_job_is_reused(self) -> None:
         calls: list[str] = []
-        fetch = _fake_fetch(
-            {"actions/runs?": _load("runs.json"), "runs/3002/jobs": _load("jobs-3002.json")}, calls
-        )
+        fetch = _fake_fetch({"actions/runs?": _load("runs.json"), "runs/3002/jobs": _load("jobs-3002.json")}, calls)
         result = compute_reuse(
             repo=REPO,
             head_sha=HEAD_SHA,

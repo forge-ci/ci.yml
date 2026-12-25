@@ -16,37 +16,34 @@ def _module_paths(base: PurePosixPath, name: str, tracked: set[str]) -> set[str]
     parts = (*base.parts, *filter(None, name.split(".")))
     module = PurePosixPath(*parts)
     candidates = {f"{module}.py", str(module / "__init__.py")}
-    candidates.update(
-        str(PurePosixPath(*parts[:index]) / "__init__.py")
-        for index in range(1, len(parts))
-    )
+    candidates.update(str(PurePosixPath(*parts[:index]) / "__init__.py") for index in range(1, len(parts)))
     # A tracked bare prefix can be a symlinked package directory.
     candidates.update(str(PurePosixPath(*parts[:index])) for index in range(1, len(parts) + 1))
     return candidates & tracked
 
 
 def _from_paths(
-    node: ast.ImportFrom, source: str, tracked: set[str],
+    node: ast.ImportFrom,
+    source: str,
+    tracked: set[str],
     search_roots: tuple[PurePosixPath, ...],
 ) -> set[str]:
     parent = PurePosixPath(source).parent
     if node.level:
         if node.level > len(parent.parts):
             return set()
-        bases = (PurePosixPath(*parent.parts[:len(parent.parts) - node.level + 1]),)
+        bases = (PurePosixPath(*parent.parts[: len(parent.parts) - node.level + 1]),)
     else:
         bases = (parent, PurePosixPath(), *search_roots)
     names = [node.module or ""]
-    names.extend(
-        ".".join(filter(None, (node.module, alias.name)))
-        for alias in node.names if alias.name != "*"
-    )
-    return {path for base in bases for name in names
-            for path in _module_paths(base, name, tracked)}
+    names.extend(".".join(filter(None, (node.module, alias.name))) for alias in node.names if alias.name != "*")
+    return {path for base in bases for name in names for path in _module_paths(base, name, tracked)}
 
 
 def _imports(
-    text: str, source: str, tracked: set[str],
+    text: str,
+    source: str,
+    tracked: set[str],
     search_roots: tuple[PurePosixPath, ...] = (),
 ) -> set[str]:
     try:
@@ -66,7 +63,10 @@ def _imports(
 
 
 def python_surfaces(
-    repo: Path, rev: str, tracked: set[str], roots: tuple[str, ...],
+    repo: Path,
+    rev: str,
+    tracked: set[str],
+    roots: tuple[str, ...],
 ) -> tuple[str, ...]:
     """Return entry points and their statically resolvable local imports."""
     from ci_lint.local_gate import GitError, _git  # noqa: PLC0415

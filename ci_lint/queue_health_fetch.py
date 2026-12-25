@@ -93,7 +93,9 @@ def gh_transport(url: str, method: str, payload: dict[str, JsonValue] | None) ->
 
 def token_transport(token: str) -> Transport:
     def send(url: str, method: str, payload: dict[str, JsonValue] | None) -> ApiResponse:
-        result = default_fetch_status(url, token) if method == "GET" else default_write(url, token, method, payload or {})
+        result = (
+            default_fetch_status(url, token) if method == "GET" else default_write(url, token, method, payload or {})
+        )
         return ApiResponse(result.status, result.body)
 
     return send

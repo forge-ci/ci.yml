@@ -9,8 +9,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from ci_lint.cargo_messages import JsonValue
 from ci_lint.cache.payload_classify import is_cmake_build_tree
+from ci_lint.cargo_messages import JsonValue
 from ci_lint.rules.cache_static import parse_size
 from ci_lint.schema import CiToml
 
@@ -68,9 +68,7 @@ class SaveOkInputError(ValueError):
 def evaluate_save_ok(ci: CiToml, req: SaveOkRequest) -> SaveOkResult:  # noqa: C901 -- one rule per branch, by design
     fam = ci.cache.family.get(req.family)
     if fam is None and req.family not in ci.cache.retired:
-        raise SaveOkInputError(
-            f"'{req.family}' is neither declared in [cache.family] nor listed in [cache].retired"
-        )
+        raise SaveOkInputError(f"'{req.family}' is neither declared in [cache.family] nor listed in [cache].retired")
 
     is_pr_scoped = req.pr is not None
 

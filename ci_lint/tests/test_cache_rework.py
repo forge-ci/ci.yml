@@ -32,8 +32,7 @@ EXACT_HIT_LINE = (
 )
 COMPILED_LINE = "Job\tBuild\t2026-10-25T07:26:00.0000000Z     Compiling serde v1.0.200"
 ANSI_UNIT_LINE = (
-    "Job\tBuild\t2026-10-25T07:25:36.8375019Z     3.50 "
-    "soldr[cache] build_script_build \x1b[32m[HIT!]\x1b[0m"
+    "Job\tBuild\t2026-10-25T07:25:36.8375019Z     3.50 soldr[cache] build_script_build \x1b[32m[HIT!]\x1b[0m"
 )
 
 

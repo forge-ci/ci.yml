@@ -67,7 +67,9 @@ class Sweep:
 
 _DOCKER_PRUNE = re.compile(r"\bdocker\s+(?:system|volume|container|builder|buildx)\s+prune\b")
 _DOCKER_IMAGE_ALL = re.compile(r"\bdocker\s+image\s+prune\b.*(?:\s-a\b|\s--all\b|\s-[a-z]*a[a-z]*\b)")
-_RM_RF = re.compile(r"\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*[rR][a-zA-Z]*|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)\b(.*)")
+_RM_RF = re.compile(
+    r"\brm\s+(?:-[a-zA-Z]*[rR][a-zA-Z]*f[a-zA-Z]*|-[a-zA-Z]*f[a-zA-Z]*[rR][a-zA-Z]*|-r\s+-f|-f\s+-r|--recursive\s+--force|--force\s+--recursive)\b(.*)"
+)
 _CARGO_HOME = re.compile(r"(?:~|\$\{?HOME\}?)/\.cargo\b|\$\{?CARGO_HOME\}?")
 _SOLDR_BOSN = re.compile(
     r"(?:~|\$\{?HOME\}?)/\.(?:soldr|bosn)\b|\.cache/(?:soldr|bosn)\b|\$\{?(?:SOLDR|BOSN)_[A-Z_]*\}?|/tmp/bosn-|/tmp/soldr-"
@@ -99,7 +101,9 @@ def is_broad_sweep(line: str) -> Sweep | None:
         if _CARGO_HOME.search(args):
             return Sweep("rm -rf of CARGO_HOME", "soldr (`soldr gc`)")
         if _SOLDR_BOSN.search(args):
-            return Sweep("rm -rf of a soldr/bosn state dir", "the owning tool (`soldr gc` / soldr broker reaper / bosn gc)")
+            return Sweep(
+                "rm -rf of a soldr/bosn state dir", "the owning tool (`soldr gc` / soldr broker reaper / bosn gc)"
+            )
         if _TARGET_SWEEP.search(args):
             return Sweep("cross-repo rm -rf of target/ dirs", "soldr (`soldr gc`)")
     if _FIND_MTIME_DELETE.search(text):

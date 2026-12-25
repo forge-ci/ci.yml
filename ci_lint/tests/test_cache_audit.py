@@ -15,20 +15,20 @@ from dataclasses import replace
 
 from ci_lint.cache.audit import (
     _TRAILING_HASH_RE,
+    ClassifiedEntry,
     _check_cache_001,
     _check_cache_005,
     _check_cache_006,
     _check_cache_006_same_lock,
     _same_lock_family,
     _shape,
-    ClassifiedEntry,
     audit_classified,
     classify,
     infer_default_branch,
     run_audit,
 )
-from ci_lint.cache_lineage import parse_ancestor_key
 from ci_lint.cache.github_cache import CacheEntry, GitHubApiError, list_caches
+from ci_lint.cache_lineage import parse_ancestor_key
 from ci_lint.finding import Finding, Status
 from ci_lint.schema import CiToml, load_ci_toml
 from ci_lint.tests.helpers import FIXTURES
@@ -191,9 +191,7 @@ class ClassifyLiveTemplateTest(unittest.TestCase):
         """GREEN: an empty cache listing has nothing for CACHE-003/004/006/
         008 to flag, so GEN-009 must not fire either."""
 
-        report = audit_classified(
-            self.ci, (), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main"
-        )
+        report = audit_classified(self.ci, (), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main")
         self.assertEqual([], [f for f in report.findings if f.rule == "GEN-009"])
 
 
@@ -222,10 +220,16 @@ class ClassifySyntheticRulesTest(unittest.TestCase):
         self.by_rule_id = {(f.rule, f.path) for f in self.report.findings}
 
     def test_cache_003_base_layer_on_a_pr_ref(self) -> None:
-        self.assertIn(("CACHE-003", "cache:setup-soldr-buildcache-v2-linux-x64-deadbeefdeadbeef-cafebabecafebabe"), self.by_rule_id)
+        self.assertIn(
+            ("CACHE-003", "cache:setup-soldr-buildcache-v2-linux-x64-deadbeefdeadbeef-cafebabecafebabe"),
+            self.by_rule_id,
+        )
 
     def test_cache_005_tiny_payload(self) -> None:
-        self.assertIn(("CACHE-005", "cache:setup-soldr-cargoregistry-v1-linux-x64-deadbeefdeadbeef-cafebabecafebabe"), self.by_rule_id)
+        self.assertIn(
+            ("CACHE-005", "cache:setup-soldr-cargoregistry-v1-linux-x64-deadbeefdeadbeef-cafebabecafebabe"),
+            self.by_rule_id,
+        )
 
     def test_cache_008_closed_pr_delta(self) -> None:
         closed = [f for f in self.report.findings if f.rule == "CACHE-008" and "pr7" in f.path]
@@ -244,7 +248,10 @@ class ClassifySyntheticRulesTest(unittest.TestCase):
         self.assertIn("base hash", stale[0].message)
 
     def test_cache_009_retired_family_live(self) -> None:
-        self.assertIn(("CACHE-009", "cache:cook-delta-v2-linux-x64-glibc-rustc1.95.0-fnone-la87d2454829c34f1-soldrv0.9.25"), self.by_rule_id)
+        self.assertIn(
+            ("CACHE-009", "cache:cook-delta-v2-linux-x64-glibc-rustc1.95.0-fnone-la87d2454829c34f1-soldrv0.9.25"),
+            self.by_rule_id,
+        )
 
     def test_matching_delta_base_is_not_flagged_stale(self) -> None:
         # id 9001's b43cef837 DOES match the live "compile" base entry's
@@ -352,16 +359,12 @@ class RunAuditErrorHandlingTest(unittest.TestCase):
         def broken_graphql(query: str, token: str):
             raise GitHubApiError("graphql is down")
 
-        report = run_audit(
-            ci, fetch=_fetch_from(payload), graphql=broken_graphql, token=TOKEN, repo=REPO_SLUG
-        )
+        report = run_audit(ci, fetch=_fetch_from(payload), graphql=broken_graphql, token=TOKEN, repo=REPO_SLUG)
         self.assertIsNotNone(report.warning)
         # CACHE-008's PR-state half degraded, but the base-hash-mismatch
         # half (which needs no GraphQL) must still have fired for PR #8's
         # deliberately-stale delta.
-        self.assertTrue(
-            any(f.rule == "CACHE-008" and "pr8" in f.path for f in report.findings if f.path)
-        )
+        self.assertTrue(any(f.rule == "CACHE-008" and "pr8" in f.path for f in report.findings if f.path))
 
 
 def _runs_jobs_fetch(runs_name: str, jobs_by_run_id: dict[int, str]):
@@ -435,9 +438,7 @@ class Rust004DylintOutputCacheSaveTest(unittest.TestCase):
             _classified_entry(1, "dylint-out", "refs/pull/9/merge", "2026-09-29T01:52:10Z"),
             _classified_entry(2, "dylint", MAIN_REF, "2026-09-29T01:52:10Z"),
         )
-        fetch = _runs_jobs_fetch(
-            "rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-success.json"}
-        )
+        fetch = _runs_jobs_fetch("rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-success.json"})
         report = audit_classified(
             self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fetch
         )
@@ -457,9 +458,7 @@ class Rust004DylintOutputCacheSaveTest(unittest.TestCase):
             _classified_entry(1, "dylint-out", MAIN_REF, "2026-09-20T00:00:00Z"),  # old, still present
             _classified_entry(2, "dylint", MAIN_REF, "2026-09-29T01:52:10Z"),
         )
-        fetch = _runs_jobs_fetch(
-            "rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-success.json"}
-        )
+        fetch = _runs_jobs_fetch("rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-success.json"})
         report = audit_classified(
             self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fetch
         )
@@ -470,9 +469,7 @@ class Rust004DylintOutputCacheSaveTest(unittest.TestCase):
             _classified_entry(1, "dylint-out", MAIN_REF, "2026-09-29T01:52:10Z"),
             _classified_entry(2, "dylint", MAIN_REF, "2026-09-29T01:52:10Z"),
         )
-        fetch = _runs_jobs_fetch(
-            "rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-success.json"}
-        )
+        fetch = _runs_jobs_fetch("rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-success.json"})
         report = audit_classified(
             self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fetch
         )
@@ -480,9 +477,7 @@ class Rust004DylintOutputCacheSaveTest(unittest.TestCase):
 
     def test_no_successful_dylint_job_yet_is_silent_not_a_false_positive(self) -> None:
         classified = ()  # no live cache entries at all
-        fetch = _runs_jobs_fetch(
-            "rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-failure.json"}
-        )
+        fetch = _runs_jobs_fetch("rust004-runs-main-success.json", {DYLINT_RUN_ID: "rust004-jobs-dylint-failure.json"})
         report = audit_classified(
             self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main", fetch=fetch
         )
@@ -495,9 +490,7 @@ class Rust004DylintOutputCacheSaveTest(unittest.TestCase):
         behavior."""
 
         classified = (_classified_entry(1, "dylint-out", "refs/pull/9/merge", "2026-09-29T01:52:10Z"),)
-        report = audit_classified(
-            self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main"
-        )
+        report = audit_classified(self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main")
         self.assertEqual([], [f for f in report.findings if f.rule == "RUST-004"])
 
     def test_no_declared_dylint_family_never_calls_fetch(self) -> None:
@@ -505,7 +498,9 @@ class Rust004DylintOutputCacheSaveTest(unittest.TestCase):
         ci = _loaded.ci
         findings = _loaded.findings
         assert ci is not None, findings
-        self.assertFalse(any(fam.via in ("setup-soldr:dylint", "setup-soldr:dylint-output") for fam in ci.cache.family.values()))
+        self.assertFalse(
+            any(fam.via in ("setup-soldr:dylint", "setup-soldr:dylint-output") for fam in ci.cache.family.values())
+        )
 
         def unreachable_fetch(url: str, token: str):
             raise AssertionError("fetch must not be called when no dylint family is declared")
@@ -631,8 +626,13 @@ class FamilyLiveExcessTest(unittest.TestCase):
     def _family_findings(self, specs: list[tuple[str, str, int]]):
         entries = [
             {
-                "id": i, "ref": ref, "key": key, "version": "v", "size_in_bytes": size,
-                "created_at": "2026-09-01T00:00:00Z", "last_accessed_at": "2026-09-01T00:00:00Z",
+                "id": i,
+                "ref": ref,
+                "key": key,
+                "version": "v",
+                "size_in_bytes": size,
+                "created_at": "2026-09-01T00:00:00Z",
+                "last_accessed_at": "2026-09-01T00:00:00Z",
             }
             for i, (key, ref, size) in enumerate(specs, start=1)
         ]
@@ -641,32 +641,38 @@ class FamilyLiveExcessTest(unittest.TestCase):
         return [f for f in report.findings if f.rule == "CACHE-004" and f.path == "cache:family:soldr-mini"]
 
     def test_green_within_model(self) -> None:
-        found = self._family_findings([
-            ("soldr-mini-v2-linux-x64-glibc-v0.9.25", "refs/heads/main", 4 * self.MB),
-            ("soldr-mini-v2-windows-x64-msvc-v0.9.25", "refs/heads/main", 4 * self.MB),
-            # A PR-ref entry is CACHE-003/008's business, not this model check.
-            ("soldr-mini-v2-linux-x64-glibc-v0.9.26", "refs/pull/7/merge", 4 * self.MB),
-        ])
+        found = self._family_findings(
+            [
+                ("soldr-mini-v2-linux-x64-glibc-v0.9.25", "refs/heads/main", 4 * self.MB),
+                ("soldr-mini-v2-windows-x64-msvc-v0.9.25", "refs/heads/main", 4 * self.MB),
+                # A PR-ref entry is CACHE-003/008's business, not this model check.
+                ("soldr-mini-v2-linux-x64-glibc-v0.9.26", "refs/pull/7/merge", 4 * self.MB),
+            ]
+        )
         self.assertEqual([], found)
 
     def test_red_leftover_writer_shapes_break_the_proof(self) -> None:
-        found = self._family_findings([
-            ("soldr-mini-v2-linux-x64-glibc-v0.9.25", "refs/heads/main", 4 * self.MB),
-            ("soldr-mini-v2-linux-x64-musl-v0.9.25", "refs/heads/main", 4 * self.MB),
-            ("soldr-mini-v2-linux-arm64-glibc-v0.9.25", "refs/heads/main", 4 * self.MB),
-            ("soldr-mini-v2-windows-x64-msvc-v0.9.25", "refs/heads/main", 6 * self.MB),
-        ])
+        found = self._family_findings(
+            [
+                ("soldr-mini-v2-linux-x64-glibc-v0.9.25", "refs/heads/main", 4 * self.MB),
+                ("soldr-mini-v2-linux-x64-musl-v0.9.25", "refs/heads/main", 4 * self.MB),
+                ("soldr-mini-v2-linux-arm64-glibc-v0.9.25", "refs/heads/main", 4 * self.MB),
+                ("soldr-mini-v2-windows-x64-msvc-v0.9.25", "refs/heads/main", 6 * self.MB),
+            ]
+        )
         self.assertEqual(1, len(found), [f.message for f in found])
         self.assertEqual(Status.VIOLATION, found[0].status)
         self.assertIn("4 live entries", found[0].message)
         self.assertIn("exceed max", found[0].message)
 
     def test_count_excess_that_fits_the_bytes_is_needs_review(self) -> None:
-        found = self._family_findings([
-            ("soldr-mini-v2-linux-x64-glibc-v0.9.25", "refs/heads/main", 2 * self.MB),
-            ("soldr-mini-v2-linux-x64-musl-v0.9.25", "refs/heads/main", 2 * self.MB),
-            ("soldr-mini-v2-windows-x64-msvc-v0.9.25", "refs/heads/main", 2 * self.MB),
-        ])
+        found = self._family_findings(
+            [
+                ("soldr-mini-v2-linux-x64-glibc-v0.9.25", "refs/heads/main", 2 * self.MB),
+                ("soldr-mini-v2-linux-x64-musl-v0.9.25", "refs/heads/main", 2 * self.MB),
+                ("soldr-mini-v2-windows-x64-msvc-v0.9.25", "refs/heads/main", 2 * self.MB),
+            ]
+        )
         self.assertEqual(1, len(found), [f.message for f in found])
         self.assertEqual(Status.NEEDS_REVIEW, found[0].status)
 
@@ -761,10 +767,24 @@ max-age-hours = 168
         old = f"setup-soldr-ancestor-build-v1-{ident}-source-{'a' * 40}-run-1-attempt-1-pr-42"
         new = f"setup-soldr-ancestor-build-v1-{ident}-source-{'b' * 40}-run-2-attempt-1-pr-42"
         entries = [
-            CacheEntry(id=1, ref="refs/pull/42/merge", key=old, version="1", size_in_bytes=10**9,
-                       created_at="2026-10-01T00:00:00Z", last_accessed_at="2026-10-01T00:00:00Z"),
-            CacheEntry(id=2, ref="refs/pull/42/merge", key=new, version="1", size_in_bytes=10**9,
-                       created_at="2026-10-02T00:00:00Z", last_accessed_at="2026-10-03T00:00:00Z"),
+            CacheEntry(
+                id=1,
+                ref="refs/pull/42/merge",
+                key=old,
+                version="1",
+                size_in_bytes=10**9,
+                created_at="2026-10-01T00:00:00Z",
+                last_accessed_at="2026-10-01T00:00:00Z",
+            ),
+            CacheEntry(
+                id=2,
+                ref="refs/pull/42/merge",
+                key=new,
+                version="1",
+                size_in_bytes=10**9,
+                created_at="2026-10-02T00:00:00Z",
+                last_accessed_at="2026-10-03T00:00:00Z",
+            ),
         ]
         classified = classify(ci, entries)
         # Both must resolve to the declared family, or the rule never runs.
@@ -780,7 +800,10 @@ max-age-hours = 168
         # Bounds mirror setup-soldr's own makeAncestorKey: identity >= 16 hex.
         self.assertIsNone(parse_ancestor_key(self._key("a" * 40, 1, identity="abcd")))
         # run/attempt must be positive integers.
-        self.assertIsNone(parse_ancestor_key(f"setup-soldr-ancestor-build-v1-{self.IDENTITY}-source-{'a' * 40}-run-0-attempt-1"))
+        self.assertIsNone(
+            parse_ancestor_key(f"setup-soldr-ancestor-build-v1-{self.IDENTITY}-source-{'a' * 40}-run-0-attempt-1")
+        )
+
 
 class LiveExcessShapesTest(unittest.TestCase):
     """`ci-lint cache audit`'s live-excess check must read the SAME number
@@ -797,7 +820,6 @@ class LiveExcessShapesTest(unittest.TestCase):
     """
 
     def test_a_shapes_family_is_not_charged_max_times_cardinality(self) -> None:
-        from dataclasses import replace as _replace
 
         from ci_lint.cache.audit import _check_family_live_excess
         from ci_lint.schema import CacheShape
@@ -811,6 +833,7 @@ class LiveExcessShapesTest(unittest.TestCase):
             shapes=(CacheShape("a", "700MB"), CacheShape("b", "660MB"), CacheShape("c", "420MB")),
         )
         shaped = replace(ci, cache=replace(ci.cache, family={**ci.cache.family, "deps": fam}))
+
         def big(i: int, mb: int) -> ClassifiedEntry:
             base = _classified_entry(i, "deps", "refs/heads/main", "2026-10-01T00:00:00Z")
             return replace(
@@ -823,8 +846,9 @@ class LiveExcessShapesTest(unittest.TestCase):
         self.assertEqual(_check_family_live_excess(shaped, entries, "main"), [])
         # The same 3 entries under `per = None` (cardinality 1) IS a real
         # excess, so the check still bites when the model really is too small.
-        plain = replace(shaped, cache=replace(shaped.cache, family={**shaped.cache.family,
-                     "deps": replace(fam, shapes=())}))
+        plain = replace(
+            shaped, cache=replace(shaped.cache, family={**shaped.cache.family, "deps": replace(fam, shapes=())})
+        )
         self.assertTrue(_check_family_live_excess(plain, entries, "main"))
 
 
@@ -875,10 +899,17 @@ class Cache005DeclaredMinTest(unittest.TestCase):
 
     def _flagged(self, ci: CiToml, size: int) -> list[str]:
         entry = CacheEntry(
-            id=1, ref=MAIN_REF, key=self.KEY, version="v", size_in_bytes=size,
-            created_at="2026-10-24T00:00:00Z", last_accessed_at="2026-10-24T00:00:00Z",
+            id=1,
+            ref=MAIN_REF,
+            key=self.KEY,
+            version="v",
+            size_in_bytes=size,
+            created_at="2026-10-24T00:00:00Z",
+            last_accessed_at="2026-10-24T00:00:00Z",
         )
-        classified = (ClassifiedEntry(entry=entry, family_id="soldr-mini", is_delta=False, delta=None, is_retired=False),)
+        classified = (
+            ClassifiedEntry(entry=entry, family_id="soldr-mini", is_delta=False, delta=None, is_retired=False),
+        )
         return [f.message for f in _check_cache_005(ci, classified)]
 
     def test_undeclared_min_keeps_the_floor(self) -> None:
@@ -894,8 +925,13 @@ class Cache005DeclaredMinTest(unittest.TestCase):
 
     def test_unclassified_tiny_entry_keeps_the_floor(self) -> None:
         entry = CacheEntry(
-            id=2, ref=MAIN_REF, key="unknown-x", version="v", size_in_bytes=10,
-            created_at="2026-10-24T00:00:00Z", last_accessed_at="2026-10-24T00:00:00Z",
+            id=2,
+            ref=MAIN_REF,
+            key="unknown-x",
+            version="v",
+            size_in_bytes=10,
+            created_at="2026-10-24T00:00:00Z",
+            last_accessed_at="2026-10-24T00:00:00Z",
         )
         classified = (ClassifiedEntry(entry=entry, family_id=None, is_delta=False, delta=None, is_retired=False),)
         self.assertEqual(1, len(_check_cache_005(self._with_min("0B"), classified)))
@@ -919,20 +955,25 @@ class CacheAttestationSideEntryTest(unittest.TestCase):
 
     def _entry(self, key: str = KEY, size: int = 440) -> CacheEntry:
         return CacheEntry(
-            id=7, ref=MAIN_REF, key=key, version="v", size_in_bytes=size,
-            created_at="2026-10-24T00:00:00Z", last_accessed_at="2026-10-24T00:00:00Z",
+            id=7,
+            ref=MAIN_REF,
+            key=key,
+            version="v",
+            size_in_bytes=size,
+            created_at="2026-10-24T00:00:00Z",
+            last_accessed_at="2026-10-24T00:00:00Z",
         )
 
     def _undeclared(self, key: str = KEY) -> ClassifiedEntry:
-        return ClassifiedEntry(
-            entry=self._entry(key), family_id=None, is_delta=False, delta=None, is_retired=False
-        )
+        return ClassifiedEntry(entry=self._entry(key), family_id=None, is_delta=False, delta=None, is_retired=False)
 
     def _declared(self, min_value: str | None, size: int = 440) -> tuple[CiToml, tuple[ClassifiedEntry, ...]]:
         fam = replace(self.ci.cache.family["soldr-mini"], prefix="att1-", min=min_value)
         ci = replace(self.ci, cache=replace(self.ci.cache, family={**self.ci.cache.family, "soldr-mini": fam}))
         entry = self._entry(size=size)
-        classified = (ClassifiedEntry(entry=entry, family_id="soldr-mini", is_delta=False, delta=None, is_retired=False),)
+        classified = (
+            ClassifiedEntry(entry=entry, family_id="soldr-mini", is_delta=False, delta=None, is_retired=False),
+        )
         return ci, classified
 
     def test_floor_judges_retired_undeclared_attestation_entries(self) -> None:
@@ -957,7 +998,10 @@ class CacheAttestationSideEntryTest(unittest.TestCase):
     def test_non_attestation_tiny_entry_keeps_the_floor(self) -> None:
         entry = ClassifiedEntry(
             entry=self._entry(key="unknown-x", size=10),
-            family_id=None, is_delta=False, delta=None, is_retired=False,
+            family_id=None,
+            is_delta=False,
+            delta=None,
+            is_retired=False,
         )
         self.assertEqual(1, len(_check_cache_005(self.ci, (entry,))))
 
@@ -1009,8 +1053,12 @@ class DefaultBranchInferenceTest(unittest.TestCase):
         # so each entry is CACHE-003-eligible on a non-default ref.
         entries = [
             CacheEntry(
-                id=900 + i, ref=ref, key=f"setup-uv-2-linux-x64-py3.11-abcd{i:04d}", version="v",
-                size_in_bytes=4096, created_at="2026-10-25T00:00:00Z",
+                id=900 + i,
+                ref=ref,
+                key=f"setup-uv-2-linux-x64-py3.11-abcd{i:04d}",
+                version="v",
+                size_in_bytes=4096,
+                created_at="2026-10-25T00:00:00Z",
                 last_accessed_at="2026-10-25T00:00:00Z",
             )
             for i, ref in enumerate(refs)
@@ -1019,8 +1067,13 @@ class DefaultBranchInferenceTest(unittest.TestCase):
 
     def _report(self, classified, *, default_branch, fetch=None):
         return audit_classified(
-            self.ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG,
-            default_branch=default_branch, fetch=fetch,
+            self.ci,
+            classified,
+            graphql=None,
+            token=TOKEN,
+            repo=REPO_SLUG,
+            default_branch=default_branch,
+            fetch=fetch,
         )
 
     @staticmethod
@@ -1049,7 +1102,8 @@ class DefaultBranchInferenceTest(unittest.TestCase):
         os.environ.pop("GITHUB_EVENT_PATH", None)
         report = self._report(
             self._classified("refs/heads/master", "refs/heads/main"),
-            default_branch=None, fetch=self._repo_fetch("master"),
+            default_branch=None,
+            fetch=self._repo_fetch("master"),
         )
         messages = [f.message for f in self._cache003(report)]
         self.assertFalse([m for m in messages if "was saved on ref 'refs/heads/master'" in m])
@@ -1063,13 +1117,21 @@ class DefaultBranchInferenceTest(unittest.TestCase):
             self.ci,
             [
                 CacheEntry(
-                    id=910, ref="refs/heads/main", key="setup-uv-2-linux-x64-py3.11-abcd0910",
-                    version="v", size_in_bytes=4096, created_at="2026-10-25T00:00:00Z",
+                    id=910,
+                    ref="refs/heads/main",
+                    key="setup-uv-2-linux-x64-py3.11-abcd0910",
+                    version="v",
+                    size_in_bytes=4096,
+                    created_at="2026-10-25T00:00:00Z",
                     last_accessed_at="2026-10-25T00:00:00Z",
                 ),
                 CacheEntry(
-                    id=911, ref="refs/heads/main", key="undeclared-shape-x",
-                    version="v", size_in_bytes=4096, created_at="2026-10-25T00:00:00Z",
+                    id=911,
+                    ref="refs/heads/main",
+                    key="undeclared-shape-x",
+                    version="v",
+                    size_in_bytes=4096,
+                    created_at="2026-10-25T00:00:00Z",
                     last_accessed_at="2026-10-25T00:00:00Z",
                 ),
             ],
@@ -1113,11 +1175,18 @@ class Cache006LruFamilyTest(unittest.TestCase):
         classified = tuple(
             ClassifiedEntry(
                 entry=CacheEntry(
-                    id=i, ref=MAIN_REF, key=f"soldr-verdict-v1-dylint-ws-{h * 32}", version="v",
-                    size_in_bytes=400, created_at="2026-10-24T00:00:00Z",
+                    id=i,
+                    ref=MAIN_REF,
+                    key=f"soldr-verdict-v1-dylint-ws-{h * 32}",
+                    version="v",
+                    size_in_bytes=400,
+                    created_at="2026-10-24T00:00:00Z",
                     last_accessed_at=f"2026-10-24T00:00:0{i}Z",
                 ),
-                family_id="soldr-mini", is_delta=False, delta=None, is_retired=False,
+                family_id="soldr-mini",
+                is_delta=False,
+                delta=None,
+                is_retired=False,
             )
             for i, h in ((1, "a"), (2, "b"))
         )
@@ -1145,7 +1214,7 @@ class SameLockGenerationTest(unittest.TestCase):
     """
 
     OLD = "2026-09-30T00:00:00Z"
-    EPOCH_DAY = "2026-10-02T00:00:00Z"   # mini of the highest version
+    EPOCH_DAY = "2026-10-02T00:00:00Z"  # mini of the highest version
     NEW = "2026-10-03T00:00:00Z"
 
     MINI_OLD = "soldr-mini-v2-linux-x64-glibc-v0.9.25"
@@ -1160,8 +1229,13 @@ class SameLockGenerationTest(unittest.TestCase):
 
     def _entry(self, cid: int, key: str, created: str, ref: str = MAIN_REF) -> CacheEntry:
         return CacheEntry(
-            id=cid, ref=ref, key=key, version="v", size_in_bytes=4096,
-            created_at=created, last_accessed_at=created,
+            id=cid,
+            ref=ref,
+            key=key,
+            version="v",
+            size_in_bytes=4096,
+            created_at=created,
+            last_accessed_at=created,
         )
 
     def _findings(self, *entries: CacheEntry, default_branch: str = "main") -> list:
@@ -1204,8 +1278,9 @@ class SameLockGenerationTest(unittest.TestCase):
         # A different suffix is a different restore family: its un-reseeded
         # members stay even when another family has a replacement.
         pair = "setup-soldr-buildcache-v2-linux-x64-bbbbbbbbbbbbbbbb-integration-55c1323f88b8e77c"
-        findings = self._with_epoch(self._entry(4, old, self.OLD), self._entry(5, new, self.NEW),
-                                    self._entry(6, pair, self.OLD))
+        findings = self._with_epoch(
+            self._entry(4, old, self.OLD), self._entry(5, new, self.NEW), self._entry(6, pair, self.OLD)
+        )
         self.assertEqual([4], [f.cache_id for f in findings])
 
     def test_post_epoch_entries_are_never_targets(self) -> None:
@@ -1225,8 +1300,7 @@ class SameLockGenerationTest(unittest.TestCase):
         self.assertIn("same-lock registry generation", findings[0].message)
         # A different lock is a different family: never grouped.
         other_lock = "setup-soldr-cargoregistry-v1-linux-x64-1111111111111111-cafebabecafebabe"
-        self.assertEqual([], self._with_epoch(self._entry(3, old, self.OLD),
-                                               self._entry(4, other_lock, self.NEW)))
+        self.assertEqual([], self._with_epoch(self._entry(3, old, self.OLD), self._entry(4, other_lock, self.NEW)))
 
     def test_cook_compares_explicit_versions_across_any_lock(self) -> None:
         old = "cook-base-v2-linux-x64-glibc-rustc1.95.0-fnone-la87d2454829c34f1-soldrv0.9.25"
@@ -1249,14 +1323,22 @@ class SameLockGenerationTest(unittest.TestCase):
         new = "setup-soldr-buildcache-v2-linux-x64-5820c6969e26aa8b-static-314e10a8550aaa80"
         base = (self._entry(900, self.MINI_OLD, self.OLD), self._entry(901, self.MINI_NEW, self.EPOCH_DAY))
         # PR-scoped and off-default-ref entries are never targets.
-        self.assertEqual([], self._findings(
-            *base, self._entry(1, old + "-pr-9", self.OLD), self._entry(2, old, self.OLD, ref="refs/heads/topic")))
+        self.assertEqual(
+            [],
+            self._findings(
+                *base, self._entry(1, old + "-pr-9", self.OLD), self._entry(2, old, self.OLD, ref="refs/heads/topic")
+            ),
+        )
         # ...and no epoch is found from PR-ref mini entries alone.
-        self.assertEqual([], self._findings(
-            self._entry(900, self.MINI_OLD, self.OLD, ref="refs/pull/1/merge"),
-            self._entry(901, self.MINI_NEW, self.EPOCH_DAY, ref="refs/pull/1/merge"),
-            self._entry(1, old, self.OLD), self._entry(2, new, self.NEW),
-        ))
+        self.assertEqual(
+            [],
+            self._findings(
+                self._entry(900, self.MINI_OLD, self.OLD, ref="refs/pull/1/merge"),
+                self._entry(901, self.MINI_NEW, self.EPOCH_DAY, ref="refs/pull/1/merge"),
+                self._entry(1, old, self.OLD),
+                self._entry(2, new, self.NEW),
+            ),
+        )
 
     def test_lru_families_stay_exempt_and_wired_into_the_full_audit(self) -> None:
         old = "setup-soldr-buildcache-v2-linux-x64-4f471a0fa0a2a00c-static-314e10a8550aaa80"
@@ -1264,15 +1346,20 @@ class SameLockGenerationTest(unittest.TestCase):
         # evict = "lru" keeps the #421 all-live semantics.
         compile_family = replace(self.ci.cache.family["compile"], evict="lru")
         ci = replace(self.ci, cache=replace(self.ci.cache, family={**self.ci.cache.family, "compile": compile_family}))
-        entries = [self._entry(900, self.MINI_OLD, self.OLD), self._entry(901, self.MINI_NEW, self.EPOCH_DAY),
-                   self._entry(1, old, self.OLD), self._entry(2, new, self.NEW)]
+        entries = [
+            self._entry(900, self.MINI_OLD, self.OLD),
+            self._entry(901, self.MINI_NEW, self.EPOCH_DAY),
+            self._entry(1, old, self.OLD),
+            self._entry(2, new, self.NEW),
+        ]
         classified = classify(ci, entries)
         self.assertEqual([], _check_cache_006_same_lock(ci, classified, "main"))
         # ...and the rule reaches the full audit under a resolved default branch.
         report = audit_classified(ci, classified, graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main")
         hits = [f for f in report.findings if f.rule == "CACHE-006" and "same-lock" in f.message]
         self.assertEqual([], hits)  # lru exempt end to end
-        report = audit_classified(self.ci, classify(self.ci, entries), graphql=None, token=TOKEN,
-                                  repo=REPO_SLUG, default_branch="main")
+        report = audit_classified(
+            self.ci, classify(self.ci, entries), graphql=None, token=TOKEN, repo=REPO_SLUG, default_branch="main"
+        )
         hits = [f for f in report.findings if f.rule == "CACHE-006" and "same-lock" in f.message]
         self.assertEqual([1], [f.cache_id for f in hits])  # wired, not just callable

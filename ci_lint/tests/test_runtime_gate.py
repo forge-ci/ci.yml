@@ -83,9 +83,7 @@ class GateTest(unittest.TestCase):
         platform-run -- 'ci-ok' (the gate itself) is never included."""
 
         plan = _load("plan-platform-lanes.json")
-        self.assertEqual(
-            ["precheck", "fast", "dylint", "platform-build", "platform-run"], plan["required_jobs"]
-        )
+        self.assertEqual(["precheck", "fast", "dylint", "platform-build", "platform-run"], plan["required_jobs"])
         needs = _load("needs-platform-lanes-success.json")
         report = compute_gate(plan, needs)
         self.assertTrue(report.ok, msg=render_text(report))
@@ -130,9 +128,7 @@ class ReuseVerificationTest(unittest.TestCase):
         needs = _load("needs-fast-skipped.json")
         reuse = _load("reuse-fast-only.json")
         fetch = _fake_fetch({"actions/jobs/9002": _load("job-9002-success.json")})
-        report = compute_gate(
-            plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x"
-        )
+        report = compute_gate(plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x")
         self.assertTrue(report.ok, msg=render_text(report))
         fast = next(s for s in report.statuses if s.job_id == "fast")
         self.assertTrue(fast.ok)
@@ -144,9 +140,7 @@ class ReuseVerificationTest(unittest.TestCase):
         needs = _load("needs-fast-skipped.json")
         reuse = _load("reuse-fast-only.json")
         fetch = _fake_fetch({"actions/jobs/9002": _load("job-9002-wrong-digest.json")})
-        report = compute_gate(
-            plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x"
-        )
+        report = compute_gate(plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x")
         self.assertFalse(report.ok)
         fast = next(s for s in report.statuses if s.job_id == "fast")
         self.assertFalse(fast.ok)
@@ -156,9 +150,7 @@ class ReuseVerificationTest(unittest.TestCase):
         needs = _load("needs-fast-skipped.json")
         reuse = _load("reuse-fast-only.json")
         fetch = _fake_fetch({"actions/jobs/9002": _load("job-9002-wrong-sha.json")})
-        report = compute_gate(
-            plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x"
-        )
+        report = compute_gate(plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x")
         self.assertFalse(report.ok)
 
     def test_api_error_during_live_verification_is_needs_review_not_a_pass(self) -> None:
@@ -169,9 +161,7 @@ class ReuseVerificationTest(unittest.TestCase):
         def fetch(url: str, token: str) -> JsonValue:
             raise GitHubApiError("api down")
 
-        report = compute_gate(
-            plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x"
-        )
+        report = compute_gate(plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x")
         self.assertFalse(report.ok)
         fast = next(s for s in report.statuses if s.job_id == "fast")
         finding = next(f for f in report.findings if f.path == "fast")
@@ -183,9 +173,7 @@ class ReuseVerificationTest(unittest.TestCase):
         needs = _load("needs-platform-lanes-skipped.json")
         reuse = _load("reuse-platform-lanes.json")
         fetch = _fake_fetch({"actions/jobs/9004": _load("job-9004-success.json")})
-        report = compute_gate(
-            plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x"
-        )
+        report = compute_gate(plan, needs, reuse=reuse, head_sha=HEAD_SHA, fetch=fetch, token="t", repo="zackees/x")
         self.assertTrue(report.ok, msg=render_text(report))
         for job_id in ("platform-build", "platform-run"):
             status = next(s for s in report.statuses if s.job_id == job_id)

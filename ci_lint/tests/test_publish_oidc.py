@@ -29,7 +29,9 @@ from ci_lint.publish_oidc import render as render_oidc
 from ci_lint.schema import load_ci_toml
 from ci_lint.tests.helpers import FIXTURES
 
-REPO = FIXTURES / "runtime" / "cache" / "repo"  # [publish.pypi] = { auth = "oidc", environment = "pypi", mode = "mock" }
+REPO = (
+    FIXTURES / "runtime" / "cache" / "repo"
+)  # [publish.pypi] = { auth = "oidc", environment = "pypi", mode = "mock" }
 REPOSITORY = "zackees/template-python-rust-cmd"
 
 
@@ -84,7 +86,9 @@ class RequestOidcTokenTest(unittest.TestCase):
             return {"value": "the.fake.jwt", "count": 1}
 
         result = request_oidc_token(
-            fetch, request_url="https://example/token?api-version=2.0", request_token="runtime-request-token",
+            fetch,
+            request_url="https://example/token?api-version=2.0",
+            request_token="runtime-request-token",
             audience="pypi",
         )
         self.assertEqual("the.fake.jwt", result)
@@ -93,7 +97,9 @@ class RequestOidcTokenTest(unittest.TestCase):
     def test_missing_value_field_raises(self) -> None:
         with self.assertRaises(OidcCheckError):
             request_oidc_token(
-                lambda url, token: {"count": 1}, request_url="https://example/token", request_token="t",
+                lambda url, token: {"count": 1},
+                request_url="https://example/token",
+                request_token="t",
                 audience="pypi",
             )
 
@@ -168,8 +174,12 @@ class NeverPrintsTokenTest(unittest.TestCase):
     def test_render_and_json_never_contain_the_token(self) -> None:
         payload = decode_payload(self.token)
         result = assert_claims(
-            payload, repository=REPOSITORY, expect_ref="refs/heads/main", expect_event="workflow_dispatch",
-            environment="pypi", audience="pypi",
+            payload,
+            repository=REPOSITORY,
+            expect_ref="refs/heads/main",
+            expect_event="workflow_dispatch",
+            environment="pypi",
+            audience="pypi",
         )
         rendered = render_oidc(result)
         as_json = json.dumps(to_json_dict(result))
@@ -203,8 +213,18 @@ class NeverPrintsTokenTest(unittest.TestCase):
 
         parser = build_parser()
         args = parser.parse_args(
-            ["publish", "oidc-check", "--repo", str(REPO), "--audience", "pypi", "--expect-ref", "refs/heads/main",
-             "--expect-event", "workflow_dispatch"]
+            [
+                "publish",
+                "oidc-check",
+                "--repo",
+                str(REPO),
+                "--audience",
+                "pypi",
+                "--expect-ref",
+                "refs/heads/main",
+                "--expect-event",
+                "workflow_dispatch",
+            ]
         )
 
         env = {
@@ -234,9 +254,7 @@ class NeverPrintsTokenTest(unittest.TestCase):
             (repo_root / "ci.toml").write_text(rehearsal_text, encoding="utf-8")
 
             parser = build_parser()
-            args = parser.parse_args(
-                ["publish", "oidc-check", "--repo", str(repo_root), "--audience", "pypi"]
-            )
+            args = parser.parse_args(["publish", "oidc-check", "--repo", str(repo_root), "--audience", "pypi"])
             env = {
                 "ACTIONS_ID_TOKEN_REQUEST_URL": "https://example/token",
                 "ACTIONS_ID_TOKEN_REQUEST_TOKEN": "should-never-be-used",

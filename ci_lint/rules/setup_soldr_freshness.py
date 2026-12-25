@@ -62,20 +62,17 @@ needs_review, never a silent pass" discipline as `ci_lint.settings_audit`.
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.cargo_messages import JsonValue
-
 from ci_lint.finding import Finding, Status
 from ci_lint.github_api import FetchStatusFn, GitHubApiError
 from ci_lint.rules.tools import _iter_uses_with
 from ci_lint.workflow_scan import as_dict, load_composite_actions, load_workflows
-from ci_lint.yaml_io import YamlValue
-from ci_lint.yaml_io import LoadStatus
+from ci_lint.yaml_io import LoadStatus, YamlValue
 
 SETUP_SOLDR_REPO = repo_identity.SETUP_SOLDR_REPO
 API_ROOT = "https://api.github.com"
@@ -178,8 +175,7 @@ def _forbidden_finding(locations: tuple[PinSite, ...], sha: str) -> Finding:
         rule="RUST-014",
         status=Status.NEEDS_REVIEW,
         path=_sites(locations),
-        message=f"cannot check setup-soldr@{sha[:12]}'s freshness: 403 Forbidden on the "
-        f"{SETUP_SOLDR_REPO} API",
+        message=f"cannot check setup-soldr@{sha[:12]}'s freshness: 403 Forbidden on the {SETUP_SOLDR_REPO} API",
         fix="re-run with a token that has at least public read access to zackees/setup-soldr",
     )
 
@@ -191,8 +187,7 @@ def _unresolvable_finding(locations: tuple[PinSite, ...], sha: str) -> Finding:
         path=_sites(locations),
         message=f"setup-soldr@{sha} does not resolve to a commit on {SETUP_SOLDR_REPO} (404) -- the "
         "pin may be stale, on a deleted branch, or rewritten",
-        fix=f"re-pin to a current commit SHA from {SETUP_SOLDR_REPO}'s releases page and re-run "
-        "this check",
+        fix=f"re-pin to a current commit SHA from {SETUP_SOLDR_REPO}'s releases page and re-run this check",
     )
 
 
@@ -271,11 +266,7 @@ def _check_one_sha(  # noqa: C901
     if not missing:
         return []
 
-    critical = [
-        rel
-        for rel in missing
-        if _CRITICAL_RE.search(rel.name) or _CRITICAL_RE.search(rel.body)
-    ]
+    critical = [rel for rel in missing if _CRITICAL_RE.search(rel.name) or _CRITICAL_RE.search(rel.body)]
     latest_tag = str(r_body[0].get("tag_name")) if r_body and isinstance(r_body[0], dict) else "latest"
 
     if critical:

@@ -39,7 +39,9 @@ jobs:
 """
 
 
-def _repo(root: Path, readme: str, *, origin_head: str | None = "main", workflows: dict[str, str] | None = None) -> None:
+def _repo(
+    root: Path, readme: str, *, origin_head: str | None = "main", workflows: dict[str, str] | None = None
+) -> None:
     (root / "README.md").write_text(readme, encoding="utf-8")
     if origin_head is not None:
         d = root / ".git" / "refs" / "remotes" / "origin"

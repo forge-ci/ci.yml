@@ -66,7 +66,6 @@ from ci_lint.workflow_scan import (
 )
 from ci_lint.yaml_io import LoadStatus
 
-
 RULE = "GHAPI-001"
 POLICY = "docs/policy-general.md#github-api-budget-one-controlled-query-mechanism-per-machine-ghapi-001"
 SHELL_SUFFIXES: frozenset[str] = frozenset({".sh", ".bash"})
@@ -84,9 +83,7 @@ _BOUND = re.compile(
     r"[?&]?since=|created[:=]>|updated[:=]>|if-none-match|if-modified-since|\betag\b",
     re.IGNORECASE,
 )
-_BOUND_TOKENS: frozenset[str] = frozenset(
-    {"since", "--created", "if-none-match", "if-modified-since", "etag"}
-)
+_BOUND_TOKENS: frozenset[str] = frozenset({"since", "--created", "if-none-match", "if-modified-since", "etag"})
 
 # ── shell ──────────────────────────────────────────────────────────────────
 
@@ -94,12 +91,8 @@ _SH_READ = re.compile(
     r"\bgh\s+(?:api\b|pr\s+(?:checks|view)\b|run\s+(?:view|list)\b)"
     r"|\b(?:curl|wget)\b.*api\.github\.com"
 )
-_SH_WRITE = re.compile(
-    r"\bgh\s+api\b.*(?:-X|--method)\s*['\"]?(?:POST|PATCH|PUT|DELETE)", re.IGNORECASE
-)
-_SH_WATCH = re.compile(
-    r"\bgh\s+run\s+watch\b|\bgh\s+pr\s+checks\b[^;&|]*--watch\b|\bwatch\b[^;&|]*\bgh\s+"
-)
+_SH_WRITE = re.compile(r"\bgh\s+api\b.*(?:-X|--method)\s*['\"]?(?:POST|PATCH|PUT|DELETE)", re.IGNORECASE)
+_SH_WATCH = re.compile(r"\bgh\s+run\s+watch\b|\bgh\s+pr\s+checks\b[^;&|]*--watch\b|\bwatch\b[^;&|]*\bgh\s+")
 _SH_SLEEP = re.compile(r"(?:^|[\s;&|(])sleep\b")
 _SH_OPEN = re.compile(r"(?:^|[;&|({]|\bdo\b|\bthen\b|\belse\b)\s*(while|until|for)\b")
 _SH_DONE = re.compile(r"(?:^|[;&|])\s*done\b")
@@ -156,11 +149,7 @@ def _line_ref(src: ShellSource, idx: int) -> int | None:
 
 
 def _where(src: ShellSource, idx: int) -> str:
-    return (
-        f"line {idx + 1}"
-        if src.where == "script"
-        else f"{src.where} (run line {idx + 1})"
-    )
+    return f"line {idx + 1}" if src.where == "script" else f"{src.where} (run line {idx + 1})"
 
 
 def check_shell(src: ShellSource) -> list[Finding]:
@@ -193,11 +182,7 @@ def check_shell(src: ShellSource) -> list[Finding]:
         code_body = [_strip_sh_comment(ln) for ln in body]
         if not any(_SH_SLEEP.search(ln) for ln in code_body):
             continue
-        reads = [
-            loop.start + i
-            for i, ln in enumerate(code_body)
-            if _SH_READ.search(ln) and not _SH_WRITE.search(ln)
-        ]
+        reads = [loop.start + i for i, ln in enumerate(code_body) if _SH_READ.search(ln) and not _SH_WRITE.search(ln)]
         reads = [r for r in reads if r not in reported and not is_allowed(r)]
         if not reads or is_allowed(loop.start):
             continue
@@ -217,11 +202,7 @@ def check_shell(src: ShellSource) -> list[Finding]:
                 status=Status.VIOLATION if polling else Status.NEEDS_REVIEW,
                 message=f"{_where(src, loop.start)}: a sleeping `{loop.kind}` loop re-reads GitHub state "
                 f"with no time/cursor bound: {what}"
-                + (
-                    ""
-                    if polling
-                    else " (a counted loop: a retry or a poll -- cannot tell statically)"
-                ),
+                + ("" if polling else " (a counted loop: a retry or a poll -- cannot tell statically)"),
                 fix=_FIX,
             )
         )
@@ -271,11 +252,7 @@ def _receiver(call: ast.Call) -> str:
 
 
 def _strings(node: ast.AST) -> list[str]:
-    return [
-        n.value
-        for n in ast.walk(node)
-        if isinstance(n, ast.Constant) and isinstance(n.value, str)
-    ]
+    return [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
 
 
 def _bounded(strings: list[str]) -> bool:
@@ -297,22 +274,12 @@ def _gh_read_kind(argv: list[str]) -> str | None:
         if sub == ("api",):
             endpoint = argv[1] if len(argv) > 1 else ""
             for i, tok in enumerate(argv):
-                if (
-                    tok in ("-X", "--method")
-                    and i + 1 < len(argv)
-                    and argv[i + 1].upper() != "GET"
-                ):
+                if tok in ("-X", "--method") and i + 1 < len(argv) and argv[i + 1].upper() != "GET":
                     return None
-                if (
-                    tok.startswith(("-X", "--method="))
-                    and tok not in ("-X", "--method")
-                    and "GET" not in tok.upper()
-                ):
+                if tok.startswith(("-X", "--method=")) and tok not in ("-X", "--method") and "GET" not in tok.upper():
                     return None
             has_fields = any(t in ("-f", "-F", "--field", "--raw-field") for t in argv)
-            explicit_get = any(
-                t.upper() in ("GET", "--METHOD=GET", "-XGET") for t in argv
-            )
+            explicit_get = any(t.upper() in ("GET", "--METHOD=GET", "-XGET") for t in argv)
             if has_fields and endpoint != "graphql" and not explicit_get:
                 return None  # gh api defaults to POST once fields are given
             if any("mutation" in t for t in argv):
@@ -322,9 +289,7 @@ def _gh_read_kind(argv: list[str]) -> str | None:
 
 
 def _is_watch(argv: list[str]) -> bool:
-    return argv[:2] == ["run", "watch"] or (
-        argv[:2] == ["pr", "checks"] and "--watch" in argv
-    )
+    return argv[:2] == ["run", "watch"] or (argv[:2] == ["pr", "checks"] and "--watch" in argv)
 
 
 @dataclass(frozen=True)
@@ -341,9 +306,7 @@ class PyModule:
         self.lines = source.splitlines()
         self.mentions_api = "api.github.com" in source
         self.fns: list[_Fn] = [
-            _Fn(n.name, n)
-            for n in ast.walk(tree)
-            if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            _Fn(n.name, n) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
         self.fn_names: frozenset[str] = frozenset(f.name for f in self.fns)
         self.wrappers = self._fixpoint(self._direct_wrapper, self._passes_to_wrapper)
@@ -379,25 +342,17 @@ class PyModule:
     @staticmethod
     def _passes_to_wrapper(fn: ast.AST, wrappers: set[str]) -> bool:
         return any(
-            isinstance(n, ast.Call)
-            and _call_name(n) in wrappers
-            and n.args
-            and isinstance(n.args[0], ast.Starred)
+            isinstance(n, ast.Call) and _call_name(n) in wrappers and n.args and isinstance(n.args[0], ast.Starred)
             for n in ast.walk(fn)
         )
 
     @staticmethod
     def _direct_sleeper(fn: ast.AST) -> bool:
-        return any(
-            isinstance(n, ast.Call) and _call_name(n) in _SLEEP_NAMES
-            for n in ast.walk(fn)
-        )
+        return any(isinstance(n, ast.Call) and _call_name(n) in _SLEEP_NAMES for n in ast.walk(fn))
 
     @staticmethod
     def _calls_sleeper(fn: ast.AST, sleepers: set[str]) -> bool:
-        return any(
-            isinstance(n, ast.Call) and _call_name(n) in sleepers for n in ast.walk(fn)
-        )
+        return any(isinstance(n, ast.Call) and _call_name(n) in sleepers for n in ast.walk(fn))
 
     def read_at(self, call: ast.Call, scope_strings: list[str]) -> PyRead | None:
         """Classify one call as a GitHub read, or None."""
@@ -408,11 +363,7 @@ class PyModule:
         if call.args:
             first = call.args[0]
             argv: list[str] | None = None
-            if (
-                isinstance(first, (ast.List, ast.Tuple))
-                and first.elts
-                and _const(first.elts[0]) in ("gh", "gh.exe")
-            ):
+            if isinstance(first, (ast.List, ast.Tuple)) and first.elts and _const(first.elts[0]) in ("gh", "gh.exe"):
                 argv = [c for c in (_const(e) for e in first.elts[1:]) if c is not None]
                 if any(isinstance(e, ast.Starred) for e in first.elts[1:]):
                     return None  # the wrapper itself, judged at its call sites
@@ -431,17 +382,12 @@ class PyModule:
                         literal=True,
                     )
                 kind = _gh_read_kind(argv)
-                return (
-                    PyRead(call.lineno, kind, bounded, literal=True) if kind else None
-                )
+                return PyRead(call.lineno, kind, bounded, literal=True) if kind else None
         if self.mentions_api and (
             name in _HTTP_FUNCS
             or (
                 name in ("get", "request")
-                and (
-                    _receiver(call) in _HTTP_RECEIVERS
-                    or "session" in _receiver(call).lower()
-                )
+                and (_receiver(call) in _HTTP_RECEIVERS or "session" in _receiver(call).lower())
             )
         ):
             return PyRead(call.lineno, "api.github.com", bounded, literal=True)
@@ -484,11 +430,7 @@ class PyModule:
 
 
 def _enclosing_strings(tree: ast.Module, loop: ast.stmt) -> list[str]:
-    for fn in (
-        n
-        for n in ast.walk(tree)
-        if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
-    ):
+    for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
         if fn.lineno <= loop.lineno <= (fn.end_lineno or fn.lineno):
             return _strings(fn)
     return []
@@ -516,18 +458,11 @@ def _watch_findings(mod: PyModule, tree: ast.AST, rel: str, line_allowed, report
 def _sleeping_loop_reads(mod: PyModule, tree: ast.AST, loop, line_allowed, reported: set[int]) -> list:
     """GitHub reads a sleeping loop reaches that are not already reported or excused."""
     body = ast.Module(body=list(loop.body), type_ignores=[])
-    if not any(
-        isinstance(n, ast.Call) and _call_name(n) in (_SLEEP_NAMES | mod.sleepers)
-        for n in ast.walk(body)
-    ):
+    if not any(isinstance(n, ast.Call) and _call_name(n) in (_SLEEP_NAMES | mod.sleepers) for n in ast.walk(body)):
         return []
     if line_allowed(loop.lineno):
         return []
-    reads = [
-        r
-        for r in mod.reachable(loop, _enclosing_strings(tree, loop))
-        if not r.what.endswith("(watch)")
-    ]
+    reads = [r for r in mod.reachable(loop, _enclosing_strings(tree, loop)) if not r.what.endswith("(watch)")]
     return [r for r in reads if r.line not in reported and not line_allowed(r.line)]
 
 
@@ -537,7 +472,9 @@ def _loop_finding(loop, rel: str, unbounded: list, ambiguous: list) -> Finding:
         status = Status.VIOLATION
         what = ", ".join(f"`{r.what}` (line {r.line})" for r in unbounded[:5])
         more = f" and {len(unbounded) - 5} more" if len(unbounded) > 5 else ""
-        message = f"line {loop.lineno}: a sleeping `while` loop re-reads GitHub state with no time/cursor bound: {what}{more}"
+        message = (
+            f"line {loop.lineno}: a sleeping `while` loop re-reads GitHub state with no time/cursor bound: {what}{more}"
+        )
     else:
         status = Status.NEEDS_REVIEW
         cited = unbounded or ambiguous
@@ -591,9 +528,7 @@ def check_python(path: Path, rel: str, *, gate_012_scope: bool) -> list[Finding]
 
 def _is_tool_file(rel: str) -> bool:
     parts = rel.split("/")
-    return rel.startswith(".claude/") or any(
-        part in TOOL_DIR_NAMES for part in parts[:-1]
-    )
+    return rel.startswith(".claude/") or any(part in TOOL_DIR_NAMES for part in parts[:-1])
 
 
 def _script_findings(repo_root: Path, rel: str) -> list[Finding]:
@@ -602,9 +537,7 @@ def _script_findings(repo_root: Path, rel: str) -> list[Finding]:
     if rel.endswith(".py"):
         return check_python(path, rel, gate_012_scope=gate_012_scope)
     lines = raw_lines_of(path)
-    return check_shell(
-        ShellSource("\n".join(lines), rel, "script", tuple(lines), gate_012_scope)
-    )
+    return check_shell(ShellSource("\n".join(lines), rel, "script", tuple(lines), gate_012_scope))
 
 
 def _run_block_findings(repo_root: Path) -> list[Finding]:
@@ -617,13 +550,7 @@ def _run_block_findings(repo_root: Path) -> list[Finding]:
             for i, step in enumerate(steps_of(job)):
                 run = step.get("run")
                 if isinstance(run, str):
-                    findings.extend(
-                        check_shell(
-                            ShellSource(
-                                run, wf.path, f"jobs.{job_id}.steps[{i}]", raw, True
-                            )
-                        )
-                    )
+                    findings.extend(check_shell(ShellSource(run, wf.path, f"jobs.{job_id}.steps[{i}]", raw, True)))
     for act in load_composite_actions(repo_root):
         if act.status != LoadStatus.OK:
             continue
@@ -632,11 +559,7 @@ def _run_block_findings(repo_root: Path) -> list[Finding]:
         for i, step in enumerate(as_dict(s) for s in as_list(steps)):
             run = step.get("run")
             if isinstance(run, str):
-                findings.extend(
-                    check_shell(
-                        ShellSource(run, act.path, f"runs.steps[{i}]", raw, True)
-                    )
-                )
+                findings.extend(check_shell(ShellSource(run, act.path, f"runs.steps[{i}]", raw, True)))
     return findings
 
 
@@ -648,9 +571,7 @@ def scanned_scripts(repo_root: Path) -> list[str]:
         suffix = Path(rel).suffix
         if suffix != ".py" and suffix not in SHELL_SUFFIXES:
             continue
-        if (rel.startswith("ci/") or _is_tool_file(rel)) and (
-            repo_root / rel
-        ).is_file():
+        if (rel.startswith("ci/") or _is_tool_file(rel)) and (repo_root / rel).is_file():
             out.append(rel)
     return out
 

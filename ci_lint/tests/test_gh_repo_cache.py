@@ -54,12 +54,16 @@ class GhRepoCache(unittest.TestCase):
         self.assertEqual(p.parent, self.root / "github.com" / "obs-rust" / "obs-studio")
         self.assertTrue(p.name.startswith("issues-") and p.name.endswith(".json"))
         # Whitespace never changes the key; a different selection does.
-        self.assertEqual(p, ghc.cache_path("obs-rust", "obs-studio", "issues", "id  number\nupdatedAt state", root=self.root))
+        self.assertEqual(
+            p, ghc.cache_path("obs-rust", "obs-studio", "issues", "id  number\nupdatedAt state", root=self.root)
+        )
         self.assertNotEqual(p, ghc.cache_path("obs-rust", "obs-studio", "issues", "id updatedAt", root=self.root))
 
     def test_root_defaults_to_env_then_home(self) -> None:
         old = os.environ.get("GH_REPO_CACHE")
-        self.addCleanup(lambda: os.environ.__setitem__("GH_REPO_CACHE", old) if old else os.environ.pop("GH_REPO_CACHE", None))
+        self.addCleanup(
+            lambda: os.environ.__setitem__("GH_REPO_CACHE", old) if old else os.environ.pop("GH_REPO_CACHE", None)
+        )
         os.environ["GH_REPO_CACHE"] = str(self.root)
         self.assertEqual(ghc.default_root(), self.root)
         os.environ.pop("GH_REPO_CACHE")
@@ -146,9 +150,16 @@ class GhRepoCache(unittest.TestCase):
 
         def graphql(query: str, token: str) -> JsonValue:
             seen.append(query)
-            return {"data": {"repository": {"issues": {
-                "nodes": [node(1, "2026-10-01T00:00:00Z")],
-                "pageInfo": {"hasNextPage": False, "endCursor": None}}}}}
+            return {
+                "data": {
+                    "repository": {
+                        "issues": {
+                            "nodes": [node(1, "2026-10-01T00:00:00Z")],
+                            "pageInfo": {"hasNextPage": False, "endCursor": None},
+                        }
+                    }
+                }
+            }
 
         fetch = ghc.graphql_page_fetch(graphql, "tok", "obs-rust", "obs-studio", "issues", FIELDS)
         page = fetch("orderBy: {field: UPDATED_AT, direction: DESC}", None)

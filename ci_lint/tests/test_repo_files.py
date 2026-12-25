@@ -33,9 +33,7 @@ class GitScopeTest(unittest.TestCase):
             (root / "src").mkdir()
             (root / "src" / "app.py").write_text("x = 1\n", encoding="utf-8")
             (root / ".cargo" / "registry" / "src" / "some-dep-1.0.0").mkdir(parents=True)
-            (root / ".cargo" / "registry" / "src" / "some-dep-1.0.0" / "lib.rs").write_text(
-                "junk\n", encoding="utf-8"
-            )
+            (root / ".cargo" / "registry" / "src" / "some-dep-1.0.0" / "lib.rs").write_text("junk\n", encoding="utf-8")
 
             files = list_repo_files(root)
 

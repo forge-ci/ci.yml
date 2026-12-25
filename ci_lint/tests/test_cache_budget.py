@@ -59,8 +59,13 @@ class PrComponentTest(unittest.TestCase):
         ci = load_ci_toml(REPO).ci
         assert ci is not None
         entry = CacheEntry(
-            id=1, ref="refs/heads/feature", key="setup-soldr-buildcache-v2-linux-x64-pr-3-abcdef12",
-            version="v", size_in_bytes=5 * MB, created_at="", last_accessed_at="",
+            id=1,
+            ref="refs/heads/feature",
+            key="setup-soldr-buildcache-v2-linux-x64-pr-3-abcdef12",
+            version="v",
+            size_in_bytes=5 * MB,
+            created_at="",
+            last_accessed_at="",
         )
         (c,) = classify(ci, [entry])
         self.assertEqual(("compile", 3, True), (c.family_id, c.pr, c.pr_in_key))
@@ -85,24 +90,36 @@ class BudgetVerdictTest(unittest.TestCase):
         self.assertFalse(is_hard_context("pull_request", "refs/pull/3/merge", "main"))
 
     def test_over_budget_fails_on_main(self) -> None:
-        v = self._run([(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 120 * MB)],
-                      event_name="push", ref="refs/heads/main", pr=None)
+        v = self._run(
+            [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 120 * MB)],
+            event_name="push",
+            ref="refs/heads/main",
+            pr=None,
+        )
         self.assertEqual("fail", v.verdict)
 
     def test_over_budget_not_caused_by_pr_is_warn_only(self) -> None:
         v = self._run(
-            [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 120 * MB),
-             (2, "setup-soldr-buildcache-v2-pr-3-b", "refs/heads/f", 5 * MB)],
-            event_name="pull_request", ref="refs/pull/3/merge", pr=3,
+            [
+                (1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 120 * MB),
+                (2, "setup-soldr-buildcache-v2-pr-3-b", "refs/heads/f", 5 * MB),
+            ],
+            event_name="pull_request",
+            ref="refs/pull/3/merge",
+            pr=3,
         )
         self.assertEqual("warn", v.verdict)
         self.assertFalse(v.failed)
 
     def test_pr_own_entries_over_pr_budget_fail(self) -> None:
         v = self._run(
-            [(2, "setup-soldr-buildcache-v2-pr-3-b", "refs/heads/f", 40 * MB),
-             (3, "setup-soldr-buildcache-v2-pr-4-c", "refs/heads/g", 1 * MB)],
-            event_name="pull_request", ref="refs/pull/3/merge", pr=3,
+            [
+                (2, "setup-soldr-buildcache-v2-pr-3-b", "refs/heads/f", 40 * MB),
+                (3, "setup-soldr-buildcache-v2-pr-4-c", "refs/heads/g", 1 * MB),
+            ],
+            event_name="pull_request",
+            ref="refs/pull/3/merge",
+            pr=3,
         )
         self.assertEqual("fail", v.verdict)
         self.assertEqual(40 * MB, v.own_bytes)
@@ -111,23 +128,29 @@ class BudgetVerdictTest(unittest.TestCase):
 
     def test_pr_own_additions_cause_the_breach_fail(self) -> None:
         v = self._run(
-            [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 90 * MB),
-             (2, "x", "refs/pull/3/merge", 20 * MB)],
-            event_name="pull_request", ref="refs/pull/3/merge", pr=3,
+            [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 90 * MB), (2, "x", "refs/pull/3/merge", 20 * MB)],
+            event_name="pull_request",
+            ref="refs/pull/3/merge",
+            pr=3,
         )
         self.assertEqual("fail", v.verdict)
 
     def test_non_main_push_is_warn_only(self) -> None:
-        v = self._run([(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 120 * MB)],
-                      event_name="push", ref="refs/heads/feature", pr=None)
+        v = self._run(
+            [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 120 * MB)],
+            event_name="push",
+            ref="refs/heads/feature",
+            pr=None,
+        )
         self.assertEqual("warn", v.verdict)
 
     def test_listing_failure_is_warn(self) -> None:
         def fetch(url: str, token: str):
             raise GitHubApiError("boom")
 
-        v = run_budget(self.ci, fetch=fetch, token="t", repo="o/r", event_name="push", ref="refs/heads/main",
-                       pr_number=None)
+        v = run_budget(
+            self.ci, fetch=fetch, token="t", repo="o/r", event_name="push", ref="refs/heads/main", pr_number=None
+        )
         self.assertEqual("warn", v.verdict)
 
 
@@ -148,8 +171,13 @@ class Gen009BudgetRollupTest(unittest.TestCase):
             (1, "setup-soldr-cargoregistry-v1-abc123", "refs/pull/9/merge", 5 * MB),
         ]
         v = run_budget(
-            self._ci(), fetch=_fetch(entries), token="t", repo="o/r",
-            event_name="pull_request", ref="refs/pull/9/merge", pr_number=None,
+            self._ci(),
+            fetch=_fetch(entries),
+            token="t",
+            repo="o/r",
+            event_name="pull_request",
+            ref="refs/pull/9/merge",
+            pr_number=None,
         )
         self.assertIsNotNone(v.gen_009_reason)
         self.assertIn("CACHE-003", v.gen_009_reason)
@@ -159,8 +187,13 @@ class Gen009BudgetRollupTest(unittest.TestCase):
             (1, "setup-soldr-cargoregistry-v1-abc123", "refs/heads/main", 5 * MB),
         ]
         v = run_budget(
-            self._ci(), fetch=_fetch(entries), token="t", repo="o/r",
-            event_name="push", ref="refs/heads/main", pr_number=None,
+            self._ci(),
+            fetch=_fetch(entries),
+            token="t",
+            repo="o/r",
+            event_name="push",
+            ref="refs/heads/main",
+            pr_number=None,
         )
         self.assertIsNone(v.gen_009_reason)
 
@@ -244,24 +277,42 @@ class ForgeBudgetTest(unittest.TestCase):
         gb = 1024**3
         twenty_gb = [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 20 * gb)]
         v_forge = run_budget(
-            self.ci, fetch=_fetch(twenty_gb), token="t", repo="o/r",
-            event_name="push", ref="refs/heads/main", pr_number=None, forge_ci=True,
+            self.ci,
+            fetch=_fetch(twenty_gb),
+            token="t",
+            repo="o/r",
+            event_name="push",
+            ref="refs/heads/main",
+            pr_number=None,
+            forge_ci=True,
         )
         self.assertEqual("ok", v_forge.verdict)
         self.assertTrue(v_forge.forge_ci)
         self.assertEqual(50 * gb, v_forge.budget_bytes)
 
         v_hosted = run_budget(
-            self.ci, fetch=_fetch(twenty_gb), token="t", repo="o/r",
-            event_name="push", ref="refs/heads/main", pr_number=None, forge_ci=False,
+            self.ci,
+            fetch=_fetch(twenty_gb),
+            token="t",
+            repo="o/r",
+            event_name="push",
+            ref="refs/heads/main",
+            pr_number=None,
+            forge_ci=False,
         )
         self.assertEqual("fail", v_hosted.verdict)
         self.assertFalse(v_hosted.forge_ci)
 
         fifty_five_gb = [(1, "setup-soldr-buildcache-v2-a", "refs/heads/main", 55 * gb)]
         v_forge_over = run_budget(
-            self.ci, fetch=_fetch(fifty_five_gb), token="t", repo="o/r",
-            event_name="push", ref="refs/heads/main", pr_number=None, forge_ci=True,
+            self.ci,
+            fetch=_fetch(fifty_five_gb),
+            token="t",
+            repo="o/r",
+            event_name="push",
+            ref="refs/heads/main",
+            pr_number=None,
+            forge_ci=True,
         )
         self.assertEqual("fail", v_forge_over.verdict)
 

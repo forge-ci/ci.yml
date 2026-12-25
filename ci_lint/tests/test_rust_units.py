@@ -104,9 +104,7 @@ def _write(root: Path, rel: str, content: str) -> None:
 
 
 _WORKSPACE_MANIFEST = '[workspace]\nmembers = ["crates/private/demo-core"]\n'
-_PRIVATE_MANIFEST = (
-    '[package]\nname = "demo-core"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n'
-)
+_PRIVATE_MANIFEST = '[package]\nname = "demo-core"\nversion = "0.1.0"\nedition = "2021"\npublish = false\n'
 
 
 class RustUnitsMultilineCfgFeatureTest(unittest.TestCase):
@@ -135,15 +133,12 @@ class RustUnitsMultilineCfgFeatureTest(unittest.TestCase):
 
     def test_multiline_cfg_feature(self) -> None:
         findings = self._findings(
-            '#[cfg(\n    feature = "json"\n)]\n'
-            "pub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n"
+            '#[cfg(\n    feature = "json"\n)]\npub fn add(a: i32, b: i32) -> i32 {\n    a + b\n}\n'
         )
         self.assertIn("RUST-011", findings)
 
     def test_multiline_cfg_attr_feature(self) -> None:
-        findings = self._findings(
-            '#[cfg_attr(\n    feature = "json",\n    derive(Debug)\n)]\npub struct S;\n'
-        )
+        findings = self._findings('#[cfg_attr(\n    feature = "json",\n    derive(Debug)\n)]\npub struct S;\n')
         self.assertIn("RUST-011", findings)
 
     def test_multiline_block_comment_mentioning_cfg_feature_stays_green(self) -> None:
@@ -179,7 +174,7 @@ class RustPublicRoleTest(unittest.TestCase):
         ci_path = repo / "ci.toml"
         text = ci_path.read_text(encoding="utf-8").replace('profile = "rust-pypi-app"', f'profile = "{profile}"')
         if role is not None:
-            text = text.replace('ship    = [[]]\n', f'ship    = [[]]\npublic-role = "{role}"\n')
+            text = text.replace("ship    = [[]]\n", f'ship    = [[]]\npublic-role = "{role}"\n')
         ci_path.write_text(text, encoding="utf-8")
         _write(
             repo,
@@ -191,7 +186,9 @@ class RustPublicRoleTest(unittest.TestCase):
         _write(repo, "crates/demo/src/lib.rs", "")
         root = (repo / "Cargo.toml").read_text(encoding="utf-8")
         if "crates/demo" not in root:
-            (repo / "Cargo.toml").write_text(root.replace("members = [", 'members = ["crates/demo", '), encoding="utf-8")
+            (repo / "Cargo.toml").write_text(
+                root.replace("members = [", 'members = ["crates/demo", '), encoding="utf-8"
+            )
         return repo
 
     def _shape_hits(self, repo: Path) -> list[str]:

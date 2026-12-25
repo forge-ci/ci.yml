@@ -18,11 +18,13 @@ class MinimalSkip:
     failure_handler: bool = False
 
 
-PROFILE_GUARDS = frozenset({
-    "steps.mode.outputs.mode == 'full'",
-    "steps.mode.outputs.mode != 'minimal'",
-    "always() && steps.mode.outputs.mode == 'full'",
-})
+PROFILE_GUARDS = frozenset(
+    {
+        "steps.mode.outputs.mode == 'full'",
+        "steps.mode.outputs.mode != 'minimal'",
+        "always() && steps.mode.outputs.mode == 'full'",
+    }
+)
 FAILURE_GUARD = "failure() && github.event_name == 'pull_request' && steps.mode.outputs.mode != 'full'"
 
 
@@ -43,8 +45,9 @@ def classify_minimal_skip(job: dict[str, YamlValue], name: str) -> MinimalSkip |
     if expression not in PROFILE_GUARDS and not failure:
         return None
     handler = step.get("run")
-    if failure and (not isinstance(handler, str) or handler.strip() != "gh run cancel ${{ github.run_id }}"
-                    or "uses" in step):
+    if failure and (
+        not isinstance(handler, str) or handler.strip() != "gh run cancel ${{ github.run_id }}" or "uses" in step
+    ):
         return None
     producers = [candidate for candidate in steps if candidate.get("id") == "mode"]
     if len(producers) != 1:
@@ -52,8 +55,15 @@ def classify_minimal_skip(job: dict[str, YamlValue], name: str) -> MinimalSkip |
     producer = producers[0]
     producer_name = producer.get("name")
     command = producer.get("run")
-    if (not isinstance(producer_name, str) or not producer_name.strip() or "${{" in producer_name
-            or not isinstance(command, str) or not command.strip() or "uses" in producer
-            or "if" in producer or steps.index(producer) >= steps.index(step)):
+    if (
+        not isinstance(producer_name, str)
+        or not producer_name.strip()
+        or "${{" in producer_name
+        or not isinstance(command, str)
+        or not command.strip()
+        or "uses" in producer
+        or "if" in producer
+        or steps.index(producer) >= steps.index(step)
+    ):
         return None
     return MinimalSkip(name, producer_name, failure)

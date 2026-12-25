@@ -98,9 +98,7 @@ class ConfigTest(TempRepoCase):
     def test_mode_defaults_to_shadow(self) -> None:
         """A declaration with no `mode` must not fail a PR: the GATE-003 default
         is report-only, so an unattested head runs the full remote suite."""
-        (self.tmp / "local-gate.toml").write_text(
-            '[gate]\nrun = ["python3", "ci/local_gate.py"]\n', encoding="utf-8"
-        )
+        (self.tmp / "local-gate.toml").write_text('[gate]\nrun = ["python3", "ci/local_gate.py"]\n', encoding="utf-8")
         self.assertEqual(self.config(self.tmp).mode, "shadow")
 
     def test_absent_means_not_opted_in(self) -> None:
@@ -117,7 +115,9 @@ class ConfigTest(TempRepoCase):
 
     def test_ci_toml_local_gate_parses_through_schema(self) -> None:
         text = EXAMPLE.read_text(encoding="utf-8")
-        text += '\n[local.gate]\nrun = ["python3", "ci/gate.py"]\nmirrors = ["ci.yml:fast"]\nverify = "ci.yml:precheck"\n'
+        text += (
+            '\n[local.gate]\nrun = ["python3", "ci/gate.py"]\nmirrors = ["ci.yml:fast"]\nverify = "ci.yml:precheck"\n'
+        )
         (self.tmp / "ci.toml").write_text(text, encoding="utf-8")
         _loaded = load_ci_toml(self.tmp)
         ci = _loaded.ci
@@ -198,9 +198,7 @@ class VerifyAndHookTest(TempRepoCase):
         config = self.config(repo)
         head = _git(repo, "rev-parse", "HEAD")
         self.assertEqual(verify(repo, config, sha=head, event="push", author=None).state, "not-applicable")
-        self.assertEqual(
-            verify(repo, config, sha=head, event="pull_request", author="dependabot[bot]").state, "exempt"
-        )
+        self.assertEqual(verify(repo, config, sha=head, event="pull_request", author="dependabot[bot]").state, "exempt")
         # The default mode is `shadow`: an unattested head is reported, not failed,
         # so nothing is skipped and the PR runs the full remote suite instead of
         # going red for a forgotten local gate.
@@ -315,7 +313,9 @@ class VerifyAndHookTest(TempRepoCase):
     def test_check_push_first_push_of_a_new_repo_honours_shadow(self) -> None:
         repo = _repo(self.tmp, "print('ok')\n")
         head = _git(repo, "rev-parse", "HEAD")
-        push = check_push(repo, f"refs/heads/main {head} refs/heads/main {'0' * 40}\n", remote="https://example.invalid/r.git")
+        push = check_push(
+            repo, f"refs/heads/main {head} refs/heads/main {'0' * 40}\n", remote="https://example.invalid/r.git"
+        )
         self.assertEqual(push.exit_code, 0)
         self.assertEqual(len(push.shadow), 1)
         self.assertTrue(push.mode_defaulted)
@@ -482,17 +482,20 @@ class StaticRulesTest(TempRepoCase):
         wf = WORKFLOW_GREEN.replace("python3 -m ci_lint local-gate verify --repo .", "echo skipped")
         self.assertEqual(self._rules(self._write(wf)), ["GATE-002"])
 
-
     def _review(self, repo: Path) -> list[str]:
-        return [f.message for f in check_gate_static(self.config(repo), repo)
-                if f.rule == "GATE-002" and f.status == Status.NEEDS_REVIEW]
+        return [
+            f.message
+            for f in check_gate_static(self.config(repo), repo)
+            if f.rule == "GATE-002" and f.status == Status.NEEDS_REVIEW
+        ]
 
     def test_other_pr_workflow_without_verify_is_gate_002_review(self) -> None:
         repo = self._write(WORKFLOW_GREEN)
         other = "name: lint\non: [pull_request]\njobs:\n  ruff:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: ruff check\n"
         (repo / ".github" / "workflows" / "python-lint.yml").write_text(other, encoding="utf-8")
         (repo / ".github" / "workflows" / "nightly.yml").write_text(
-            other.replace("[pull_request]", "[schedule]"), encoding="utf-8")
+            other.replace("[pull_request]", "[schedule]"), encoding="utf-8"
+        )
         messages = self._review(repo)
         self.assertEqual(len(messages), 1)
         self.assertIn("python-lint.yml", messages[0])
@@ -501,17 +504,21 @@ class StaticRulesTest(TempRepoCase):
 
     def test_other_pr_workflow_with_own_verify_is_clean(self) -> None:
         repo = self._write(WORKFLOW_GREEN)
-        other = ("on: pull_request\njobs:\n  v:\n    runs-on: ubuntu-24.04\n    steps:\n"
-                 "      - run: python3 -m ci_lint local-gate verify --repo .\n"
-                 "  ruff:\n    needs: v\n    runs-on: ubuntu-24.04\n    steps:\n      - run: ruff check\n")
+        other = (
+            "on: pull_request\njobs:\n  v:\n    runs-on: ubuntu-24.04\n    steps:\n"
+            "      - run: python3 -m ci_lint local-gate verify --repo .\n"
+            "  ruff:\n    needs: v\n    runs-on: ubuntu-24.04\n    steps:\n      - run: ruff check\n"
+        )
         (repo / ".github" / "workflows" / "python-lint.yml").write_text(other, encoding="utf-8")
         self.assertEqual(self._review(repo), [])
 
 
 class FirstPassTest(unittest.TestCase):
     def test_classify(self) -> None:
-        one = [RunSample("s1", "success", 1, "2026-10-01T00:00:00Z", True),
-               RunSample("s1", "cancelled", 1, "2026-10-01T00:00:01Z", True)]
+        one = [
+            RunSample("s1", "success", 1, "2026-10-01T00:00:00Z", True),
+            RunSample("s1", "cancelled", 1, "2026-10-01T00:00:01Z", True),
+        ]
         self.assertEqual(classify(one), PrClassification(1, 0, 0, True, True))
         fixup = one + [RunSample("s2", "success", 1, "2026-10-01T01:00:00Z", False)]
         self.assertFalse(classify(fixup).first_pass)
@@ -528,16 +535,33 @@ class FirstPassTest(unittest.TestCase):
 
     def test_collect_with_recorded_responses(self) -> None:
         pulls: JsonValue = [
-            {"number": 7, "title": "t", "head": {"ref": "b7"}, "created_at": "2026-10-01T00:00:00Z",
-             "merged_at": "2026-10-01T02:00:00Z", "updated_at": "2026-10-01T02:00:00Z"},
+            {
+                "number": 7,
+                "title": "t",
+                "head": {"ref": "b7"},
+                "created_at": "2026-10-01T00:00:00Z",
+                "merged_at": "2026-10-01T02:00:00Z",
+                "updated_at": "2026-10-01T02:00:00Z",
+            },
         ]
         runs: JsonValue = {
             "workflow_runs": [
-                {"path": ".github/workflows/ci.yml", "head_sha": "s1", "conclusion": "success", "run_attempt": 1,
-                 "created_at": "2026-10-01T00:01:00Z",
-                 "head_commit": {"message": f"x\n\nLocal-Gate: v1 tree={TREE}"}},
-                {"path": ".github/workflows/other.yml", "head_sha": "s0", "conclusion": "failure", "run_attempt": 1,
-                 "created_at": "2026-10-01T00:01:00Z", "head_commit": {"message": "x"}},
+                {
+                    "path": ".github/workflows/ci.yml",
+                    "head_sha": "s1",
+                    "conclusion": "success",
+                    "run_attempt": 1,
+                    "created_at": "2026-10-01T00:01:00Z",
+                    "head_commit": {"message": f"x\n\nLocal-Gate: v1 tree={TREE}"},
+                },
+                {
+                    "path": ".github/workflows/other.yml",
+                    "head_sha": "s0",
+                    "conclusion": "failure",
+                    "run_attempt": 1,
+                    "created_at": "2026-10-01T00:01:00Z",
+                    "head_commit": {"message": "x"},
+                },
             ]
         }
 
@@ -552,8 +576,15 @@ class FirstPassTest(unittest.TestCase):
 
     def test_collect_scopes_workflow_and_limit(self) -> None:
         pulls: JsonValue = [
-            {"number": n, "title": "t", "head": {"ref": f"b{n}"}, "created_at": "2026-10-01T00:00:00Z",
-             "merged_at": f"2026-10-01T0{n}:00:00Z", "updated_at": "2026-10-01T09:00:00Z"} for n in (1, 2, 3)
+            {
+                "number": n,
+                "title": "t",
+                "head": {"ref": f"b{n}"},
+                "created_at": "2026-10-01T00:00:00Z",
+                "merged_at": f"2026-10-01T0{n}:00:00Z",
+                "updated_at": "2026-10-01T09:00:00Z",
+            }
+            for n in (1, 2, 3)
         ]
         seen: list[str] = []
 
@@ -607,7 +638,9 @@ class TreeProofTest(TempRepoCase):
         return self.tmp
 
     def _gate_009(self, repo: Path) -> list[str]:
-        return [f"{f.status.value}:{f.path}" for f in check_gate_static(self.config(repo), repo) if f.rule == "GATE-009"]
+        return [
+            f"{f.status.value}:{f.path}" for f in check_gate_static(self.config(repo), repo) if f.rule == "GATE-009"
+        ]
 
     ECHO = 'print("gate-nonce: " + open("/repo/.gate-nonce").read())\n'
 
@@ -621,8 +654,10 @@ class TreeProofTest(TempRepoCase):
 
     def test_declared_but_not_wired(self) -> None:
         repo = self._repo(proves=True, gate_script="", entry="print('hi')\n")
-        self.assertEqual(sorted(self._gate_009(repo)),
-                         sorted([f"{Status.VIOLATION.value}:local-gate.toml", f"{Status.VIOLATION.value}:bosn.toml"]))
+        self.assertEqual(
+            sorted(self._gate_009(repo)),
+            sorted([f"{Status.VIOLATION.value}:local-gate.toml", f"{Status.VIOLATION.value}:bosn.toml"]),
+        )
 
 
 class BosnCiRunnerTest(TempRepoCase):
@@ -630,8 +665,10 @@ class BosnCiRunnerTest(TempRepoCase):
 
     def _repo(self, script: str) -> Path:
         files = {
-            "local-gate.toml": ISO_GATE.replace('runner = ["bosn", "run", "--task", "test"]',
-                                                'runner = ["bosn", "ci", "run"]') + "proves-tree = true\n",
+            "local-gate.toml": ISO_GATE.replace(
+                'runner = ["bosn", "run", "--task", "test"]', 'runner = ["bosn", "ci", "run"]'
+            )
+            + "proves-tree = true\n",
             "scripts/test_wrapper.sh": ISO_GUARD,
             "ci/gate.py": 'RUNNER = ("bosn", "ci", "run")\n' + script,
         }
@@ -653,10 +690,11 @@ class BosnCiRunnerTest(TempRepoCase):
     def _direct(self, *, enrolled: bool = True) -> Path:
         repo = self._repo("")
         path = repo / "local-gate.toml"
-        text = path.read_text().replace('run = ["python3", "ci/gate.py"]',
-                                        'run = ["bosn", "ci", "run", "--wait", "--json"]')
+        text = path.read_text().replace(
+            'run = ["python3", "ci/gate.py"]', 'run = ["bosn", "ci", "run", "--wait", "--json"]'
+        )
         if enrolled:
-            text += '''
+            text += """
 [gate.replay]
 repository = "zackees/tool"
 workflow = "ci.yml"
@@ -666,7 +704,7 @@ report-source = "stdout"
 provider-query = ["bosn", "ci", "runners", "list", "--json"]
 [[gate.replay.jobs]]
 source-job = "ci.yml:tests"
-'''
+"""
         path.write_text(text)
         return repo
 
@@ -684,9 +722,8 @@ source-job = "ci.yml:tests"
     def test_direct_incomplete_shared_enrollment_is_rejected(self) -> None:
         for before, after in (
             ('report-source = "stdout"', 'report-source = "file"'),
-            ('provider-query = ["bosn", "ci", "runners", "list", "--json"]', ''),
-            ('run = ["bosn", "ci", "run", "--wait", "--json"]',
-             'run = ["other-runner", "--wait", "--json"]'),
+            ('provider-query = ["bosn", "ci", "runners", "list", "--json"]', ""),
+            ('run = ["bosn", "ci", "run", "--wait", "--json"]', 'run = ["other-runner", "--wait", "--json"]'),
         ):
             with self.subTest(before=before):
                 repo = self._direct()
@@ -697,13 +734,15 @@ source-job = "ci.yml:tests"
     def test_direct_shared_replay_requires_tree_proof_declaration(self) -> None:
         repo = self._direct()
         path = repo / "local-gate.toml"
-        path.write_text(path.read_text().replace('proves-tree = true', 'proves-tree = false'))
+        path.write_text(path.read_text().replace("proves-tree = true", "proves-tree = false"))
         self.assertEqual(self._rules(repo), ["GATE-009"])
 
     def test_unmapped_host_lane_cannot_use_shared_isolation_exemption(self) -> None:
         repo = self._direct()
         path = repo / "local-gate.toml"
-        path.write_text(path.read_text() + '''
+        path.write_text(
+            path.read_text()
+            + """
 lanes = ["covered"]
 [gate.lanes.covered]
 run = ["bosn", "ci", "run", "--wait", "--json"]
@@ -711,17 +750,20 @@ tools = ["bosn"]
 [gate.lanes.host-tests]
 run = ["python3", "-m", "pytest"]
 tools = ["python3"]
-''')
+"""
+        )
         self.assertEqual(self._rules(repo), ["GATE-005", "GATE-009"])
 
         # Mapping a host command to replay still must not grant permission
         # to launch the suite outside the declared isolated runner.
-        path.write_text(path.read_text().replace('lanes = ["covered"]',
-                                                'lanes = ["covered", "host-tests"]'))
+        path.write_text(path.read_text().replace('lanes = ["covered"]', 'lanes = ["covered", "host-tests"]'))
         self.assertEqual(self._rules(repo), ["GATE-005", "GATE-009"])
 
-        path.write_text(path.read_text().replace('run = ["python3", "-m", "pytest"]',
-                                                'run = ["bosn", "ci", "run", "--wait", "--json"]'))
+        path.write_text(
+            path.read_text().replace(
+                'run = ["python3", "-m", "pytest"]', 'run = ["bosn", "ci", "run", "--wait", "--json"]'
+            )
+        )
         self.assertEqual(self._rules(repo), [])
 
 
@@ -730,8 +772,10 @@ class IsolationMountTest(TempRepoCase):
     destination and a multi-line Dockerfile ENV."""
 
     def _repo(self, *, dockerfile_env: str, cmd: str, mount: str) -> Path:
-        bosn = ('[stack.dev]\ndockerfile = "docker/Dockerfile"\n\n[stack.dev.mounts]\n'
-                f'repo = {{ source = ".", destination = "{mount}" }}\n\n[task.test]\nstack = "dev"\ncmd = "{cmd}"\n')
+        bosn = (
+            '[stack.dev]\ndockerfile = "docker/Dockerfile"\n\n[stack.dev.mounts]\n'
+            f'repo = {{ source = ".", destination = "{mount}" }}\n\n[task.test]\nstack = "dev"\ncmd = "{cmd}"\n'
+        )
         files = {
             "local-gate.toml": ISO_GATE + "proves-tree = true\n",
             "scripts/test_wrapper.sh": ISO_GUARD,
@@ -765,8 +809,14 @@ class IsolationMountTest(TempRepoCase):
 class IsolationTest(TempRepoCase):
     """GATE-005 -- ci_lint/gate_isolation.py (zackees/ci.yml#168)."""
 
-    def _repo(self, *, guard: str = ISO_GUARD, docker_env: str = "ENV TOOL_TEST_ISOLATED=1\n",
-              script: str = ISO_SCRIPT, gate: str = ISO_GATE) -> Path:
+    def _repo(
+        self,
+        *,
+        guard: str = ISO_GUARD,
+        docker_env: str = "ENV TOOL_TEST_ISOLATED=1\n",
+        script: str = ISO_SCRIPT,
+        gate: str = ISO_GATE,
+    ) -> Path:
         files = {
             "local-gate.toml": gate,
             "scripts/test_wrapper.sh": guard,
@@ -786,7 +836,7 @@ class IsolationTest(TempRepoCase):
         self.assertEqual(self._gate_005(self._repo()), [])
 
     def test_guard_that_ignores_the_marker(self) -> None:
-        self.assertEqual(self._gate_005(self._repo(guard="#!/bin/sh\nexec \"$@\"\n")), [Status.VIOLATION])
+        self.assertEqual(self._gate_005(self._repo(guard='#!/bin/sh\nexec "$@"\n')), [Status.VIOLATION])
 
     def test_isolated_image_that_never_sets_the_marker(self) -> None:
         self.assertEqual(self._gate_005(self._repo(docker_env="")), [Status.VIOLATION])

@@ -12,15 +12,38 @@ from ci_lint.yaml_io import YamlValue, load_yaml_file
 
 LEGACY_TOOLS = frozenset({"black", "flake8", "isort", "mypy", "pylint", "pyright"})
 LINT_TOOLS = LEGACY_TOOLS | {"basedpyright", "ruff", "shellcheck"}
-ENTRYPOINTS = frozenset({
-    "ci-attestations.yml", "ci.py", "lint", "lint.py", "push", "Makefile", "justfile", "Justfile",
-    "tox.ini", "noxfile.py", "package.json", "local-gate.toml",
-    ".pre-commit-config.yaml", ".pre-commit-config.yml",
-})
-VALUE_OPTIONS = frozenset({
-    "--with", "--with-editable", "--with-requirements", "--python", "-p",
-    "--project", "--directory", "--group", "--only-group", "--from",
-})
+ENTRYPOINTS = frozenset(
+    {
+        "ci-attestations.yml",
+        "ci.py",
+        "lint",
+        "lint.py",
+        "push",
+        "Makefile",
+        "justfile",
+        "Justfile",
+        "tox.ini",
+        "noxfile.py",
+        "package.json",
+        "local-gate.toml",
+        ".pre-commit-config.yaml",
+        ".pre-commit-config.yml",
+    }
+)
+VALUE_OPTIONS = frozenset(
+    {
+        "--with",
+        "--with-editable",
+        "--with-requirements",
+        "--python",
+        "-p",
+        "--project",
+        "--directory",
+        "--group",
+        "--only-group",
+        "--from",
+    }
+)
 
 
 def _toml(path: Path) -> dict:
@@ -42,8 +65,11 @@ def has_basedpyright_config(repo: Path) -> bool:
 
 def _rules(options: dict, first: str, second: str) -> set[str]:
     return {
-        value for key in (first, second) if isinstance(options.get(key), list)
-        for value in options[key] if isinstance(value, str)
+        value
+        for key in (first, second)
+        if isinstance(options.get(key), list)
+        for value in options[key]
+        if isinstance(value, str)
     }
 
 
@@ -186,9 +212,12 @@ def lint_surface(path: str) -> bool:
     return (
         file.name in ENTRYPOINTS
         or path == "Cargo.toml"
-        or path.startswith((".github/workflows/", ".github/actions/")) and file.suffix in {".yaml", ".yml"}
+        or path.startswith((".github/workflows/", ".github/actions/"))
+        and file.suffix in {".yaml", ".yml"}
         or file.parts[0] in {"ci", "scripts", "tools", ".github"}
-        and file.suffix == ".py" and not file.name.startswith("test") and "tests" not in file.parts
+        and file.suffix == ".py"
+        and not file.name.startswith("test")
+        and "tests" not in file.parts
     )
 
 

@@ -13,8 +13,8 @@ from pathlib import Path
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.execution_pins import ExecutionPins, parse_execution_pins
 from ci_lint.workflow_replay_identity import JobIdentity, matrix_json, parse_identity
-from ci_lint.workflow_replay_outputs import ReplayOutput, proved_outputs, require_output_producer
 from ci_lint.workflow_replay_maintenance import prove_maintenance
+from ci_lint.workflow_replay_outputs import ReplayOutput, proved_outputs, require_output_producer
 
 
 @dataclass(frozen=True)
@@ -87,11 +87,21 @@ def _metadata(raw: dict[str, JsonValue], expected: ReplayExpectation) -> None:
         if raw.get("act_version") != expected.execution_pins.act_version:
             raise ValueError("workflow replay act version differs from execution provider pins")
     scalars: dict[str, str | int | None] = {
-        "schema_version": 1, "provider": "github", "engine": "act",
-        "sha": expected.sha, "git_tree": expected.git_tree, "dirty": None,
-        "workflow": expected.workflow, "job": expected.selected_job,
-        "trigger": expected.trigger, "event": expected.event, "mode": expected.mode, "state": "done",
-        "conclusion": "success", "exit_code": 0, "act_exit_code": 0,
+        "schema_version": 1,
+        "provider": "github",
+        "engine": "act",
+        "sha": expected.sha,
+        "git_tree": expected.git_tree,
+        "dirty": None,
+        "workflow": expected.workflow,
+        "job": expected.selected_job,
+        "trigger": expected.trigger,
+        "event": expected.event,
+        "mode": expected.mode,
+        "state": "done",
+        "conclusion": "success",
+        "exit_code": 0,
+        "act_exit_code": 0,
         "cleanup": "removed",
     }
     recorded = raw.get("repository")
@@ -153,9 +163,14 @@ def _step(section: JsonValue, name: str) -> bool:
         return False
     first = section.get("first_seq")
     last = section.get("last_seq")
-    return (section.get("stage") == "Main" and section.get("status") == "completed"
-            and section.get("conclusion") == "success" and type(first) is int and type(last) is int
-            and 0 < first <= last)
+    return (
+        section.get("stage") == "Main"
+        and section.get("status") == "completed"
+        and section.get("conclusion") == "success"
+        and type(first) is int
+        and type(last) is int
+        and 0 < first <= last
+    )
 
 
 def _step_accepted(name: str, expected: ReplayJob, section: dict[str, JsonValue]) -> bool:
@@ -177,12 +192,13 @@ def _step_accepted(name: str, expected: ReplayJob, section: dict[str, JsonValue]
 
 
 def _prove_job(raw: dict[str, JsonValue], expected: ReplayJob) -> None:
-    if expected.identity and (raw.get("job_id") != expected.identity[-1].job_id
-                              or matrix_json(raw.get("matrix")) != expected.identity[-1].matrix):
+    if expected.identity and (
+        raw.get("job_id") != expected.identity[-1].job_id
+        or matrix_json(raw.get("matrix")) != expected.identity[-1].matrix
+    ):
         raise ValueError(f"workflow replay leaf differs from qualified identity: {expected.key}")
     if expected.excluded:
-        if (raw.get("status") != "completed" or raw.get("conclusion") != "skipped"
-                or raw.get("sections") != []):
+        if raw.get("status") != "completed" or raw.get("conclusion") != "skipped" or raw.get("sections") != []:
             raise ValueError(f"workflow replay excluded job has no explicit empty skip: {expected.key}")
         return
     if expected.remote_maintenance:
@@ -190,15 +206,19 @@ def _prove_job(raw: dict[str, JsonValue], expected: ReplayJob) -> None:
         return
     if raw.get("status") != "completed" or raw.get("conclusion") != "success":
         raise ValueError(f"workflow replay job did not pass: {expected.key}")
-    if (len(set(expected.cache_save_steps)) != len(expected.cache_save_steps)
-            or not set(expected.cache_save_steps).issubset(expected.steps)):
+    if len(set(expected.cache_save_steps)) != len(expected.cache_save_steps) or not set(
+        expected.cache_save_steps
+    ).issubset(expected.steps):
         raise ValueError("cache-save steps must be distinct declared steps")
     sections = raw.get("sections")
     if not isinstance(sections, list):
         raise ValueError(f"workflow replay job has no executed steps: {expected.key}")
     for name in expected.steps:
-        named = [section for section in sections if isinstance(section, dict) and section.get("name") == name
-                 and section.get("stage") == "Main"]
+        named = [
+            section
+            for section in sections
+            if isinstance(section, dict) and section.get("name") == name and section.get("stage") == "Main"
+        ]
         if len(named) != 1 or not _step_accepted(name, expected, named[0]):
             raise ValueError(f"workflow replay lacks an unambiguous executed check: {expected.key}: {name}")
 
@@ -210,30 +230,43 @@ def _minimal_skips(expected: ReplayExpectation) -> None:
             if job.minimal_mode_step:
                 raise ValueError("minimal mode producer requires declared exclusions")
             continue
-        if (expected.mode != "minimal" or expected.event != "pull_request"
-                or len(skips) != len(job.minimal_skip_steps) or not skips.issubset(job.steps)
-                or skips.intersection(job.cache_save_steps)
-                or not job.minimal_mode_step or job.minimal_mode_step not in job.steps
-                or job.minimal_mode_step in skips or job.minimal_mode_step in job.cache_save_steps):
+        if (
+            expected.mode != "minimal"
+            or expected.event != "pull_request"
+            or len(skips) != len(job.minimal_skip_steps)
+            or not skips.issubset(job.steps)
+            or skips.intersection(job.cache_save_steps)
+            or not job.minimal_mode_step
+            or job.minimal_mode_step not in job.steps
+            or job.minimal_mode_step in skips
+            or job.minimal_mode_step in job.cache_save_steps
+        ):
             raise ValueError("minimal exclusions require a mandatory producer and a minimal PR selection")
 
 
 def _pr_cache_saves(expected: ReplayExpectation) -> None:
     for job in expected.required_jobs:
         saves = set(job.pr_cache_save_steps)
-        if saves and (expected.event != "pull_request" or expected.trigger != "pr"
-                      or len(saves) != len(job.pr_cache_save_steps) or not saves.issubset(job.steps)
-                      or saves.intersection((*job.cache_save_steps, *job.minimal_skip_steps))
-                      or job.minimal_mode_step in saves):
+        if saves and (
+            expected.event != "pull_request"
+            or expected.trigger != "pr"
+            or len(saves) != len(job.pr_cache_save_steps)
+            or not saves.issubset(job.steps)
+            or saves.intersection((*job.cache_save_steps, *job.minimal_skip_steps))
+            or job.minimal_mode_step in saves
+        ):
             raise ValueError("PR-only cache saves require distinct exclusions and a PR selection")
 
 
 def _input_skips(expected: ReplayExpectation) -> None:
     for job in expected.required_jobs:
         skips = set(job.input_skip_steps)
-        if (len(skips) != len(job.input_skip_steps) or not skips.issubset(job.steps)
-                or skips.intersection((*job.cache_save_steps, *job.minimal_skip_steps, *job.pr_cache_save_steps))
-                or job.minimal_mode_step in skips):
+        if (
+            len(skips) != len(job.input_skip_steps)
+            or not skips.issubset(job.steps)
+            or skips.intersection((*job.cache_save_steps, *job.minimal_skip_steps, *job.pr_cache_save_steps))
+            or job.minimal_mode_step in skips
+        ):
             raise ValueError("input exclusions require distinct disjoint declared steps")
 
 
@@ -245,19 +278,35 @@ def _conditional_steps(expected: ReplayExpectation) -> None:
 
     for job in expected.required_jobs:
         steps = set(job.conditional_steps)
-        if (len(steps) != len(job.conditional_steps) or not steps.issubset(set(job.steps))
-                or steps.intersection((*job.cache_save_steps, *job.minimal_skip_steps,
-                                       *job.pr_cache_save_steps, *job.input_skip_steps))
-                or ((job.excluded or job.remote_maintenance) and steps)):
+        if (
+            len(steps) != len(job.conditional_steps)
+            or not steps.issubset(set(job.steps))
+            or steps.intersection(
+                (*job.cache_save_steps, *job.minimal_skip_steps, *job.pr_cache_save_steps, *job.input_skip_steps)
+            )
+            or ((job.excluded or job.remote_maintenance) and steps)
+        ):
             raise ValueError("conditional steps require distinct disjoint declared steps")
 
 
 def _valid_checks(job: ReplayJob) -> bool:
     if job.excluded:
-        return bool(job.identity) and not (job.steps or job.cache_save_steps or job.minimal_skip_steps
-                                          or job.minimal_mode_step or job.pr_cache_save_steps or job.input_skip_steps)
-    if job.remote_maintenance and (not job.identity or job.cache_save_steps or job.minimal_skip_steps
-                                   or job.minimal_mode_step or job.pr_cache_save_steps or job.input_skip_steps):
+        return bool(job.identity) and not (
+            job.steps
+            or job.cache_save_steps
+            or job.minimal_skip_steps
+            or job.minimal_mode_step
+            or job.pr_cache_save_steps
+            or job.input_skip_steps
+        )
+    if job.remote_maintenance and (
+        not job.identity
+        or job.cache_save_steps
+        or job.minimal_skip_steps
+        or job.minimal_mode_step
+        or job.pr_cache_save_steps
+        or job.input_skip_steps
+    ):
         return False
     return bool(job.steps) and len(set(job.steps)) == len(job.steps)
 
@@ -267,15 +316,19 @@ def prove_replay(raw: JsonValue, expected: ReplayExpectation) -> ReplayProof:
         raise ValueError("workflow replay evidence must be a JSON object")
     qualified = any(job.identity for job in expected.required_jobs)
     distinct = len({job.identity if qualified else job.key for job in expected.required_jobs})
-    if not expected.required_jobs or distinct != len(expected.required_jobs) or (qualified and any(
-            not job.identity for job in expected.required_jobs)):
+    if (
+        not expected.required_jobs
+        or distinct != len(expected.required_jobs)
+        or (qualified and any(not job.identity for job in expected.required_jobs))
+    ):
         raise ValueError("workflow replay requires distinct named jobs")
     _minimal_skips(expected)
     _pr_cache_saves(expected)
     _input_skips(expected)
     _conditional_steps(expected)
-    if (all(job.excluded or job.remote_maintenance for job in expected.required_jobs)
-            or any(not job.key or not _valid_checks(job) for job in expected.required_jobs)):
+    if all(job.excluded or job.remote_maintenance for job in expected.required_jobs) or any(
+        not job.key or not _valid_checks(job) for job in expected.required_jobs
+    ):
         raise ValueError("workflow replay requires distinct executed checks in each job")
     if re.fullmatch(r"[0-9a-f]{40}", expected.sha) is None or re.fullmatch(r"[0-9a-f]{40}", expected.git_tree) is None:
         raise ValueError("workflow replay requires exact source and tree object IDs")

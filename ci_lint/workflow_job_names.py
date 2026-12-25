@@ -35,8 +35,7 @@ def _automatic_axes(raw: YamlValue, matrix: dict[str, YamlValue]) -> tuple[str, 
     raise ValueError("automatic matrix display name is not statically proven")
 
 
-def _component(job_id: str, job: dict[str, YamlValue], inputs: tuple[BoundInput, ...],
-               matrix: YamlValue) -> str:
+def _component(job_id: str, job: dict[str, YamlValue], inputs: tuple[BoundInput, ...], matrix: YamlValue) -> str:
     template = job.get("name", job_id)
     name = bound_name(template, inputs, matrix)
     if not isinstance(matrix, dict) or not matrix:
@@ -48,8 +47,9 @@ def _component(job_id: str, job: dict[str, YamlValue], inputs: tuple[BoundInput,
     values = [matrix[axis] for axis in _automatic_axes(axes, matrix)]
     if any(not isinstance(value, (str, bool, int)) for value in values):
         raise ValueError("automatic matrix display name has unsupported values")
-    return name + " (" + ", ".join(str(value).lower() if isinstance(value, bool) else str(value)
-                                   for value in values) + ")"
+    return (
+        name + " (" + ", ".join(str(value).lower() if isinstance(value, bool) else str(value) for value in values) + ")"
+    )
 
 
 def _display(files: tuple[ParsedYamlFile, ...], path: str, leaf: ExpandedJob) -> str:
@@ -81,13 +81,13 @@ class WorkflowJobNames:
     @classmethod
     def from_gate(cls, repo: Path, workflow: str, gate: str, needs: dict[str, JsonValue]) -> "WorkflowJobNames":
         document = _source(repo, workflow, gate)
-        return cls(tuple(load_workflows(repo)), f".github/workflows/{workflow}",
-                   _outputs(needs, jobs_of(document)))
+        return cls(tuple(load_workflows(repo)), f".github/workflows/{workflow}", _outputs(needs, jobs_of(document)))
 
     @cached_property
     def _callers(self) -> tuple[HostedCallerNames, ...]:
-        expansion = expand_selection(self.files, self.path, None, qualified=True,
-                                     outputs=self.outputs, event="pull_request")
+        expansion = expand_selection(
+            self.files, self.path, None, qualified=True, outputs=self.outputs, event="pull_request"
+        )
         if expansion.problem:
             raise ValueError(expansion.problem)
         names: dict[str, list[str]] = {}
@@ -95,9 +95,16 @@ class WorkflowJobNames:
         for leaf in expansion.jobs:
             if not isinstance(leaf.job, dict):
                 raise ValueError("hosted leaf has no source job")
-            if condition_excludes(leaf.job.get("if"), leaf.inputs, set(), successful=True,
-                                  event="pull_request", outputs=leaf.outputs, dependencies=_needs(leaf.job),
-                                  scope=leaf.identity[:-1]):
+            if condition_excludes(
+                leaf.job.get("if"),
+                leaf.inputs,
+                set(),
+                successful=True,
+                event="pull_request",
+                outputs=leaf.outputs,
+                dependencies=_needs(leaf.job),
+                scope=leaf.identity[:-1],
+            ):
                 continue
             name = _display(self.files, self.path, leaf)
             if name in seen:

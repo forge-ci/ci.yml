@@ -118,7 +118,6 @@ def _finding(path: str, line: int | None, loc: str, job_id: str, suite: str) -> 
         rule=RULE,
         path=path,
         line=line,
-        message=f"{loc}: lint job '{job_id}' runs a test suite ('{suite}'); lint feedback then waits "
-        "on the tests",
+        message=f"{loc}: lint job '{job_id}' runs a test suite ('{suite}'); lint feedback then waits on the tests",
         fix=_FIX,
     )

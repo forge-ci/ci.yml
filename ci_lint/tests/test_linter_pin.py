@@ -57,7 +57,10 @@ class LinterPinTest(unittest.TestCase):
             linter_sha = DEAD
 
         findings = check_ct_007(
-            FakeCi(), fetch_status=_fetch(422), token="t", repo="zackees/bosn"  # type: ignore[arg-type]
+            FakeCi(),
+            fetch_status=_fetch(422),
+            token="t",
+            repo="zackees/bosn",  # type: ignore[arg-type]
         )
         self.assertEqual([f.rule for f in findings], ["CT-007"])
         self.assertEqual(findings[0].status.value, "violation")

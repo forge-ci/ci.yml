@@ -20,10 +20,7 @@ assert runs[0]["conclusion"] == "success"
 
 
 def _job(run: str, if_line: str = "") -> str:
-    return (
-        "jobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n"
-        f"      - name: step\n{if_line}        run: {run}\n"
-    )
+    return f"jobs:\n  gate:\n    runs-on: ubuntu-latest\n    steps:\n      - name: step\n{if_line}        run: {run}\n"
 
 
 def _run(files: dict[str, str]):
@@ -68,10 +65,12 @@ class Rel007Test(unittest.TestCase):
 
     @requires_yaml_tooling
     def test_earlier_run_lookup_script_is_violation(self) -> None:
-        findings = _run({
-            ".github/workflows/release.yml": RELEASE_ON + _job("python -m ci.release_gate"),
-            "ci/release_gate.py": LOOKUP_SCRIPT,
-        })
+        findings = _run(
+            {
+                ".github/workflows/release.yml": RELEASE_ON + _job("python -m ci.release_gate"),
+                "ci/release_gate.py": LOOKUP_SCRIPT,
+            }
+        )
         self.assertEqual(1, len(findings))
         self.assertIn("ci/release_gate.py", findings[0].message)
 

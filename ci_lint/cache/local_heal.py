@@ -42,10 +42,16 @@ def _endpoint(base: str, key: str) -> str:
     try:
         parsed = urllib.parse.urlsplit(base)
         host = ipaddress.ip_address(parsed.hostname or "")
-        valid = (parsed.scheme == "http" and (host.is_private or host.is_loopback)
-                 and parsed.port is not None and parsed.username is None and parsed.password is None
-                 and not parsed.query and not parsed.fragment
-                 and re.fullmatch(r"/[0-9a-f]{32}/?", parsed.path) is not None)
+        valid = (
+            parsed.scheme == "http"
+            and (host.is_private or host.is_loopback)
+            and parsed.port is not None
+            and parsed.username is None
+            and parsed.password is None
+            and not parsed.query
+            and not parsed.fragment
+            and re.fullmatch(r"/[0-9a-f]{32}/?", parsed.path) is not None
+        )
     except ValueError:
         valid = False
     if not valid:
@@ -54,8 +60,12 @@ def _endpoint(base: str, key: str) -> str:
 
 
 def _receipt(payload: JsonValue, key: str) -> LocalHealReceipt:
-    if (not isinstance(payload, dict) or type(payload.get("schema_version")) is not int
-            or payload["schema_version"] != 1 or payload.get("key") != key):
+    if (
+        not isinstance(payload, dict)
+        or type(payload.get("schema_version")) is not int
+        or payload["schema_version"] != 1
+        or payload.get("key") != key
+    ):
         raise LocalHealError("act2 cleanup response does not prove the requested exact key")
     count, size = payload.get("deleted_count"), payload.get("reclaimed_archive_bytes")
     if type(count) is not int or not 0 <= count <= 100_000 or type(size) is not int or not 0 <= size <= 2**63 - 1:
@@ -68,7 +78,12 @@ def _receipt(payload: JsonValue, key: str) -> LocalHealReceipt:
 def heal_local(base: str, key: str, *, ref: str | None = None, dry_run: bool = False) -> LocalHealReceipt:
     if ref is not None:
         raise LocalHealError("act2 cache namespaces do not support GitHub ref filtering")
-    if not key or len(key.encode("utf-8")) > 512 or key.strip() != key or any(ord(c) < 32 or ord(c) == 127 for c in key):
+    if (
+        not key
+        or len(key.encode("utf-8")) > 512
+        or key.strip() != key
+        or any(ord(c) < 32 or ord(c) == 127 for c in key)
+    ):
         raise LocalHealError("invalid exact cache key")
     url = _endpoint(base, key)
     if dry_run:
@@ -84,5 +99,7 @@ def heal_local(base: str, key: str, *, ref: str | None = None, dry_run: bool = F
             raise LocalHealError("act2 cleanup response exceeds its size bound")
         payload: JsonValue = json.loads(raw, object_pairs_hook=unique_json_object)
     except (OSError, urllib.error.URLError, ValueError) as exc:
-        raise LocalHealError("act2 exact-key cleanup failed; prior state must be inspected before claiming deletion") from exc
+        raise LocalHealError(
+            "act2 exact-key cleanup failed; prior state must be inspected before claiming deletion"
+        ) from exc
     return _receipt(payload, key)

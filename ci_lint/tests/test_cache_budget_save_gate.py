@@ -17,7 +17,9 @@ from ci_lint import cli
 from ci_lint.cache.budget import BudgetVerdict
 from ci_lint.tests.helpers import fixture, requires_yaml_tooling
 
-_PR_DELTA = 'pr       = { mode = "delta", families = ["compile"], max-per-pr = "128MB", budget = "1GB", trim = "on-close" }'
+_PR_DELTA = (
+    'pr       = { mode = "delta", families = ["compile"], max-per-pr = "128MB", budget = "1GB", trim = "on-close" }'
+)
 _PR_NONE = 'pr       = { mode = "none", families = [], trim = "on-close" }'
 
 
@@ -40,8 +42,11 @@ class BudgetSaveGateTest(unittest.TestCase):
         ok = BudgetVerdict("ok", 0, None, 0, 0, "within [cache].budget")
         out = io.StringIO()
         env = {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": "pull_request"}
-        with mock.patch.dict(os.environ, env), mock.patch.object(cli, "cache_run_budget", return_value=ok), \
-                contextlib.redirect_stdout(out):
+        with (
+            mock.patch.dict(os.environ, env),
+            mock.patch.object(cli, "cache_run_budget", return_value=ok),
+            contextlib.redirect_stdout(out),
+        ):
             code = cli.main(["cache", "budget", "--repo", str(repo), "--default-branch", "main"])
         return code, out.getvalue()
 

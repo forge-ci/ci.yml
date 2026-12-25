@@ -5,9 +5,9 @@ import json
 import math
 import re
 
+from ci_lint.workflow_replay_dependencies import _needs
 from ci_lint.workflow_replay_identity import JobIdentity, matrix_json
 from ci_lint.workflow_replay_outputs import ReplayOutput, dependency_output, unique_json_object
-from ci_lint.workflow_replay_dependencies import _needs
 from ci_lint.yaml_io import YamlValue
 
 MAX_MATRIX = 256
@@ -34,8 +34,11 @@ def _entries(matrix: dict[str, YamlValue], name: str) -> list[dict[str, YamlValu
 
 
 def _matches(left: dict[str, YamlValue], right: dict[str, YamlValue], keys: tuple[str, ...]) -> bool:
-    return all(json.dumps(left[key], sort_keys=True) == json.dumps(right[key], sort_keys=True)
-               for key in keys if key in left and key in right)
+    return all(
+        json.dumps(left[key], sort_keys=True) == json.dumps(right[key], sort_keys=True)
+        for key in keys
+        if key in left and key in right
+    )
 
 
 def _product(matrix: dict[str, YamlValue], axes: tuple[str, ...]) -> list[dict[str, YamlValue]]:
@@ -50,8 +53,9 @@ def _product(matrix: dict[str, YamlValue], axes: tuple[str, ...]) -> list[dict[s
     return [dict(zip(axes, items, strict=True)) for items in itertools.product(*values)] if axes else []
 
 
-def _apply_includes(rows: list[dict[str, YamlValue]], includes: list[dict[str, YamlValue]],
-                     axes: tuple[str, ...]) -> None:
+def _apply_includes(
+    rows: list[dict[str, YamlValue]], includes: list[dict[str, YamlValue]], axes: tuple[str, ...]
+) -> None:
     extras: list[dict[str, YamlValue]] = []
     for include in includes:
         matched = [row for row in rows if _matches(row, include, axes)]
@@ -62,15 +66,17 @@ def _apply_includes(rows: list[dict[str, YamlValue]], includes: list[dict[str, Y
     rows.extend(extras)
 
 
-
-def _resolved(value: YamlValue, job: dict[str, YamlValue], outputs: tuple[ReplayOutput, ...],
-              scope: tuple[JobIdentity, ...]) -> YamlValue:
+def _resolved(
+    value: YamlValue, job: dict[str, YamlValue], outputs: tuple[ReplayOutput, ...], scope: tuple[JobIdentity, ...]
+) -> YamlValue:
     if not isinstance(value, str) or "${{" not in value:
         return value
     match = re.fullmatch(
         r"\s*\$\{\{\s*fromJSON\(\s*needs\.([A-Za-z_][A-Za-z0-9_-]*)"
-        r"\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)\s*\)\s*\}\}\s*", value,
-        flags=re.IGNORECASE)
+        r"\.outputs\.([A-Za-z_][A-Za-z0-9_-]*)\s*\)\s*\}\}\s*",
+        value,
+        flags=re.IGNORECASE,
+    )
     if match is None or match[1] not in _needs(job):
         raise ValueError("dynamic matrix requires a declared dependency output")
     output = dependency_output(outputs, scope, match[1], match[2])
@@ -84,8 +90,9 @@ def _resolved(value: YamlValue, job: dict[str, YamlValue], outputs: tuple[Replay
     return resolved
 
 
-def job_matrices(job: dict[str, YamlValue], *, outputs: tuple[ReplayOutput, ...] = (),
-                 scope: tuple[JobIdentity, ...] = ()) -> tuple[str, ...]:
+def job_matrices(
+    job: dict[str, YamlValue], *, outputs: tuple[ReplayOutput, ...] = (), scope: tuple[JobIdentity, ...] = ()
+) -> tuple[str, ...]:
     strategy = job.get("strategy")
     if strategy is None:
         return ("null",)

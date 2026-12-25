@@ -29,9 +29,9 @@ import re
 import tomllib
 from pathlib import Path
 
-from ci_lint.yaml_io import YamlValue
 from ci_lint.finding import Finding
 from ci_lint.rules.test_invocations import allowed, raw_lines_of, split_commands, with_yaml_comment
+from ci_lint.yaml_io import YamlValue
 
 BARE_RUST: frozenset[str] = frozenset({"cargo", "rustc", "rustup", "maturin", "cargo-nextest"})
 FIX = "drive it through soldr ('soldr cargo ...', 'soldr rustup ...', 'soldr wheel ...') so the pinned toolchain and cache apply"
@@ -90,8 +90,13 @@ def _python_findings(text: str, path: str) -> list[Finding]:
                 cmd = _bare([first.value])
                 if cmd is not None:
                     findings.append(
-                        Finding(rule="RUST-001", path=path, line=node.lineno,
-                                message=f"argv starts with bare '{cmd}'", fix=FIX)
+                        Finding(
+                            rule="RUST-001",
+                            path=path,
+                            line=node.lineno,
+                            message=f"argv starts with bare '{cmd}'",
+                            fix=FIX,
+                        )
                     )
     return findings
 
@@ -109,7 +114,13 @@ def _step_findings(step: dict[str, YamlValue], path: str, where: str, raw: list[
 
 
 def _workflow_findings(repo_root: Path) -> list[Finding]:
-    from ci_lint.workflow_scan import as_dict, jobs_of, load_composite_actions, load_workflows, steps_of  # noqa: PLC0415
+    from ci_lint.workflow_scan import (  # noqa: PLC0415
+        as_dict,
+        jobs_of,
+        load_composite_actions,
+        load_workflows,
+        steps_of,
+    )
     from ci_lint.yaml_io import LoadStatus  # noqa: PLC0415
 
     findings: list[Finding] = []
@@ -142,14 +153,18 @@ def check_no_bare_rust(repo_root: Path, gate_run: tuple[str, ...], *, workflows:
     findings = _workflow_findings(repo_root) if workflows else []
     gate_cmd = _bare(list(gate_run))
     if gate_cmd is not None:
-        findings.append(Finding(rule="RUST-001", path="local gate", message=f"the gate's argv is bare '{gate_cmd}'", fix=FIX))
+        findings.append(
+            Finding(rule="RUST-001", path="local gate", message=f"the gate's argv is bare '{gate_cmd}'", fix=FIX)
+        )
     for token in gate_run:
         script = repo_root / token
         if not script.is_file():
             continue
         text = script.read_text(encoding="utf-8", errors="replace")
         rel = script.relative_to(repo_root).as_posix()
-        findings.extend(_python_findings(text, rel) if script.suffix == ".py" else _shell_findings(text, rel, "gate script"))
+        findings.extend(
+            _python_findings(text, rel) if script.suffix == ".py" else _shell_findings(text, rel, "gate script")
+        )
     manifest = repo_root / "bosn.toml"
     if manifest.is_file():
         try:
@@ -157,7 +172,7 @@ def check_no_bare_rust(repo_root: Path, gate_run: tuple[str, ...], *, workflows:
         except tomllib.TOMLDecodeError:
             doc = {}
         tasks = doc.get("task")
-        for name, spec in (tasks.items() if isinstance(tasks, dict) else []):
+        for name, spec in tasks.items() if isinstance(tasks, dict) else []:
             cmd = spec.get("cmd") if isinstance(spec, dict) else None
             if isinstance(cmd, str):
                 findings.extend(_shell_findings(cmd, "bosn.toml", f"task '{name}'"))

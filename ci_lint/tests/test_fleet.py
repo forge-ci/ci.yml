@@ -125,7 +125,9 @@ class FleetUnitTest(unittest.TestCase):
             wf.parent.mkdir(parents=True)
             wf.write_text("on:\n  push:\njobs:\n  a:\n    runs-on: ubuntu-24.04\n", encoding="utf-8")
             check = check_workflows(Path(tmp))
-        self.assertEqual((check.workflow_count, check.pr_entrypoints, [f.rule for f in check.findings]), (1, (), ["GEN-001"]))
+        self.assertEqual(
+            (check.workflow_count, check.pr_entrypoints, [f.rule for f in check.findings]), (1, (), ["GEN-001"])
+        )
 
 
 _RUNS = "https://api.github.com/repos/o/r/actions/runs?per_page=100"
@@ -191,8 +193,15 @@ class Fleet003Test(unittest.TestCase):
 
 
 def _scan(findings: tuple[Finding, ...]) -> RepoScan:
-    return RepoScan(repo=T, default_branch="main", ci_toml_schema=None, workflow_count=1,
-                    pr_entrypoints=(), cache_bytes=None, findings=findings)
+    return RepoScan(
+        repo=T,
+        default_branch="main",
+        ci_toml_schema=None,
+        workflow_count=1,
+        pr_entrypoints=(),
+        cache_bytes=None,
+        findings=findings,
+    )
 
 
 class SyncIssuesTest(unittest.TestCase):
@@ -202,8 +211,10 @@ class SyncIssuesTest(unittest.TestCase):
         f3 = Finding(rule="FLEET-001", path=None, message="m", fix="f")
         f4 = Finding(rule="FLEET-002", path="b.yml", message="m", fix="f", status=Status.NEEDS_REVIEW)
         actions = plan_repo(_scan((f1, f2, f3, f4)), [])
-        self.assertEqual([(a.action, a.rule, a.subject) for a in actions],
-                         [("create", "FLEET-001", f"repo:{T}"), ("create", "RUN-001", "a.yml")])
+        self.assertEqual(
+            [(a.action, a.rule, a.subject) for a in actions],
+            [("create", "FLEET-001", f"repo:{T}"), ("create", "RUN-001", "a.yml")],
+        )
         self.assertIn(f"<!-- ci-lint-fingerprint: {fingerprint(T, 'RUN-001', 'a.yml')} -->", actions[1].body)
 
     def test_update_unchanged_close(self) -> None:
@@ -213,13 +224,16 @@ class SyncIssuesTest(unittest.TestCase):
         stale = ExistingIssue(8, created.title, "old body", created.fingerprint)
         gone = ExistingIssue(9, "ci-lint GEN-008: x", "b", "0" * 16)
         self.assertEqual([a.action for a in plan_repo(_scan((f1,)), [same])], ["unchanged"])
-        self.assertEqual([(a.action, a.number) for a in plan_repo(_scan((f1,)), [stale, gone])],
-                         [("update", 8), ("close", 9)])
+        self.assertEqual(
+            [(a.action, a.number) for a in plan_repo(_scan((f1,)), [stale, gone])], [("update", 8), ("close", 9)]
+        )
 
     def test_existing_issues_read_via_get_only(self) -> None:
         body = f"<!-- ci-lint-fingerprint: {fingerprint(T, 'RUN-001', 'a.yml')} -->\nold"
         url = f"https://api.github.com/repos/{T}/issues?state=open&labels=ci-lint&per_page=100"
-        fetch = replay_fetch({url: [200, [{"number": 3, "title": "t", "body": body}, {"number": 4, "pull_request": {}}]]})
+        fetch = replay_fetch(
+            {url: [200, [{"number": 3, "title": "t", "body": body}, {"number": 4, "pull_request": {}}]]}
+        )
         from ci_lint.fleet import FleetReport
 
         report = FleetReport(("zackees",), (_scan((Finding(rule="RUN-001", path="a.yml", message="x", fix="y"),)),), ())
@@ -230,7 +244,6 @@ class SyncIssuesTest(unittest.TestCase):
 
     def test_cli_refuses_without_dry_run(self) -> None:
         self.assertEqual(cli.main(["sync-issues", "--replay", str(GREEN)]), 2)
-
 
 
 @unittest.skipUnless(yaml_tooling_available(), "needs PyYAML or yq to parse workflows")
@@ -271,6 +284,7 @@ class FleetDailyTest(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(self._run(tmp, "26-10-01", GREEN)[0], 2)
+
 
 if __name__ == "__main__":
     unittest.main()

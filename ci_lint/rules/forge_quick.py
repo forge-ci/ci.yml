@@ -247,13 +247,13 @@ def _uses_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowl
                 + ", ".join(a.uses.partition("@")[0] for a in allowlist.actions)
                 + "); anything else runs on a hosted or forge-pool runner"
             )
-        findings.append(_finding(ctx, f"step `uses: {uses.strip()}` is not in the forge-quick allowlist at its pinned sha", fix))
+        findings.append(
+            _finding(ctx, f"step `uses: {uses.strip()}` is not in the forge-quick allowlist at its pinned sha", fix)
+        )
     return findings
 
 
-def _job_findings(
-    ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowlist, private: bool
-) -> list[Finding]:
+def _job_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowlist, private: bool) -> list[Finding]:
     findings: list[Finding] = []
     if not _timeout_ok(job.get("timeout-minutes")):
         findings.append(
@@ -286,9 +286,7 @@ def _job_findings(
     return findings
 
 
-def check_run_004(
-    repo_root: Path, allowlist: Allowlist | None = None, *, private: bool = False
-) -> list[Finding]:
+def check_run_004(repo_root: Path, allowlist: Allowlist | None = None, *, private: bool = False) -> list[Finding]:
     allowed = load_allowlist() if allowlist is None else allowlist
     findings: list[Finding] = []
     for wf in load_workflows(repo_root):

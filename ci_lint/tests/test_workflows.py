@@ -80,9 +80,7 @@ class WorkflowFixtureTest(unittest.TestCase):
         from ci_lint.rules.workflows import _check_one_use
 
         allowed = frozenset(["zackees/setup-soldr"])
-        findings = _check_one_use(
-            "zackees/setup-soldr@v0", "wf.yml", "jobs.build.steps[0]", allowed
-        )
+        findings = _check_one_use("zackees/setup-soldr@v0", "wf.yml", "jobs.build.steps[0]", allowed)
         self.assertEqual([], findings)
 
     def test_sec_004_setup_soldr_other_float_still_flagged(self) -> None:
@@ -92,27 +90,21 @@ class WorkflowFixtureTest(unittest.TestCase):
         # A branch or a version tag other than "v0" is not the sanctioned
         # float -- only the gated v0 promotion is exempt.
         for ref in ("main", "v0.9.82"):
-            findings = _check_one_use(
-                f"zackees/setup-soldr@{ref}", "wf.yml", "jobs.build.steps[0]", allowed
-            )
+            findings = _check_one_use(f"zackees/setup-soldr@{ref}", "wf.yml", "jobs.build.steps[0]", allowed)
             self.assertIn("SEC-004", rule_ids(findings), ref)
 
     def test_sec_004_other_action_v0_style_float_still_flagged(self) -> None:
         from ci_lint.rules.workflows import _check_one_use
 
         allowed = frozenset(["actions/checkout"])
-        findings = _check_one_use(
-            "actions/checkout@v0", "wf.yml", "jobs.build.steps[0]", allowed
-        )
+        findings = _check_one_use("actions/checkout@v0", "wf.yml", "jobs.build.steps[0]", allowed)
         self.assertIn("SEC-004", rule_ids(findings))
 
     def test_sec_004_setup_soldr_cook_v0_float_is_sanctioned(self) -> None:
         from ci_lint.rules.workflows import _check_one_use
 
         allowed = frozenset(["zackees/setup-soldr"])
-        findings = _check_one_use(
-            "zackees/setup-soldr/cook@v0", "wf.yml", "jobs.build.steps[0]", allowed
-        )
+        findings = _check_one_use("zackees/setup-soldr/cook@v0", "wf.yml", "jobs.build.steps[0]", allowed)
         self.assertEqual([], findings)
 
     def test_run_001_bad_runner_label(self) -> None:
@@ -121,9 +113,7 @@ class WorkflowFixtureTest(unittest.TestCase):
         findings = check_run_001(ci, load_workflows(repo))
         self.assertIn("RUN-001", rule_ids(findings))
         # The literal 'ubuntu-latest' on jobs.build.
-        self.assertTrue(
-            any("jobs.build.runs-on" in f.message for f in findings), msg=[f.message for f in findings]
-        )
+        self.assertTrue(any("jobs.build.runs-on" in f.message for f in findings), msg=[f.message for f in findings])
         repo = fixture("RUN-001", "green")
         ci = load_ci_toml(repo).ci
         self.assertNotIn("RUN-001", rule_ids(check_run_001(ci, load_workflows(repo))))
@@ -142,8 +132,7 @@ class WorkflowFixtureTest(unittest.TestCase):
         # resolved through the matrix, that must surface as RUN-001 against
         # ci.toml, not against the workflow file.
         self.assertTrue(
-            any(f.rule == "RUN-001" and f.path == "ci.toml" and "platforms.windows-x64" in f.message
-                for f in findings),
+            any(f.rule == "RUN-001" and f.path == "ci.toml" and "platforms.windows-x64" in f.message for f in findings),
             msg=[f.message for f in findings],
         )
 
@@ -164,10 +153,14 @@ class WorkflowFixtureTest(unittest.TestCase):
         doc = as_dict(wfs[0].document)
         doc["jobs"]["musl"] = {
             "runs-on": "${{ matrix.lane.runs_on }}",
-            "strategy": {"matrix": {"lane": [
-                {"id": "x64", "runs_on": "ubuntu-24.04"},
-                {"id": "arm", "runs_on": "ubuntu-24.04-arm"},
-            ]}},
+            "strategy": {
+                "matrix": {
+                    "lane": [
+                        {"id": "x64", "runs_on": "ubuntu-24.04"},
+                        {"id": "arm", "runs_on": "ubuntu-24.04-arm"},
+                    ]
+                }
+            },
         }
         doc["jobs"]["os"] = {
             "runs-on": "${{ matrix.os }}",
@@ -210,13 +203,11 @@ class WorkflowFixtureTest(unittest.TestCase):
         rules = rule_ids(findings)
         self.assertIn("RUN-002", rules)
         self.assertTrue(
-            any("jobs.platform-build" in f.message and "builds on a fixed host" in f.message
-                for f in findings),
+            any("jobs.platform-build" in f.message and "builds on a fixed host" in f.message for f in findings),
             msg=[f.message for f in findings],
         )
         self.assertTrue(
-            any("jobs.platform-run" in f.message and "executes natively" in f.message
-                for f in findings),
+            any("jobs.platform-run" in f.message and "executes natively" in f.message for f in findings),
             msg=[f.message for f in findings],
         )
         wfs = load_workflows(fixture("RUN-002", "green"))

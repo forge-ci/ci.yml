@@ -104,9 +104,7 @@ def _selects_single_test(args: tuple[str, ...]) -> bool:
         before, after = args[:cut], args[cut + 1 :]
     else:
         before, after = args, ()
-    has_filter = bool(_positionals(before, _CARGO_VALUE_FLAGS)) or bool(
-        _positionals(after, _LIBTEST_VALUE_FLAGS)
-    )
+    has_filter = bool(_positionals(before, _CARGO_VALUE_FLAGS)) or bool(_positionals(after, _LIBTEST_VALUE_FLAGS))
     return has_filter and ("--exact" in after or "--ignored" in after)
 
 
@@ -127,11 +125,7 @@ def _calls_cargo_test_helper(script: Path) -> bool:
         func = node.func
         name = func.id if isinstance(func, ast.Name) else func.attr if isinstance(func, ast.Attribute) else ""
         first = node.args[0]
-        if (
-            "cargo" in name.lower()
-            and isinstance(first, ast.Constant)
-            and first.value in ("test", "nextest")
-        ):
+        if "cargo" in name.lower() and isinstance(first, ast.Constant) and first.value in ("test", "nextest"):
             return True
     return False
 

@@ -70,8 +70,17 @@ class MiniYamlTest(unittest.TestCase):
         self.assertEqual(parse("a: 'x # y'  # real comment\n"), {"a": "x # y"})
 
     def test_ambiguous_constructs_are_rejected(self) -> None:
-        for bad in ("a: &x 1", "a: *x", "a: !!str 1", "<<: {a: 1}", "a: |\n  x", "a: 1\n---\nb: 2",
-                    "a: 1\na: 2", "a: {b: {c: 1}}", "- {a: 1}\n- b: 2"):
+        for bad in (
+            "a: &x 1",
+            "a: *x",
+            "a: !!str 1",
+            "<<: {a: 1}",
+            "a: |\n  x",
+            "a: 1\n---\nb: 2",
+            "a: 1\na: 2",
+            "a: {b: {c: 1}}",
+            "- {a: 1}\n- b: 2",
+        ):
             with self.subTest(bad=bad), self.assertRaises(MiniYamlError):
                 parse(bad)
 
@@ -94,7 +103,9 @@ class DefinitionTest(unittest.TestCase):
         self.assertIsNotNone(validate_gate_path("cpp/linux/ctest"))  # no arch
         self.assertIsNotNone(validate_gate_path("cpp/solaris-x64/ctest"))
         self.assertIsNotNone(validate_gate_path("c++/linux-x64/ctest"))
-        text = "version: 1\ngates:\n  cpp/linux-x64/tier2: {lane: tier2}\njobs:\n  ci.yml:tier2: [cpp/linux-x64/tier2]\n"
+        text = (
+            "version: 1\ngates:\n  cpp/linux-x64/tier2: {lane: tier2}\njobs:\n  ci.yml:tier2: [cpp/linux-x64/tier2]\n"
+        )
         load = parse_definition(text, lanes=("tier2",))
         self.assertEqual(load.findings, [])
         assert load.definition is not None
@@ -103,13 +114,19 @@ class DefinitionTest(unittest.TestCase):
     def test_definition_and_lane_cross_check(self) -> None:
         loaded = parse_definition(DEFINITION, lanes=("rust", "tests"))
         assert loaded.definition is not None
-        self.assertEqual([g.path for g in loaded.definition.gates_of_lane("rust")],
-                         ["rust/all/fmt", "rust/x86_64-unknown-linux-gnu/clippy"])
-        self.assertEqual([f.message for f in loaded.findings],
-                         ["gate 'rust/x86_64-pc-windows-msvc/clippy' names lane 'cross', which the local gate does not declare"])
+        self.assertEqual(
+            [g.path for g in loaded.definition.gates_of_lane("rust")],
+            ["rust/all/fmt", "rust/x86_64-unknown-linux-gnu/clippy"],
+        )
+        self.assertEqual(
+            [f.message for f in loaded.findings],
+            ["gate 'rust/x86_64-pc-windows-msvc/clippy' names lane 'cross', which the local gate does not declare"],
+        )
 
     def test_job_listing_an_undeclared_gate(self) -> None:
-        loaded = parse_definition("version: 1\ngates:\n  rust/all/fmt: {lane: rust}\njobs:\n  ci.yml:lint: [rust/all/nope]\n")
+        loaded = parse_definition(
+            "version: 1\ngates:\n  rust/all/fmt: {lane: rust}\njobs:\n  ci.yml:lint: [rust/all/nope]\n"
+        )
         self.assertIn("undeclared gate(s) rust/all/nope", loaded.findings[0].message)
 
 
@@ -125,11 +142,18 @@ class FidelityTest(unittest.TestCase):
         self.assertTrue(found and found[0].startswith("GATE-011:"), found)
 
     def test_vm_and_native_may_prove_test(self) -> None:
-        self.assertEqual(self.rules("  rust/x86_64-pc-windows-msvc/test: {lane: winvm, fidelity: vm}\n"
-                                    "  rust/x86_64-unknown-linux-gnu/test: {lane: tests}\n"), [])
+        self.assertEqual(
+            self.rules(
+                "  rust/x86_64-pc-windows-msvc/test: {lane: winvm, fidelity: vm}\n"
+                "  rust/x86_64-unknown-linux-gnu/test: {lane: tests}\n"
+            ),
+            [],
+        )
 
     def test_unknown_fidelity(self) -> None:
-        self.assertTrue(any(r.startswith("GATE-011:") for r in self.rules("  rust/all/fmt: {lane: rust, fidelity: magic}\n")))
+        self.assertTrue(
+            any(r.startswith("GATE-011:") for r in self.rules("  rust/all/fmt: {lane: rust, fidelity: magic}\n"))
+        )
 
 
 class GitCase(unittest.TestCase):
@@ -169,8 +193,9 @@ class VerifyTest(GitCase):
     def test_valid_missing_and_job_decisions(self) -> None:
         self.commit("base")
         self.commit("feature")
-        head = self.amend_with(self.attest("rust/all/fmt", "rust"),
-                               self.attest("rust/x86_64-unknown-linux-gnu/clippy", "rust"))
+        head = self.amend_with(
+            self.attest("rust/all/fmt", "rust"), self.attest("rust/x86_64-unknown-linux-gnu/clippy", "rust")
+        )
         result = verify_commit(self.repo, head, self.definition)
         self.assertEqual(result.state("rust/all/fmt"), VALID)
         self.assertEqual(result.state("rust/x86_64-unknown-linux-gnu/test"), MISSING)  # omitted = not run
@@ -208,8 +233,9 @@ class VerifyTest(GitCase):
         _git(self.repo, "checkout", "-q", "-b", "other", base)
         self.commit("other")
         _git(self.repo, "cherry-pick", "main")
-        self.assertIn(verify_commit(self.repo, "HEAD", self.definition).state("rust/all/fmt"),
-                      ("wrong-parents", "wrong-tree"))
+        self.assertIn(
+            verify_commit(self.repo, "HEAD", self.definition).state("rust/all/fmt"), ("wrong-parents", "wrong-tree")
+        )
 
     def test_compact_trailer_round_trips(self) -> None:
         self.commit("base")
@@ -253,19 +279,36 @@ class KeysPriorityTest(GitCase):
 
         self.commit("base")
         self.commit("feature")
-        gates = [("rust/all/fmt", "rust"), ("rust/x86_64-unknown-linux-gnu/clippy", "rust"),
-                 ("rust/x86_64-unknown-linux-gnu/test", "tests"), ("rust/x86_64-pc-windows-msvc/clippy", "cross")]
+        gates = [
+            ("rust/all/fmt", "rust"),
+            ("rust/x86_64-unknown-linux-gnu/clippy", "rust"),
+            ("rust/x86_64-unknown-linux-gnu/test", "tests"),
+            ("rust/x86_64-pc-windows-msvc/clippy", "cross"),
+        ]
         definition = DEFINITION.replace("{lane: cross}", "{lane: cross}")
         (self.repo / "ci-attestations.yml").write_text(definition, encoding="utf-8")
         _git(self.repo, "add", "-A")
         _git(self.repo, "commit", "-q", "-m", "def")
         self.amend_with(*(self.attest(g, lane) for g, lane in gates))
         import argparse
+
         parser = argparse.ArgumentParser()
         register(parser.add_subparsers(dest="cmd"))
         out_dir = self.repo / "out"
-        args = parser.parse_args(["attest", "keys", "--repo", str(self.repo), "--main-ref", "main",
-                                  "--out-dir", str(out_dir), "--slots", "2"])
+        args = parser.parse_args(
+            [
+                "attest",
+                "keys",
+                "--repo",
+                str(self.repo),
+                "--main-ref",
+                "main",
+                "--out-dir",
+                str(out_dir),
+                "--slots",
+                "2",
+            ]
+        )
         err = io.StringIO()
         with contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(args.func(args), 0)
@@ -287,8 +330,10 @@ class LineageTest(GitCase):
         self.assertEqual(pr.stem(), "m2189-c1-18204251ce")
         entry = parse_key("att1-rust.x86_64-unknown-linux-gnu.test-m2189-c1-18204251ce-pr-3532")
         assert entry is not None
-        self.assertEqual((entry.family, entry.lineage.pr, entry.lineage.ordinal),
-                         ("att1-rust.x86_64-unknown-linux-gnu.test", 3532, 1))
+        self.assertEqual(
+            (entry.family, entry.lineage.pr, entry.lineage.ordinal),
+            ("att1-rust.x86_64-unknown-linux-gnu.test", 3532, 1),
+        )
         self.assertTrue(main.may_precede(pr))
         self.assertFalse(Lineage(main_ordinal=2191, sha="a" * 40).may_precede(pr))  # after the PR's base
         self.assertFalse(Lineage(main_ordinal=2189, sha="b" * 40, pr=3532, ordinal=2).may_precede(pr))
@@ -310,9 +355,15 @@ class LineageTest(GitCase):
         head = lineage_of(self.repo, c2, main_ref="main", pr=7)
         self.assertEqual(head.label(), f"m2-c2-{c2[:10]}-pr-7")
         fam = "cache-v1"
-        keys = [f"{fam}-m1-{m1[:10]}", f"{fam}-m2-{m2[:10]}", f"{fam}-m3-{m3[:10]}",
-                f"{fam}-m2-c1-{c1[:10]}-pr-7", f"{fam}-m2-c1-{'f' * 10}-pr-7", f"{fam}-m2-c1-{c1[:10]}-pr-8",
-                "other-m2-" + m2[:10]]
+        keys = [
+            f"{fam}-m1-{m1[:10]}",
+            f"{fam}-m2-{m2[:10]}",
+            f"{fam}-m3-{m3[:10]}",
+            f"{fam}-m2-c1-{c1[:10]}-pr-7",
+            f"{fam}-m2-c1-{'f' * 10}-pr-7",
+            f"{fam}-m2-c1-{c1[:10]}-pr-8",
+            "other-m2-" + m2[:10],
+        ]
         self.assertEqual(resolve(self.repo, head, keys, family=fam).key, f"{fam}-m2-c1-{c1[:10]}-pr-7")
         only_main = resolve(self.repo, head, keys, family=fam, required_shas=frozenset({m1[:10], m2[:10], m3[:10]}))
         self.assertEqual(only_main.key, f"{fam}-m2-{m2[:10]}")
@@ -323,17 +374,22 @@ class LocalGateEmitsTest(GitCase):
     def test_run_stamps_one_trailer_per_gate_of_each_passed_lane(self) -> None:
         py = sys.executable
         (self.repo / "gate.py").write_text("import sys\n", encoding="utf-8")
-        lanes = "".join(f'[gate.lanes.{lane}]\nrun = ["{py}", "gate.py", "--lane", "{lane}"]\ntools = ["git"]\n\n'
-                        for lane in ("rust", "tests"))
+        lanes = "".join(
+            f'[gate.lanes.{lane}]\nrun = ["{py}", "gate.py", "--lane", "{lane}"]\ntools = ["git"]\n\n'
+            for lane in ("rust", "tests")
+        )
         (self.repo / "local-gate.toml").write_text(f'[gate]\nrun = ["{py}", "gate.py"]\n\n{lanes}', encoding="utf-8")
-        (self.repo / "ci-attestations.yml").write_text(DEFINITION.replace("{lane: cross}", "{lane: rust}"),
-                                                       encoding="utf-8")
+        (self.repo / "ci-attestations.yml").write_text(
+            DEFINITION.replace("{lane: cross}", "{lane: rust}"), encoding="utf-8"
+        )
         self.commit("init")
         loaded = load_gate_config(self.repo)
         assert loaded.config is not None
         outcome = run_gate(self.repo, loaded.config, use_cache=False)
         self.assertEqual(outcome.exit_code, 0, outcome.message)
-        result = verify_commit(self.repo, "HEAD", parse_definition(DEFINITION.replace("{lane: cross}", "{lane: rust}")).definition)  # type: ignore[arg-type]
+        result = verify_commit(
+            self.repo, "HEAD", parse_definition(DEFINITION.replace("{lane: cross}", "{lane: rust}")).definition
+        )  # type: ignore[arg-type]
         self.assertEqual(sorted(s.state for s in result.statuses), [VALID] * 4)
         # Re-stamping replaces, never duplicates, the trailers.
         run_gate(self.repo, loaded.config, use_cache=False, force=True)

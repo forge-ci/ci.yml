@@ -83,7 +83,9 @@ def _request(args: argparse.Namespace) -> CollectRequest:
     cache = None
     if not args.no_cache:
         cache = Path(args.cache_dir) if args.cache_dir else Path.home() / ".cache" / "ci-lint" / "queue-health"
-    return CollectRequest(args.repo, args.event, end.astimezone(timezone.utc).replace(microsecond=0), args.max_runs, cache)
+    return CollectRequest(
+        args.repo, args.event, end.astimezone(timezone.utc).replace(microsecond=0), args.max_runs, cache
+    )
 
 
 def _run(args: argparse.Namespace, transport: Transport | None) -> int:
@@ -101,7 +103,9 @@ def _run(args: argparse.Namespace, transport: Transport | None) -> int:
     if args.open_issue:
         action = plan_issue(report, tracked)
         failed = tracked.error or apply_issue(api, action)
-        print(f"ci-lint queue-health: issue action {action.kind}{f' failed: {failed}' if failed else ''}", file=sys.stderr)
+        print(
+            f"ci-lint queue-health: issue action {action.kind}{f' failed: {failed}' if failed else ''}", file=sys.stderr
+        )
     bad = report.verdict in (Verdict.REGRESSED, Verdict.INCOMPLETE) or failed is not None
     return 1 if args.strict and bad else 0
 

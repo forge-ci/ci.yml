@@ -86,22 +86,50 @@ def _text_findings(text: str, site: _Site, *, words: bool) -> list[Finding]:
             continue
         lineno = site.line if site.line is not None else idx
         for flag in dict.fromkeys(_LEGACY_RE.findall(stripped)):
-            out.append(Finding(rule=RULE, path=site.path, line=lineno,
-                               message=f"{site.where}: legacy action-cache flag '{flag}'", fix=FIX_FLAG))
+            out.append(
+                Finding(
+                    rule=RULE,
+                    path=site.path,
+                    line=lineno,
+                    message=f"{site.where}: legacy action-cache flag '{flag}'",
+                    fix=FIX_FLAG,
+                )
+            )
         if _PIN_RE.search(stripped) or _URL_RE.search(stripped):
-            out.append(Finding(rule=RULE, path=site.path, line=lineno,
-                               message=f"{site.where}: repository-owned act/act2 pin (`{stripped[:100]}`)", fix=FIX_PIN))
+            out.append(
+                Finding(
+                    rule=RULE,
+                    path=site.path,
+                    line=lineno,
+                    message=f"{site.where}: repository-owned act/act2 pin (`{stripped[:100]}`)",
+                    fix=FIX_PIN,
+                )
+            )
         if not words:
             continue
         for tokens in split_commands(stripped):
             cmd = _bare_act(tokens)
             if cmd is not None:
-                out.append(Finding(rule=RULE, path=site.path, line=lineno,
-                                   message=f"{site.where}: bare '{cmd}' (`{stripped[:100]}`)", fix=FIX_BARE))
+                out.append(
+                    Finding(
+                        rule=RULE,
+                        path=site.path,
+                        line=lineno,
+                        message=f"{site.where}: bare '{cmd}' (`{stripped[:100]}`)",
+                        fix=FIX_BARE,
+                    )
+                )
             elif tokens and _VAR_RE.match(tokens[0]):
-                out.append(Finding(rule=RULE, path=site.path, line=lineno, status=Status.NEEDS_REVIEW,
-                                   message=f"{site.where}: command '{tokens[0]}' may be a direct act invocation",
-                                   fix=FIX_BARE))
+                out.append(
+                    Finding(
+                        rule=RULE,
+                        path=site.path,
+                        line=lineno,
+                        status=Status.NEEDS_REVIEW,
+                        message=f"{site.where}: command '{tokens[0]}' may be a direct act invocation",
+                        fix=FIX_BARE,
+                    )
+                )
     return out
 
 
@@ -124,8 +152,11 @@ def _python_findings(text: str, path: str) -> list[Finding]:
         src = lines[node.lineno - 1] if node.lineno - 1 < len(lines) else ""
         if allowed(src, RULE):
             continue
-        out.append(Finding(rule=RULE, path=path, line=node.lineno,
-                           message=f"script: argv starts with bare '{cmd}'", fix=FIX_BARE))
+        out.append(
+            Finding(
+                rule=RULE, path=path, line=node.lineno, message=f"script: argv starts with bare '{cmd}'", fix=FIX_BARE
+            )
+        )
     return out
 
 
@@ -148,8 +179,11 @@ def _argv_findings(argv: Sequence[str], where: str) -> list[Finding]:
         out.append(Finding(rule=RULE, path="local gate", message=f"{where}: argv is bare '{cmd}'", fix=FIX_BARE))
     for token in argv:
         for flag in _LEGACY_RE.findall(token):
-            out.append(Finding(rule=RULE, path="local gate",
-                               message=f"{where}: legacy action-cache flag '{flag}'", fix=FIX_FLAG))
+            out.append(
+                Finding(
+                    rule=RULE, path="local gate", message=f"{where}: legacy action-cache flag '{flag}'", fix=FIX_FLAG
+                )
+            )
     return out
 
 
@@ -177,7 +211,7 @@ def _bosn_findings(repo_root: Path) -> list[Finding]:
         return []
     out: list[Finding] = []
     tasks = doc.get("task")
-    for name, spec in (tasks.items() if isinstance(tasks, dict) else []):
+    for name, spec in tasks.items() if isinstance(tasks, dict) else []:
         cmd = spec.get("cmd") if isinstance(spec, dict) else None
         if isinstance(cmd, str):
             out.extend(_text_findings(cmd, _Site("bosn.toml", None, f"task '{name}'"), words=True))
@@ -208,6 +242,8 @@ def check_act_002(repo_root: Path, gate_runs: Sequence[Sequence[str]] = ()) -> l
 # --- ACT-003 (zackees/ci.yml#226): act-only workarounds in workflows ---------
 
 RULE_003 = "ACT-003"
+
+
 # Registered exceptions: (action prefix, input) pairs a workflow may key on
 # `ACT`, each with its tracking issue. Only a stock action that exposes the
 # knob but has no runner-aware default qualifies (docs/policy-general.md).
@@ -222,8 +258,10 @@ ACT_003_EXCEPTIONS: tuple[ActException, ...] = (
     ActException("astral-sh/setup-uv@", "prune-cache", "zackees/ci.yml#226"),
     ActException("astral-sh/setup-uv@", "cache-suffix", "zackees/ci.yml#226"),
 )
-FIX_003 = ("drop the act-only workaround -- fix it in act2, bosn or the action -- or register an ACT-003 "
-           "exception (docs/policy-general.md 'Stock actions work out of the box under act2')")
+FIX_003 = (
+    "drop the act-only workaround -- fix it in act2, bosn or the action -- or register an ACT-003 "
+    "exception (docs/policy-general.md 'Stock actions work out of the box under act2')"
+)
 _ACT_REF_RE = re.compile(r"""\benv\.ACT\b|\benv\[\s*['"]ACT['"]\s*\]|\$\{?ACT\b(?!_)""")
 _STEP_RE = re.compile(r"^\s*-\s")
 _USES_RE = re.compile(r"^\s*(?:-\s+)?uses:\s*['\"]?([^\s'\"#]+)")
@@ -269,8 +307,15 @@ def _act_003_file(path: Path, rel: str) -> list[Finding]:
         km = _KEY_RE.match(line)
         if _registered(uses, km.group(1) if km else None) is not None:
             continue
-        out.append(Finding(rule=RULE_003, path=rel, line=idx,
-                           message=f"act-only workaround keyed on ACT (`{line.strip()[:100]}`)", fix=FIX_003))
+        out.append(
+            Finding(
+                rule=RULE_003,
+                path=rel,
+                line=idx,
+                message=f"act-only workaround keyed on ACT (`{line.strip()[:100]}`)",
+                fix=FIX_003,
+            )
+        )
     return out
 
 

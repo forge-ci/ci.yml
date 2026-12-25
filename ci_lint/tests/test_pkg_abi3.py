@@ -92,9 +92,7 @@ class ReleaseVerifyTest(unittest.TestCase):
             self.assertEqual([], [f for f in clean.findings if f.rule == "PKG-008"])
             _build_wheel(dist, python_tag="cp311", abi_tag="cp311", platform_tag="manylinux_2_17_x86_64")
             report = verify_staged_artifacts(loaded.ci, dist, candidate_sha=CANDIDATE_SHA, ci_toml_digest="d")
-            self.assertTrue(
-                any(f.rule == "PKG-008" and "staged release set" in f.message for f in report.findings)
-            )
+            self.assertTrue(any(f.rule == "PKG-008" and "staged release set" in f.message for f in report.findings))
 
 
 if __name__ == "__main__":

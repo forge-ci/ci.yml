@@ -15,14 +15,14 @@ from typing import BinaryIO
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.execution_pins import ExecutionPins, parse_execution_pins
-from ci_lint.workflow_replay import ReplayExpectation, prove_replay
-from ci_lint.workflow_replay_outputs import ReplayOutput, unique_json_object, require_output_producer
-from ci_lint.workflow_replay_expansion import ExpandedJob, OutputProver
-from ci_lint.workflow_scan import load_workflows
-from ci_lint.workflow_replay_config import ReplayConfig
-from ci_lint.workflow_replay_capture import request_arguments, require_captured_outputs
-from ci_lint.workflow_replay_plan import build_plan, declared_check
 from ci_lint.full_run_receipt import FullRunEvidence, ReceiptPass
+from ci_lint.workflow_replay import ReplayExpectation, prove_replay
+from ci_lint.workflow_replay_capture import request_arguments, require_captured_outputs
+from ci_lint.workflow_replay_config import ReplayConfig
+from ci_lint.workflow_replay_expansion import ExpandedJob, OutputProver
+from ci_lint.workflow_replay_outputs import ReplayOutput, require_output_producer, unique_json_object
+from ci_lint.workflow_replay_plan import build_plan, declared_check
+from ci_lint.workflow_scan import load_workflows
 
 REPORT_ENV = "CI_LINT_GATE_REPLAY_REPORT"
 MAX_REPORT_BYTES = 16 * 1024 * 1024
@@ -48,8 +48,15 @@ def query_execution_pins(repo: Path, config: ReplayConfig | None) -> ExecutionPi
     with tempfile.TemporaryDirectory(prefix="ci-provider-") as scratch:
         path = Path(scratch) / "status.json"
         with path.open("wb") as output, (Path(scratch) / "stderr.log").open("wb") as errors:
-            process = subprocess.run(list(config.provider_query), cwd=repo, stdin=subprocess.DEVNULL,
-                                     stdout=output, stderr=errors, timeout=60, check=False)
+            process = subprocess.run(
+                list(config.provider_query),
+                cwd=repo,
+                stdin=subprocess.DEVNULL,
+                stdout=output,
+                stderr=errors,
+                timeout=60,
+                check=False,
+            )
         if process.returncode != 0:
             raise ValueError(f"execution provider query failed (exit {process.returncode})")
         raw = _read_report(path, max_bytes=64 * 1024)
@@ -66,22 +73,29 @@ def bind_execution_pins(repo: Path, config: ReplayConfig) -> ReplayConfig:
     return replace(config, execution_pins=pins)
 
 
-def _execute(repo: Path, argv: tuple[str, ...], report: Path, *, report_source: str,
-             env: dict[str, str], stdout: BinaryIO | None) -> int:
+def _execute(
+    repo: Path, argv: tuple[str, ...], report: Path, *, report_source: str, env: dict[str, str], stdout: BinaryIO | None
+) -> int:
     if report_source == "file":
-        return subprocess.run(list(argv), cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                              stdout=stdout, stderr=subprocess.STDOUT if stdout is not None else None,
-                              check=False).returncode
+        return subprocess.run(
+            list(argv),
+            cwd=repo,
+            env=env,
+            stdin=subprocess.DEVNULL,
+            stdout=stdout,
+            stderr=subprocess.STDOUT if stdout is not None else None,
+            check=False,
+        ).returncode
     if report_source != "stdout":
         raise ValueError("unknown replay report source")
     with report.open("wb") as receipt:
-        process = subprocess.run(list(argv), cwd=repo, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=receipt, stderr=stdout, check=False)
+        process = subprocess.run(
+            list(argv), cwd=repo, env=env, stdin=subprocess.DEVNULL, stdout=receipt, stderr=stdout, check=False
+        )
     if stdout is not None:
         with report.open("rb") as receipt:
             shutil.copyfileobj(receipt, stdout)
     return process.returncode
-
 
 
 def _receipt_prover(raw: JsonValue, config: ReplayConfig, expectation: ReplayExpectation) -> OutputProver:
@@ -93,12 +107,21 @@ def _receipt_prover(raw: JsonValue, config: ReplayConfig, expectation: ReplayExp
         if check.excluded or check.remote_maintenance:
             return ()  # The final complete proof validates skips and maintenance stubs.
         return prove_replay(raw, replace(expectation, required_jobs=(check,))).outputs
+
     return prove
 
 
-def run_checked_command(repo: Path, argv: tuple[str, ...], config: ReplayConfig, *,
-                        head: str, tree: str, lane: str | None = None,
-                        env: dict[str, str] | None = None, stdout: BinaryIO | None = None) -> CheckedCommand:
+def run_checked_command(
+    repo: Path,
+    argv: tuple[str, ...],
+    config: ReplayConfig,
+    *,
+    head: str,
+    tree: str,
+    lane: str | None = None,
+    env: dict[str, str] | None = None,
+    stdout: BinaryIO | None = None,
+) -> CheckedCommand:
     try:
         config = bind_execution_pins(repo, config)
         files = tuple(load_workflows(repo)) if config.qualified else ()
@@ -108,31 +131,44 @@ def run_checked_command(repo: Path, argv: tuple[str, ...], config: ReplayConfig,
             require_output_producer(config.execution_pins.act_version)
     except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
         return CheckedCommand(1, f"workflow replay proof rejected before execution: {exc}")
-    expectation = ReplayExpectation(config.repository, repo, head, tree, plan.workflow,
-                                    plan.selected, config.mode, plan.required,
-                                    "pr" if plan.event == "pull_request" else plan.event, plan.event,
-                                    plan.inputs, config.execution_pins,
-                                    repository_aliases=config.repository_aliases)
+    expectation = ReplayExpectation(
+        config.repository,
+        repo,
+        head,
+        tree,
+        plan.workflow,
+        plan.selected,
+        config.mode,
+        plan.required,
+        "pr" if plan.event == "pull_request" else plan.event,
+        plan.event,
+        plan.inputs,
+        config.execution_pins,
+        repository_aliases=config.repository_aliases,
+    )
     start = time.monotonic()
     with tempfile.TemporaryDirectory(prefix="ci-replay-") as scratch:
         report = Path(scratch) / "report.json"
         child_env = dict(env) if env is not None else os.environ.copy()
         child_env[REPORT_ENV] = str(report)
         try:
-            returncode = _execute(repo, argv, report, report_source=config.report_source,
-                                  env=child_env, stdout=stdout)
+            returncode = _execute(repo, argv, report, report_source=config.report_source, env=child_env, stdout=stdout)
             if returncode != 0:
                 return CheckedCommand(returncode)
             raw = _read_report(report)
             if plan.deferred_outputs:
-                plan = build_plan(repo, config, lane=lane, files=files,
-                                  prove_outputs=_receipt_prover(raw, config, expectation))
+                plan = build_plan(
+                    repo, config, lane=lane, files=files, prove_outputs=_receipt_prover(raw, config, expectation)
+                )
                 expectation = replace(expectation, required_jobs=plan.required)
             proof = prove_replay(raw, expectation)
             require_captured_outputs(plan.required, proof.outputs, plan.capture_requests)
             bind_execution_pins(repo, config)
         except (OSError, UnicodeError, ValueError, subprocess.TimeoutExpired) as exc:
             return CheckedCommand(1, f"workflow replay proof rejected: {exc}")
-    evidence = (FullRunEvidence(tuple(ReceiptPass(lane, int(round(time.monotonic() - start))) for lane in plan.lanes))
-                if plan.lanes else None)
+    evidence = (
+        FullRunEvidence(tuple(ReceiptPass(lane, int(round(time.monotonic() - start))) for lane in plan.lanes))
+        if plan.lanes
+        else None
+    )
     return CheckedCommand(0, full_run=evidence)

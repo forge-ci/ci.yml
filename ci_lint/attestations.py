@@ -160,7 +160,9 @@ def _parse_lane_max_ages(raw_lanes: object) -> tuple[LaneMaxAge, ...]:
     return tuple(out)
 
 
-def parse_definition(text: str, *, source: str = DEFINITION_FILE, lanes: tuple[str, ...] | None = None) -> DefinitionLoad:  # noqa: C901
+def parse_definition(  # noqa: C901
+    text: str, *, source: str = DEFINITION_FILE, lanes: tuple[str, ...] | None = None
+) -> DefinitionLoad:
     findings: list[Finding] = []
 
     def bad(message: str, fix: str) -> None:
@@ -186,7 +188,10 @@ def parse_definition(text: str, *, source: str = DEFINITION_FILE, lanes: tuple[s
     gates: list[GateDef] = []
     raw_gates = doc.get("gates")
     if not isinstance(raw_gates, dict) or not raw_gates:
-        bad("`gates` is missing or empty", "declare at least one gate, e.g. `rust/x86_64-unknown-linux-gnu/test: {lane: tests}`")
+        bad(
+            "`gates` is missing or empty",
+            "declare at least one gate, e.g. `rust/x86_64-unknown-linux-gnu/test: {lane: tests}`",
+        )
         raw_gates = {}
     for path, body in raw_gates.items():
         why = validate_gate_path(path)
@@ -198,24 +203,37 @@ def parse_definition(text: str, *, source: str = DEFINITION_FILE, lanes: tuple[s
             bad(f"gate '{path}' names no `lane`", "set `{lane: <local-gate lane id>}`")
             continue
         if isinstance(body, dict) and set(body) - {"lane", "fidelity"}:
-            bad(f"gate '{path}' has unknown key(s) {', '.join(sorted(set(body) - {'lane', 'fidelity'}))}",
-                "only `lane` and `fidelity` are defined")
+            bad(
+                f"gate '{path}' has unknown key(s) {', '.join(sorted(set(body) - {'lane', 'fidelity'}))}",
+                "only `lane` and `fidelity` are defined",
+            )
         fidelity = body.get("fidelity", "native") if isinstance(body, dict) else "native"
         if fidelity not in FIDELITIES:
-            findings.append(Finding(rule="GATE-011", path=source,
-                                    message=f"gate '{path}' declares fidelity {fidelity!r}",
-                                    fix=f"use one of {', '.join(FIDELITIES)}"))
+            findings.append(
+                Finding(
+                    rule="GATE-011",
+                    path=source,
+                    message=f"gate '{path}' declares fidelity {fidelity!r}",
+                    fix=f"use one of {', '.join(FIDELITIES)}",
+                )
+            )
             fidelity = "native"
         if fidelity == "emulation" and path.rsplit("/", 1)[-1] == "test":
-            findings.append(Finding(
-                rule="GATE-011", path=source,
-                message=f"gate '{path}' is a `test` check proven by an emulation lane; emulation (Wine, Darling) "
-                "cannot stand in for the platform's test suite",
-                fix="attest a narrower, distinctly named check (e.g. `.../unit` for the crates that pass in full) or "
-                "prove `test` with a native or vm lane"))
+            findings.append(
+                Finding(
+                    rule="GATE-011",
+                    path=source,
+                    message=f"gate '{path}' is a `test` check proven by an emulation lane; emulation (Wine, Darling) "
+                    "cannot stand in for the platform's test suite",
+                    fix="attest a narrower, distinctly named check (e.g. `.../unit` for the crates that pass in full) or "
+                    "prove `test` with a native or vm lane",
+                )
+            )
         if lanes is not None and lane not in lanes:
-            bad(f"gate '{path}' names lane '{lane}', which the local gate does not declare",
-                f"use one of: {', '.join(lanes) or '(no lanes declared)'}")
+            bad(
+                f"gate '{path}' names lane '{lane}', which the local gate does not declare",
+                f"use one of: {', '.join(lanes) or '(no lanes declared)'}",
+            )
         gates.append(GateDef(path, lane, str(fidelity)))
     jobs: list[JobGates] = []
     raw_jobs = doc.get("jobs")
@@ -243,7 +261,9 @@ def _git(repo: Path, *args: str) -> str | None:
     return out.stdout if out.ok else None
 
 
-def load_definition(repo: Path, *, rev: str | None = None, lanes: tuple[str, ...] | None = None) -> DefinitionLoad | None:
+def load_definition(
+    repo: Path, *, rev: str | None = None, lanes: tuple[str, ...] | None = None
+) -> DefinitionLoad | None:
     """None when the repository (at `rev`, if given) has no definition."""
 
     if rev is None:
@@ -277,8 +297,16 @@ class GateAttestation:
 
     def body(self) -> dict[str, JsonValue]:
         return {
-            "v": VERSION, "gate": self.gate, "tree": self.tree, "parents": list(self.parents), "lane": self.lane,
-            "key": self.key, "via": self.via, "secs": self.secs, "host": self.host, "at": self.at,
+            "v": VERSION,
+            "gate": self.gate,
+            "tree": self.tree,
+            "parents": list(self.parents),
+            "lane": self.lane,
+            "key": self.key,
+            "via": self.via,
+            "secs": self.secs,
+            "host": self.host,
+            "at": self.at,
         }
 
     def compute_stamp(self) -> str:
@@ -302,10 +330,20 @@ def host_label() -> str:
     return f"{platform.system().lower()}-{platform.machine().lower()}"
 
 
-def make(gate: str, *, tree: str, parents: tuple[str, ...], lane: str, key: str, via: str,
-         secs: int | None, at: int | None = None) -> GateAttestation:
-    return GateAttestation(gate, tree, parents, lane, key, via, secs, host_label(),
-                           int(time.time()) if at is None else at).stamped()
+def make(
+    gate: str,
+    *,
+    tree: str,
+    parents: tuple[str, ...],
+    lane: str,
+    key: str,
+    via: str,
+    secs: int | None,
+    at: int | None = None,
+) -> GateAttestation:
+    return GateAttestation(
+        gate, tree, parents, lane, key, via, secs, host_label(), int(time.time()) if at is None else at
+    ).stamped()
 
 
 @dataclass(frozen=True)
@@ -317,18 +355,40 @@ class ParsedTrailer:
 def _record(raw: dict[str, JsonValue]) -> GateAttestation:
     parents = raw.get("parents")
     secs = raw.get("secs")
-    fields = (raw.get("gate"), raw.get("tree"), raw.get("lane"), raw.get("key"), raw.get("via"), raw.get("host"),
-              raw.get("stamp"))
-    if type(raw.get("v")) is not int or raw.get("v") != VERSION \
-            or not all(isinstance(f, str) for f in fields) or not isinstance(parents, list) \
-            or not all(isinstance(p, str) for p in parents) or type(raw.get("at")) is not int \
-            or not (secs is None or type(secs) is int):
+    fields = (
+        raw.get("gate"),
+        raw.get("tree"),
+        raw.get("lane"),
+        raw.get("key"),
+        raw.get("via"),
+        raw.get("host"),
+        raw.get("stamp"),
+    )
+    if (
+        type(raw.get("v")) is not int
+        or raw.get("v") != VERSION
+        or not all(isinstance(f, str) for f in fields)
+        or not isinstance(parents, list)
+        or not all(isinstance(p, str) for p in parents)
+        or type(raw.get("at")) is not int
+        or not (secs is None or type(secs) is int)
+    ):
         raise ValueError("missing or mistyped field")
     gate, tree, lane, key, via, host, stamp = (str(f) for f in fields)
     at = raw.get("at")
     assert isinstance(at, int)
-    return GateAttestation(gate, tree, tuple(str(p) for p in parents), lane, key, via,
-                           secs if isinstance(secs, int) else None, host, at, stamp)
+    return GateAttestation(
+        gate,
+        tree,
+        tuple(str(p) for p in parents),
+        lane,
+        key,
+        via,
+        secs if isinstance(secs, int) else None,
+        host,
+        at,
+        stamp,
+    )
 
 
 def parse_trailers(message: str) -> list[ParsedTrailer]:
@@ -357,7 +417,9 @@ MISSING = "missing"  # omitted: not run locally, so CI runs it
 @dataclass(frozen=True)
 class GateStatus:
     gate: str
-    state: str  # valid | missing | undeclared | bad-stamp | wrong-tree | wrong-parents | lane-mismatch | duplicate | stale
+    state: (
+        str  # valid | missing | undeclared | bad-stamp | wrong-tree | wrong-parents | lane-mismatch | duplicate | stale
+    )
     detail: str
 
 
@@ -378,9 +440,14 @@ class CommitAttestations:
         return tuple(s for s in self.statuses if s.state not in (VALID, MISSING))
 
 
-def verify_commit(repo: Path, sha: str, definition: Definition, *,  # noqa: C901
-                  max_age_hours: Mapping[str, float] | None = None,
-                  now: float | None = None) -> CommitAttestations:
+def verify_commit(  # noqa: C901
+    repo: Path,
+    sha: str,
+    definition: Definition,
+    *,
+    max_age_hours: Mapping[str, float] | None = None,
+    now: float | None = None,
+) -> CommitAttestations:
     """Validate integrity, and optionally the consumer's lane freshness policy."""
     current = time.time() if now is None else now
     message = _git(repo, "log", "-1", "--format=%B", sha) or ""
@@ -404,12 +471,19 @@ def verify_commit(repo: Path, sha: str, definition: Definition, *,  # noqa: C901
         elif att.tree != tree:
             statuses.append(GateStatus(att.gate, "wrong-tree", f"attests tree {att.tree[:12]}, commit has {tree[:12]}"))
         elif att.parents != parents:
-            statuses.append(GateStatus(att.gate, "wrong-parents", "attested on other parents (rebased or cherry-picked)"))
+            statuses.append(
+                GateStatus(att.gate, "wrong-parents", "attested on other parents (rebased or cherry-picked)")
+            )
         elif att.lane != declared.lane:
-            statuses.append(GateStatus(att.gate, "lane-mismatch", f"proved by lane '{att.lane}', definition says '{declared.lane}'"))
+            statuses.append(
+                GateStatus(att.gate, "lane-mismatch", f"proved by lane '{att.lane}', definition says '{declared.lane}'")
+            )
         elif max_age_hours is not None and not fresh(
-                att.at, current, max_age_hours.get(declared.lane, DEFAULT_MAX_AGE_HOURS) * 3600):
-            statuses.append(GateStatus(att.gate, "stale", "execution timestamp is expired or outside the clock-skew bound"))
+            att.at, current, max_age_hours.get(declared.lane, DEFAULT_MAX_AGE_HOURS) * 3600
+        ):
+            statuses.append(
+                GateStatus(att.gate, "stale", "execution timestamp is expired or outside the clock-skew bound")
+            )
         else:
             statuses.append(GateStatus(att.gate, VALID, f"{att.via} by lane {att.lane} on {att.host}"))
     attested = {s.gate for s in statuses}
@@ -426,8 +500,9 @@ class JobDecision:
     reason: str
 
 
-def decide_jobs(definition: Definition | None, skip_jobs: tuple[str, ...], *, head_trusted: bool,
-                commit: CommitAttestations | None) -> tuple[JobDecision, ...]:
+def decide_jobs(
+    definition: Definition | None, skip_jobs: tuple[str, ...], *, head_trusted: bool, commit: CommitAttestations | None
+) -> tuple[JobDecision, ...]:
     """Per declared skip job: skip only when the head passed GATE-008's
     head-level policy and (with a definition) every gate the job lists is
     attested and valid. Without a definition the GATE-008 behavior holds."""

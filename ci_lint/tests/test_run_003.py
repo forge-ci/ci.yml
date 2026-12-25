@@ -63,9 +63,7 @@ class Run003Test(unittest.TestCase):
 
     def test_tags_only_push_and_feature_branch_push_are_clean(self) -> None:
         self.assertEqual(_run("on:\n  push:\n    tags: ['v*']\n", _job("ubuntu-24.04-arm")), [])
-        self.assertEqual(
-            _run("on:\n  push:\n    branches: [release/x]\n", _job("ubuntu-24.04-arm")), []
-        )
+        self.assertEqual(_run("on:\n  push:\n    branches: [release/x]\n", _job("ubuntu-24.04-arm")), [])
 
     def test_confining_if_is_clean(self) -> None:
         for cond in (
@@ -95,10 +93,8 @@ class Run003Test(unittest.TestCase):
             "        lane: ${{ fromJSON(needs.plan.outputs.platform_lanes_json) }}\n"
         )
         jobs = _job("${{ matrix.lane.runs_on }}", extra)
-        x64 = {"linux-x64": Platform("linux-x64", "x86_64-unknown-linux-gnu",
-                                     "ubuntu-24.04", "linux")}
-        both = {**x64, "linux-arm": Platform("linux-arm", "aarch64-unknown-linux-gnu",
-                                             "ubuntu-24.04-arm", "linux")}
+        x64 = {"linux-x64": Platform("linux-x64", "x86_64-unknown-linux-gnu", "ubuntu-24.04", "linux")}
+        both = {**x64, "linux-arm": Platform("linux-arm", "aarch64-unknown-linux-gnu", "ubuntu-24.04-arm", "linux")}
         # `[flow.pr]`'s own platforms are the fast job's, never a lane; an arm
         # platform added by the untagged `[flow.main]` reaches every push.
         main = dataclasses.replace(_ci().flows["main"], platforms=("linux-x64", "linux-arm"))
@@ -121,8 +117,7 @@ class Run003Test(unittest.TestCase):
         jobs = _job("${{ matrix.lane.runs_on }}", extra)
         both = {
             "linux-x64": Platform("linux-x64", "x86_64-unknown-linux-gnu", "ubuntu-24.04", "linux"),
-            "linux-arm64": Platform("linux-arm64", "aarch64-unknown-linux-gnu",
-                                    "ubuntu-24.04-arm", "linux"),
+            "linux-arm64": Platform("linux-arm64", "aarch64-unknown-linux-gnu", "ubuntu-24.04-arm", "linux"),
         }
         self.assertEqual(_run(_PR, jobs, both), [])
         # A literal arm leg beside the plan matrix is not covered by the plan proof.

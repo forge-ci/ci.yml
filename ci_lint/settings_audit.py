@@ -50,15 +50,15 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from ci_lint.finding import Finding, Status
 from ci_lint.cargo_messages import JsonValue
+from ci_lint.finding import Finding, Status
 from ci_lint.github_api import FetchStatusFn, GitHubApiError
 from ci_lint.remote_only import check_required_checks as check_gate_012_required
 from ci_lint.rules.doc_claims import DocClaim, scan_repo_docs
+from ci_lint.rules.linter_pin import check_ct_007
 from ci_lint.rules.setup_soldr_freshness import check_rust_014
 from ci_lint.rules.status_badges import check_gen_026
 from ci_lint.schema import CiToml
-from ci_lint.rules.linter_pin import check_ct_007
 
 API_ROOT = "https://api.github.com"
 DEFAULT_GATE_CHECK_NAME = "CI OK"
@@ -147,15 +147,16 @@ def _check_secrets_endpoint(
         return [_unexpected_status_finding("SEC-005", path, what, status)]
     total = body.get("total_count")
     if isinstance(total, int) and total > 0:
-        names = [s.get("name") for s in body.get("secrets", []) if isinstance(s, dict)] if isinstance(
-            body.get("secrets"), list
-        ) else []
+        names = (
+            [s.get("name") for s in body.get("secrets", []) if isinstance(s, dict)]
+            if isinstance(body.get("secrets"), list)
+            else []
+        )
         return [
             Finding(
                 rule="SEC-005",
                 path=path,
-                message=f"{total} {what} exist(s)"
-                + (f" ({', '.join(str(n) for n in names)})" if names else ""),
+                message=f"{total} {what} exist(s)" + (f" ({', '.join(str(n) for n in names)})" if names else ""),
                 fix="this profile is OIDC-only (issue #6 §7): delete the stored secret(s) (repo "
                 "Settings -> Secrets and variables -> Actions, or the environment's own Secrets "
                 "page) -- the publish job must mint its token via id-token, never read a stored one",
@@ -203,9 +204,8 @@ def check_sec_006(fetch_status: FetchStatusFn, token: str, repo: str, ci: CiToml
                 rule="SEC-006",
                 status=Status.NEEDS_REVIEW,
                 path="ci.toml",
-                message="[publish].pypi.environment is not declared; cannot check its deployment "
-                "branch policy",
-                fix="declare [publish.pypi].environment in ci.toml (e.g. \"pypi\")",
+                message="[publish].pypi.environment is not declared; cannot check its deployment branch policy",
+                fix='declare [publish.pypi].environment in ci.toml (e.g. "pypi")',
             )
         ]
     env = ci.publish.pypi.environment
@@ -221,8 +221,7 @@ def check_sec_006(fetch_status: FetchStatusFn, token: str, repo: str, ci: CiToml
             Finding(
                 rule="SEC-006",
                 path=f"environment:{env}",
-                message=f"environment '{env}' (ci.toml [publish.pypi].environment) does not exist "
-                "on this repository",
+                message=f"environment '{env}' (ci.toml [publish.pypi].environment) does not exist on this repository",
                 fix=f"create the '{env}' environment (repo Settings -> Environments) and restrict its "
                 f"deployment branch policy to the default branch ({default_branch!r}) before this "
                 "profile's publish job can mint an OIDC token bound to it",
@@ -271,7 +270,9 @@ def check_sec_006(fetch_status: FetchStatusFn, token: str, repo: str, ci: CiToml
     if p_status == 403:
         return [_forbidden_finding("SEC-006", f"environment:{env}", f"'{env}' deployment branch policies")]
     if p_status != 200 or not isinstance(p_body, dict):
-        return [_unexpected_status_finding("SEC-006", f"environment:{env}", f"'{env}' deployment branch policies", p_status)]
+        return [
+            _unexpected_status_finding("SEC-006", f"environment:{env}", f"'{env}' deployment branch policies", p_status)
+        ]
     raw_policies = p_body.get("branch_policies")
     names = (
         sorted({p.get("name") for p in raw_policies if isinstance(p, dict) and isinstance(p.get("name"), str)})
@@ -323,9 +324,7 @@ def check_sec_007(fetch_status: FetchStatusFn, token: str, repo: str) -> list[Fi
 # ── GEN-006 / GEN-011: branch protection + rulesets ────────────────────────
 
 
-def _fetch_branch_protection(
-    fetch_status: FetchStatusFn, token: str, repo: str, branch: str
-) -> SettingsReply | None:
+def _fetch_branch_protection(fetch_status: FetchStatusFn, token: str, repo: str, branch: str) -> SettingsReply | None:
     url = f"{API_ROOT}/repos/{repo}/branches/{branch}/protection"
     result = _get(fetch_status, token, url)
     if result is None:
@@ -434,9 +433,7 @@ def _extract_merge_queue_rules(rs: dict[str, JsonValue]) -> list[MergeQueueRule]
     return found
 
 
-def _active_merge_queue_rules(
-    rulesets: list[dict[str, JsonValue]], default_branch: str
-) -> list[MergeQueueRule]:
+def _active_merge_queue_rules(rulesets: list[dict[str, JsonValue]], default_branch: str) -> list[MergeQueueRule]:
     found: list[MergeQueueRule] = []
     for rs in rulesets:
         if rs.get("enforcement") != "active" or rs.get("target") not in ("branch", None):
@@ -798,8 +795,13 @@ def check_gen_037(
         # allow_auto_merge on and no ruleset visibility, clause A cannot be
         # cleared, so it is needs_review rather than silence.
         if facts.allow_auto_merge:
-            return [_unverifiable_finding(repo, "the rulesets could not be read, so whether a required "
-                                                "status check polices the default branch is unknown")]
+            return [
+                _unverifiable_finding(
+                    repo,
+                    "the rulesets could not be read, so whether a required "
+                    "status check polices the default branch is unknown",
+                )
+            ]
         return []
     rs_list = _ruleset_payloads(rulesets)
     required = _required_contexts(branch_protection, rs_list, default_branch)
@@ -807,8 +809,13 @@ def check_gen_037(
     protection_unreadable = branch_protection is not None and branch_protection.status in (401, 403)
     if facts.allow_auto_merge and not required:
         if protection_unreadable:
-            return [_unverifiable_finding(repo, "branch protection could not be read, so whether "
-                                                "auto-merge is policed by a required check is unknown")]
+            return [
+                _unverifiable_finding(
+                    repo,
+                    "branch protection could not be read, so whether "
+                    "auto-merge is policed by a required check is unknown",
+                )
+            ]
         return [_merge_automation_violation(path)]
     if not facts.allow_auto_merge and required and not _has_active_merge_queue(rs_list, default_branch):
         return [_merge_automation_gap()]
@@ -1026,10 +1033,10 @@ def run_audit(
             owner_type=repo_facts.owner_type if repo_facts is not None else None,
         )
     )
-    findings.extend(
-        check_gen_037(repo, repo_payload.reply, repo_facts, branch_protection, rulesets, default_branch)
+    findings.extend(check_gen_037(repo, repo_payload.reply, repo_facts, branch_protection, rulesets, default_branch))
+    protection_body = (
+        branch_protection.body if branch_protection is not None and branch_protection.status == 200 else None
     )
-    protection_body = branch_protection.body if branch_protection is not None and branch_protection.status == 200 else None
     ruleset_list = rulesets.body if rulesets is not None and rulesets.status == 200 else None
     findings.extend(check_gate_012_required(protection_body, ruleset_list, default_branch))
 

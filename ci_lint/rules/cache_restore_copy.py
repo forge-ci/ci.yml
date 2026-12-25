@@ -42,9 +42,7 @@ from ci_lint.workflow_scan import discover_composite_actions, discover_workflow_
 # A cache restore surface: the raw action, its /restore sub-action, or the
 # fleet's sanctioned wrapper directory (ci_lint.rules.cache_static
 # CACHE-001), which itself calls actions/cache under the hood.
-_CACHE_RESTORE_RE = re.compile(
-    r"uses:\s*\S*actions/cache(?:/restore)?@|uses:\s*\./\.github/actions/cache\b"
-)
+_CACHE_RESTORE_RE = re.compile(r"uses:\s*\S*actions/cache(?:/restore)?@|uses:\s*\./\.github/actions/cache\b")
 
 # cp -r/-R (any flag order, e.g. `cp -a`, `cp -rf`), rsync, or
 # shutil.copytree(...) -- a directory-tree copy, not a single-file copy.
@@ -112,7 +110,5 @@ def check_gen_013(repo_root: Path) -> list[Finding]:
         findings.extend(_scan_file(repo_root, path, require_restore_precedent=True))
     for rel in list_repo_files(repo_root):
         if rel.endswith(".py"):
-            findings.extend(
-                _scan_file(repo_root, repo_root / rel, require_restore_precedent=False)
-            )
+            findings.extend(_scan_file(repo_root, repo_root / rel, require_restore_precedent=False))
     return findings

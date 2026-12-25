@@ -89,13 +89,17 @@ class Rust018Test(unittest.TestCase):
         #[expect(clippy::too_many_lines, reason = "ratchet baseline")]
         fn big() {}
         """
-        with _Repo({"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "crates/a/src/lib.rs": src}) as root:
+        with _Repo(
+            {"Cargo.toml": GOOD_WORKSPACE, "crates/a/Cargo.toml": MEMBER_INHERITS, "crates/a/src/lib.rs": src}
+        ) as root:
             scan = check_rust_018(root)
         self.assertEqual((), scan.findings)
         self.assertEqual(1, scan.excused)
 
     def test_missing_workspace_lints_and_non_inheriting_member(self) -> None:
-        with _Repo({"Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n', "crates/b/Cargo.toml": MEMBER_OWN_LINTS}) as root:
+        with _Repo(
+            {"Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n', "crates/b/Cargo.toml": MEMBER_OWN_LINTS}
+        ) as root:
             scan = check_rust_018(root)
         self.assertEqual(["Cargo.toml", "Cargo.toml", "crates/b/Cargo.toml"], _where(scan.findings))
         self.assertTrue(all(f.rule == RUST_RULE for f in scan.findings))
@@ -113,7 +117,10 @@ class Rust018Test(unittest.TestCase):
             self.assertEqual((), check_rust_018(root).findings)
 
     def test_raised_clippy_toml_threshold(self) -> None:
-        files = {"Cargo.toml": GOOD_WORKSPACE, "clippy.toml": "too-many-lines-threshold = 300\ncognitive-complexity-threshold = 20\n"}
+        files = {
+            "Cargo.toml": GOOD_WORKSPACE,
+            "clippy.toml": "too-many-lines-threshold = 300\ncognitive-complexity-threshold = 20\n",
+        }
         with _Repo(files) as root:
             scan = check_rust_018(root)
         self.assertEqual(["clippy.toml"], _where(scan.findings))
@@ -199,7 +206,9 @@ class SelfTest(unittest.TestCase):
         # ci_lint itself stays standard-library-only, so elsewhere this skips.
         if importlib.util.find_spec("ruff") is None:
             self.skipTest("ruff is not installed in this interpreter")
-        proc = run_captured([sys.executable, "-m", "ruff", "check", "--no-cache", str(REPO_ROOT)], cwd=REPO_ROOT, timeout=120)
+        proc = run_captured(
+            [sys.executable, "-m", "ruff", "check", "--no-cache", str(REPO_ROOT)], cwd=REPO_ROOT, timeout=120
+        )
         self.assertEqual(0, proc.returncode, proc.stdout + proc.stderr)
 
 

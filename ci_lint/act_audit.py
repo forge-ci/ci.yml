@@ -40,6 +40,7 @@ _RECORD_RE = re.compile(
 
 RULE = "ACT-001"
 
+
 @dataclass(frozen=True)
 class _SizeUnit:
     factor: int

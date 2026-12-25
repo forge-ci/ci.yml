@@ -210,8 +210,11 @@ def check_coderabbit(repo_root: Path) -> list[Finding]:
     rel = path.name
     loaded = load_yaml_file(path)
     if loaded.status != LoadStatus.OK:
-        return [Finding(rule=RULE, path=rel, status=Status.NEEDS_REVIEW,
-                        message=f"cannot parse {rel}: {loaded.reason}", fix=fix)]
+        return [
+            Finding(
+                rule=RULE, path=rel, status=Status.NEEDS_REVIEW, message=f"cannot parse {rel}: {loaded.reason}", fix=fix
+            )
+        ]
     reviews = as_dict(as_dict(loaded.document).get("reviews"))
     problems: list[str] = []
     if as_dict(reviews.get("auto_review")).get("enabled") is not False:
@@ -238,13 +241,16 @@ def _confinement_finding(path: str, where: str, what: str, gate: Confinement) ->
         return None
     if gate == Confinement.UNKNOWN:
         return Finding(
-            rule=RULE, path=path, status=Status.NEEDS_REVIEW,
+            rule=RULE,
+            path=path,
+            status=Status.NEEDS_REVIEW,
             message=f"{where}: {what}; its `if:` is not recognized as keeping it off ordinary PRs",
             fix="confine it with `if: github.event_name != 'pull_request'` (or a push/tag/schedule/"
             f"dispatch condition, or an opt-in label) so it never gates a PR ({POLICY})",
         )
     return Finding(
-        rule=RULE, path=path,
+        rule=RULE,
+        path=path,
         message=f"{where}: {what} on every PR, but act cannot run it, so no local gate can reproduce it",
         fix="move it to a push/tag/release/schedule/workflow_dispatch workflow, or add "
         f"`if: github.event_name != 'pull_request'` (or an opt-in label condition) ({POLICY})",
@@ -343,7 +349,10 @@ def _text_findings(text: str, path: str, where: str, raw_lines: list[str]) -> li
         verb = "waits on / polls for" if polls else "names"
         findings.append(
             Finding(
-                rule=RULE, path=path, status=status, line=lineno if where == "script" else None,
+                rule=RULE,
+                path=path,
+                status=status,
+                line=lineno if where == "script" else None,
                 message=f"{where} {verb} the GitHub App check '{name}' (`{line.strip()[:100]}`)",
                 fix="never wait on or require a check act cannot run: an absent or suppressed app status "
                 f"means zero wait ({POLICY}); a deliberate exception takes `# ci-lint: allow {RULE} <reason>`",
@@ -362,7 +371,8 @@ def _step_wait_findings(steps: YamlValue, path: str, where: str, raw: list[str])
                 if name is not None:
                     findings.append(
                         Finding(
-                            rule=RULE, path=path,
+                            rule=RULE,
+                            path=path,
                             message=f"{where}: `{uses}` waits on the GitHub App check '{name}' ({key}: {value})",
                             fix=f"drop the wait: a check act cannot run never gates or delays a PR ({POLICY})",
                         )
@@ -385,7 +395,9 @@ def check_waits(repo_root: Path) -> list[Finding]:
         if action.status != LoadStatus.OK:
             continue
         steps = as_dict(as_dict(action.document).get("runs")).get("steps")
-        findings.extend(_step_wait_findings(steps, action.path, "composite action", raw_lines_of(repo_root / action.path)))
+        findings.extend(
+            _step_wait_findings(steps, action.path, "composite action", raw_lines_of(repo_root / action.path))
+        )
     ci_dir = repo_root / "ci"
     if ci_dir.is_dir():
         for script in sorted(p for p in ci_dir.rglob("*") if p.is_file() and p.suffix in _SCRIPT_SUFFIXES):
@@ -417,7 +429,9 @@ def _required_from_protection(body: JsonValue) -> list[RequiredCheck]:
     for check in checks if isinstance(checks, list) else []:
         if isinstance(check, dict) and isinstance(check.get("context"), str):
             app_id = check.get("app_id")
-            out.append(RequiredCheck(check["context"], app_id if isinstance(app_id, int) else None, "branch protection"))
+            out.append(
+                RequiredCheck(check["context"], app_id if isinstance(app_id, int) else None, "branch protection")
+            )
     known = {c.context for c in out}
     contexts = rsc.get("contexts")
     for context in contexts if isinstance(contexts, list) else []:
@@ -440,8 +454,13 @@ def _required_from_rulesets(rulesets: JsonValue) -> list[RequiredCheck]:
             for check in checks if isinstance(checks, list) else []:
                 if isinstance(check, dict) and isinstance(check.get("context"), str):
                     app_id = check.get("integration_id")
-                    out.append(RequiredCheck(check["context"], app_id if isinstance(app_id, int) else None,
-                                             f"ruleset {ruleset.get('name')!r}"))
+                    out.append(
+                        RequiredCheck(
+                            check["context"],
+                            app_id if isinstance(app_id, int) else None,
+                            f"ruleset {ruleset.get('name')!r}",
+                        )
+                    )
     return out
 
 
@@ -457,10 +476,13 @@ def check_required_checks(protection: JsonValue, rulesets: JsonValue, default_br
         foreign_app = check.app_id is not None and check.app_id not in (-1, GITHUB_ACTIONS_APP_ID)
         if name is None and not foreign_app:
             continue
-        why = f"names the GitHub App check '{name}'" if name else f"is bound to app id {check.app_id}, not GitHub Actions"
+        why = (
+            f"names the GitHub App check '{name}'" if name else f"is bound to app id {check.app_id}, not GitHub Actions"
+        )
         findings.append(
             Finding(
-                rule=RULE, path=f"branch:{default_branch}",
+                rule=RULE,
+                path=f"branch:{default_branch}",
                 message=f"required status check {check.context!r} ({check.source}) {why}; act cannot run it",
                 fix="remove it from the required status checks; only checks a local bosn -> act run "
                 f"reproduces (normally the gate, e.g. 'CI OK') may be required ({POLICY})",
@@ -475,10 +497,22 @@ def check_required_checks(protection: JsonValue, rulesets: JsonValue, default_br
 def _cmd_remote_only(args: argparse.Namespace) -> int:
     findings = check_gate_012(Path(args.repo).resolve())
     if args.json:
-        print(json.dumps([
-            {"rule": f.rule, "status": f.status.value, "path": f.path, "line": f.line, "message": f.message, "fix": f.fix}
-            for f in findings
-        ], indent=2))
+        print(
+            json.dumps(
+                [
+                    {
+                        "rule": f.rule,
+                        "status": f.status.value,
+                        "path": f.path,
+                        "line": f.line,
+                        "message": f.message,
+                        "fix": f.fix,
+                    }
+                    for f in findings
+                ],
+                indent=2,
+            )
+        )
     else:
         for finding in findings:
             print(finding.render())
@@ -488,7 +522,9 @@ def _cmd_remote_only(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
-    p = sub.add_parser("remote-only", help="checks act cannot run never gate a PR: CodeRabbit, OIDC, app waits (GATE-012)")
+    p = sub.add_parser(
+        "remote-only", help="checks act cannot run never gate a PR: CodeRabbit, OIDC, app waits (GATE-012)"
+    )
     p.add_argument("--repo", default=".")
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=_cmd_remote_only)

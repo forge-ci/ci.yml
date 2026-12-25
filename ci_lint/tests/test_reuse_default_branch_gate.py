@@ -70,8 +70,11 @@ def _doc(**overrides: JsonValue) -> dict[str, JsonValue]:
 
 def _matrix_fetch(url: str, token: str) -> JsonValue:
     assert token
-    return {"conclusion": "success", "head_sha": HEAD_SHA,
-            "name": "platform-build (linux-x64) (on ubuntu-24.04, soldr) [pb01]"}
+    return {
+        "conclusion": "success",
+        "head_sha": HEAD_SHA,
+        "name": "platform-build (linux-x64) (on ubuntu-24.04, soldr) [pb01]",
+    }
 
 
 def _good_fetch(url: str, token: str) -> JsonValue:
@@ -110,9 +113,7 @@ class ParseDefaultBranchReuseTest(unittest.TestCase):
         assert parsed.reuse is not None
         self.assertEqual(parsed.reuse.pr, PR)
         self.assertEqual(parsed.reuse.run_id, RUN_ID)
-        self.assertEqual(
-            [j.name for j in parsed.reuse.jobs], ["fast [abc123]", "dylint [def456]"]
-        )
+        self.assertEqual([j.name for j in parsed.reuse.jobs], ["fast [abc123]", "dylint [def456]"])
 
     def test_rejects_a_shadow_document(self) -> None:
         """A shadow document describes what *could* be skipped. It must never
@@ -183,8 +184,13 @@ class GateDefaultBranchReuseTest(unittest.TestCase):
             jobs=[{"name": "platform-build (linux-x64) (on ubuntu-24.04, soldr) [pb01]", "job_id": 9100}],
         )
         report = compute_gate(
-            plan, {"platform-build": {"result": "skipped"}}, fetch=_matrix_fetch, token="t",
-            repo="owner/repo", default_branch_reuse=doc, push_sha=PUSH_SHA,
+            plan,
+            {"platform-build": {"result": "skipped"}},
+            fetch=_matrix_fetch,
+            token="t",
+            repo="owner/repo",
+            default_branch_reuse=doc,
+            push_sha=PUSH_SHA,
         )
         self.assertTrue(report.ok)
         self.assertTrue(_skipped_ok(report, "platform-build"))
@@ -196,8 +202,13 @@ class GateDefaultBranchReuseTest(unittest.TestCase):
         plan = {"required_jobs": ["platform-build"], "lane_digests": {"platform:linux-x64": "pb01"}, "mergeable": True}
         doc = _doc(jobs=[{"name": "platform-build (linux-x64) (on ubuntu-24.04, soldr) [OLD]", "job_id": 9100}])
         report = compute_gate(
-            plan, {"platform-build": {"result": "skipped"}}, fetch=_matrix_fetch, token="t",
-            repo="owner/repo", default_branch_reuse=doc, push_sha=PUSH_SHA,
+            plan,
+            {"platform-build": {"result": "skipped"}},
+            fetch=_matrix_fetch,
+            token="t",
+            repo="owner/repo",
+            default_branch_reuse=doc,
+            push_sha=PUSH_SHA,
         )
         self.assertFalse(_skipped_ok(report, "platform-build"))
         self.assertFalse(report.ok)
@@ -216,9 +227,7 @@ class GateDefaultBranchReuseTest(unittest.TestCase):
         self.assertFalse(report.ok)
 
     def test_live_job_without_name_cannot_prove_a_required_skip(self) -> None:
-        report = _gate(
-            _doc(), fetch=lambda url, token: {"conclusion": "success", "head_sha": HEAD_SHA}
-        )
+        report = _gate(_doc(), fetch=lambda url, token: {"conclusion": "success", "head_sha": HEAD_SHA})
         self.assertFalse(_skipped_ok(report, "fast"))
         self.assertFalse(report.ok)
 
@@ -263,8 +272,7 @@ class GateDefaultBranchReuseTest(unittest.TestCase):
     def test_a_job_on_another_head_is_rejected(self) -> None:
         report = _gate(
             _doc(),
-            fetch=lambda url, token: {"conclusion": "success", "head_sha": "2" * 40,
-                                      "name": "fast [abc123]"},
+            fetch=lambda url, token: {"conclusion": "success", "head_sha": "2" * 40, "name": "fast [abc123]"},
         )
         self.assertFalse(_skipped_ok(report, "fast"))
 
@@ -330,20 +338,16 @@ class ReuseSchemaTest(unittest.TestCase):
     # this table causes. Its placeholder `linter` is the one field that is
     # not a real value, so it is pinned to a real-looking SHA here.
     _RAW = (
-        pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml"
-    ).read_text(encoding="utf-8").replace(
-        "zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40
+        (pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml")
+        .read_text(encoding="utf-8")
+        .replace("zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40)
     )
     # The example now carries its own `[reuse.default-branch]` (issue #160),
     # which every case here would then collide with by appending a second
     # table. Drop it so each case's table is the only one under test.
     _START = "# ── Default-branch verified reuse"
     _END = "# ── Allowlists"
-    BASE = (
-        _RAW[: _RAW.index(_START)] + _RAW[_RAW.index(_END) :]
-        if _START in _RAW and _END in _RAW
-        else _RAW
-    )
+    BASE = _RAW[: _RAW.index(_START)] + _RAW[_RAW.index(_END) :] if _START in _RAW and _END in _RAW else _RAW
 
     def _load(self, body: str) -> tuple[object, list[str]]:
         root = pathlib.Path(tempfile.mkdtemp())
@@ -379,7 +383,7 @@ class ReuseSchemaTest(unittest.TestCase):
         self.assertFalse(reuse.nightly)
 
     def test_accepts_a_fractional_max_age(self) -> None:
-        reuse, _ = self._load('[reuse.default-branch]\nmax-age-hours = 0.5\n')
+        reuse, _ = self._load("[reuse.default-branch]\nmax-age-hours = 0.5\n")
         self.assertEqual(reuse.max_age_hours, 0.5)
 
     def test_rejects_an_unknown_mode(self) -> None:
@@ -421,12 +425,8 @@ class ReuseSchemaTest(unittest.TestCase):
         """Reading a workflow the repository does not ship would make the
         decision silently prove nothing at all."""
 
-        _, findings = self._load(
-            '[reuse.default-branch]\nmode = "shadow"\nworkflows = ["nowhere.yml"]\n'
-        )
-        self.assertTrue(
-            any("nowhere.yml" in m and "not declared" in m for m in findings), findings
-        )
+        _, findings = self._load('[reuse.default-branch]\nmode = "shadow"\nworkflows = ["nowhere.yml"]\n')
+        self.assertTrue(any("nowhere.yml" in m and "not declared" in m for m in findings), findings)
 
     def test_mode_off_skips_the_allow_cross_check(self) -> None:
         """A repository that has not opted in must not be asked to declare

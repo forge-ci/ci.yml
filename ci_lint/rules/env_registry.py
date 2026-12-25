@@ -164,14 +164,14 @@ def _parse_entry(item: JsonValue, index: int, rel_path: str) -> EnvRegistryEntry
         return _registry_error(
             rel_path,
             f"env registry entry `{name}` has invalid `owner`: {owner!r} (expected `owned` or `foreign`)",
-            "set `owner` to \"owned\" or \"foreign\"",
+            'set `owner` to "owned" or "foreign"',
         )
     visibility = item.get("visibility", "internal")
     if not isinstance(visibility, str) or visibility not in _VALID_VISIBILITIES:
         return _registry_error(
             rel_path,
             f"env registry entry `{name}` has invalid `visibility`: {visibility!r} (expected `public` or `internal`)",
-            "set `visibility` to \"public\" or \"internal\"",
+            'set `visibility` to "public" or "internal"',
         )
     kind_val = item.get("type", item.get("kind", ""))
     kind = kind_val if isinstance(kind_val, str) else ""
@@ -198,7 +198,13 @@ def parse_registry_text(text: str, rel_path: str) -> RegistryLoadResult:
     except json.JSONDecodeError as exc:
         return RegistryLoadResult(
             None,
-            (_registry_error(rel_path, f"env registry `{rel_path}` is not valid JSON: {exc}", f"fix the JSON syntax in `{rel_path}`"),),
+            (
+                _registry_error(
+                    rel_path,
+                    f"env registry `{rel_path}` is not valid JSON: {exc}",
+                    f"fix the JSON syntax in `{rel_path}`",
+                ),
+            ),
         )
     raw_entries = _extract_raw_entries(data, rel_path)
     if isinstance(raw_entries, Finding):
@@ -244,7 +250,11 @@ def load_registry(repo_root: Path, rel_path: str) -> RegistryLoadResult:
     except (OSError, UnicodeDecodeError) as exc:
         return RegistryLoadResult(
             None,
-            (_registry_error(rel_path, f"cannot read env registry `{rel_path}`: {exc}", f"ensure `{rel_path}` is valid UTF-8"),),
+            (
+                _registry_error(
+                    rel_path, f"cannot read env registry `{rel_path}`: {exc}", f"ensure `{rel_path}` is valid UTF-8"
+                ),
+            ),
         )
     return parse_registry_text(text, rel_path)
 
@@ -498,9 +508,7 @@ def _scan_py_call(call: ast.Call, aliases: _PyEnvAliases, raw_lines: list[str], 
         and func.attr in _OS_ENV_FUNCS
     ) or (isinstance(func, ast.Name) and func.id in aliases.env_funcs)
     is_map_method = (
-        isinstance(func, ast.Attribute)
-        and func.attr in _MAP_ENV_METHODS
-        and _is_env_mapping_expr(func.value, aliases)
+        isinstance(func, ast.Attribute) and func.attr in _MAP_ENV_METHODS and _is_env_mapping_expr(func.value, aliases)
     )
     if is_os_fn or is_map_method:
         arg = _first_arg_or_key_kw(call)
@@ -1019,10 +1027,7 @@ def _select_doc_files(repo_files: list[str], env_cfg: EnvConfig) -> list[str]:
         rel
         for rel in repo_files
         if rel != reg_norm
-        and (
-            rel in _DEFAULT_ROOT_DOCS
-            or (rel.startswith("docs/") and Path(rel).suffix.lower() in _DOC_EXTS)
-        )
+        and (rel in _DEFAULT_ROOT_DOCS or (rel.startswith("docs/") and Path(rel).suffix.lower() in _DOC_EXTS))
     ]
 
 
@@ -1093,7 +1098,9 @@ class _RenameEntry:
 def _git_renames(repo_root: Path, base_commit: str) -> tuple[_RenameEntry, ...]:
     """Return rename entries for files renamed since `base_commit`."""
 
-    proc = run_captured(["git", "diff", "--name-status", "-M", "--diff-filter=R", base_commit], cwd=repo_root, timeout=30)
+    proc = run_captured(
+        ["git", "diff", "--name-status", "-M", "--diff-filter=R", base_commit], cwd=repo_root, timeout=30
+    )
     if not proc.ok:
         return ()
     renames: list[_RenameEntry] = []
@@ -1168,7 +1175,7 @@ def _apply_ratchet(
                     path=env_cfg.registry,
                     status=Status.NEEDS_REVIEW,
                     message=f"GEN-035 ratchet could not resolve base commit `{target}` (shallow clone or not a git work tree)",
-                    fix=f"fetch `{base_ref}` or pass `--base-sha <sha>`, or switch `[env].mode = \"enforce\"` ({POLICY})",
+                    fix=f'fetch `{base_ref}` or pass `--base-sha <sha>`, or switch `[env].mode = "enforce"` ({POLICY})',
                 ),
             ),
             base_commit=None,
@@ -1194,9 +1201,7 @@ def _apply_ratchet(
         baseline_path = renames.get(rel_path, rel_path)
         old_text = _git_show_text(repo_root, base_commit, baseline_path)
         base_list = (
-            evaluate_file_violations(old_text, baseline_path, env_cfg, base_registry)
-            if old_text is not None
-            else []
+            evaluate_file_violations(old_text, baseline_path, env_cfg, base_registry) if old_text is not None else []
         )
         if len(cur_list) <= len(base_list):
             suppressed += len(cur_list)

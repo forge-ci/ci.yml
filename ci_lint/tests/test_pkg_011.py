@@ -143,12 +143,15 @@ class Pkg011Test(unittest.TestCase):
         self.assertEqual([], findings)
 
     def test_missing_nested_workspace_cargo_toml_in_maturin_include_flagged(self) -> None:
-        pyproject = SELF_DOGFOOD_PYPROJECT + """
+        pyproject = (
+            SELF_DOGFOOD_PYPROJECT
+            + """
 [tool.maturin]
 include = [
     { path = "_vender/zccache/crates/**/*", format = "sdist" },
 ]
 """
+        )
         findings = _check(
             {
                 "pyproject.toml": pyproject,
@@ -165,12 +168,15 @@ include = [
         self.assertIn("_vender/zccache/Cargo.toml", findings[0].message)
 
     def test_wheel_only_format_does_not_satisfy_sdist_include(self) -> None:
-        pyproject = SELF_DOGFOOD_PYPROJECT + """
+        pyproject = (
+            SELF_DOGFOOD_PYPROJECT
+            + """
 [tool.maturin]
 include = [
     { path = "_vender/zccache/Cargo.toml", format = "wheel" },
 ]
 """
+        )
         findings = _check(
             {
                 "pyproject.toml": pyproject,

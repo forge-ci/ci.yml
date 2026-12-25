@@ -41,9 +41,16 @@ class ShellLintGateTests(TestCase):
         self.assertEqual(1, len(messages))
 
     def test_python_shebang_and_vendored_shell_are_ignored(self) -> None:
-        self.assertEqual([], self.findings({
-            "bin/tool": "#!/usr/bin/env python3\n", "vendor/x.sh": "echo\n", "lint": "true\n",
-        }))
+        self.assertEqual(
+            [],
+            self.findings(
+                {
+                    "bin/tool": "#!/usr/bin/env python3\n",
+                    "vendor/x.sh": "echo\n",
+                    "lint": "true\n",
+                }
+            ),
+        )
 
     def test_shellcheck_at_info_passes(self) -> None:
         self.assertEqual([], self.findings({"a.sh": "echo a\n", "lint": SHELLCHECK}))
@@ -71,7 +78,9 @@ class SoldrLintShellStepTests(TestCase):
         return [finding.message for finding in check_gate_021(Path(tmp.name))]
 
     def workflow(self, run: str, version: str = "") -> dict[str, str]:
-        pin = f"      - uses: forge-ci/setup-soldr@v0\n        with:\n          version: '{version}'\n" if version else ""
+        pin = (
+            f"      - uses: forge-ci/setup-soldr@v0\n        with:\n          version: '{version}'\n" if version else ""
+        )
         return {".github/workflows/ci.yml": f"jobs:\n  lint:\n    steps:\n{pin}      - run: {run}\n"}
 
     def test_soldr_lint_suites_with_the_shell_step_pass(self) -> None:
@@ -99,7 +108,9 @@ class SoldrLintShellStepTests(TestCase):
         self.assertIn("severity warning", messages[0])
 
     def test_direct_shellcheck_still_passes_when_the_soldr_step_is_off(self) -> None:
-        self.assertEqual([], self.findings({"lint": SHELLCHECK, "Cargo.toml": "[workspace.metadata.soldr.lint]\nshell = false\n"}))
+        self.assertEqual(
+            [], self.findings({"lint": SHELLCHECK, "Cargo.toml": "[workspace.metadata.soldr.lint]\nshell = false\n"})
+        )
 
     def test_soldr_older_than_the_shell_step_is_flagged(self) -> None:
         self.assertEqual(1, len(self.findings(self.workflow("soldr lint", version="0.9.68"))))

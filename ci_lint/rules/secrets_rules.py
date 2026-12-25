@@ -26,20 +26,20 @@ with a literal `source: lease`.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.npm_publish import is_publishing_job
 from ci_lint.schema import CiToml
-from ci_lint.workflow_scan import as_dict, jobs_of, load_composite_actions, load_workflows
+from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows
 from ci_lint.yaml_io import LoadStatus, YamlValue
 
 SECRET_REF_RE = re.compile(r"secrets\.([A-Za-z_][A-Za-z0-9_]*)")
 INHERIT_RE = re.compile(r"^\s*secrets:\s*inherit\s*$")
+
 
 # The only grants a workflow's TOP-LEVEL `permissions:` may hold for free.
 @dataclass(frozen=True)
@@ -48,14 +48,10 @@ class Grant:
     level: str
 
 
-TOP_LEVEL_FREE_GRANTS: frozenset[Grant] = frozenset(
-    {Grant("contents", "read"), Grant("actions", "read")}
-)
+TOP_LEVEL_FREE_GRANTS: frozenset[Grant] = frozenset({Grant("contents", "read"), Grant("actions", "read")})
 # The only grants any JOB's `permissions:` may hold for free -- anything
 # else must be listed for that job id in [allow].permissions.
-JOB_FREE_GRANTS: frozenset[Grant] = frozenset(
-    {Grant("contents", "read"), Grant("actions", "read")}
-)
+JOB_FREE_GRANTS: frozenset[Grant] = frozenset({Grant("contents", "read"), Grant("actions", "read")})
 
 
 def _discover_raw_files(repo_root: Path) -> list[Path]:
@@ -107,8 +103,7 @@ def check_sec_001(repo_root: Path, allowed: tuple[str, ...] = ()) -> list[Findin
                         rule="SEC-001",
                         path=rel,
                         line=lineno,
-                        message="'secrets: inherit' passes every caller secret into a reusable "
-                        "workflow call",
+                        message="'secrets: inherit' passes every caller secret into a reusable workflow call",
                         fix="list only the specific secrets actually needed (none, in this profile) "
                         "instead of 'secrets: inherit'",
                     )
@@ -125,8 +120,7 @@ def _top_level_permission_findings(perms: YamlValue, path: str) -> list[Finding]
             Finding(
                 rule="SEC-002",
                 path=path,
-                message=f"{loc} = '{perms}' is wider than the top-level max grant "
-                "(contents: read, actions: read)",
+                message=f"{loc} = '{perms}' is wider than the top-level max grant (contents: read, actions: read)",
                 fix=f"replace {loc} with an explicit table: 'permissions: {{ contents: read }}' "
                 "(add 'actions: read' too only if this workflow actually needs it)",
             )
@@ -143,8 +137,7 @@ def _top_level_permission_findings(perms: YamlValue, path: str) -> list[Finding]
             Finding(
                 rule="SEC-002",
                 path=path,
-                message=f"{loc}.{key} = {val!r} exceeds the top-level max grant "
-                "(contents: read, actions: read)",
+                message=f"{loc}.{key} = {val!r} exceeds the top-level max grant (contents: read, actions: read)",
                 fix=f"remove '{key}' from the top-level {loc} block in {path}; if a specific job "
                 f"needs '{key}: {val}', grant it on that job's own permissions block and list the "
                 f'job id in ci.toml\'s [allow].permissions."{key}: {val}"',
@@ -208,11 +201,7 @@ def _is_lease_selector_step(step: YamlValue) -> bool:
     if not isinstance(uses, str) or not isinstance(inputs, dict):
         return False
     action, _, ref = uses.partition("@")
-    return (
-        action == POOL_SELECT_ACTION
-        and _FULL_SHA_RE.fullmatch(ref) is not None
-        and inputs.get("source") == "lease"
-    )
+    return action == POOL_SELECT_ACTION and _FULL_SHA_RE.fullmatch(ref) is not None and inputs.get("source") == "lease"
 
 
 def _is_pool_lease_selector_job(job: dict[str, YamlValue], workflow_env: YamlValue) -> bool:
@@ -229,9 +218,7 @@ def _is_pool_lease_selector_job(job: dict[str, YamlValue], workflow_env: YamlVal
     return isinstance(steps, list) and bool(steps) and all(_is_lease_selector_step(s) for s in steps)
 
 
-def _is_oidc_publisher(
-    ci: CiToml, job_id: str, job: dict[str, YamlValue], env_name: YamlValue
-) -> bool:
+def _is_oidc_publisher(ci: CiToml, job_id: str, job: dict[str, YamlValue], env_name: YamlValue) -> bool:
     """ci.yml#134 / #597: `id-token: write` is allowed on:
     - the PyPI `publish` job in `[publish].pypi.environment`,
     - a crates.io trusted publisher running `rust-lang/crates-io-auth-action`
@@ -269,8 +256,7 @@ def _job_permission_findings(
                 path=path,
                 message=f"{loc} = '{perms}' must be an explicit table so each grant can be checked "
                 "against ci.toml's [allow].permissions",
-                fix=f"replace {loc} with an explicit table naming only the grants jobs.{job_id} "
-                "actually needs",
+                fix=f"replace {loc} with an explicit table naming only the grants jobs.{job_id} actually needs",
             )
         ]
     if not isinstance(perms, dict):
@@ -298,8 +284,7 @@ def _job_permission_findings(
                     path=path,
                     message=f"{loc}.{key} = {val!r} ('{grant}') is not granted to job '{job_id}' in "
                     "ci.toml's [allow].permissions",
-                    fix=f'add "{job_id}" to ci.toml\'s [allow].permissions."{grant}" array, or narrow '
-                    f"{loc}.{key}",
+                    fix=f'add "{job_id}" to ci.toml\'s [allow].permissions."{grant}" array, or narrow {loc}.{key}',
                 )
             )
         if (
@@ -355,8 +340,7 @@ def check_sec_002(ci: CiToml, repo_root: Path) -> list[Finding]:
                 Finding(
                     rule="SEC-002",
                     path=wf.path,
-                    message="no top-level 'permissions' block (the default can be wider than "
-                    "'contents: read')",
+                    message="no top-level 'permissions' block (the default can be wider than 'contents: read')",
                     fix="add a top-level 'permissions: { contents: read }' to " + wf.path,
                 )
             )
@@ -367,9 +351,7 @@ def check_sec_002(ci: CiToml, repo_root: Path) -> list[Finding]:
             job_perms = job.get("permissions")
             if job_perms is None:
                 continue
-            findings.extend(
-                _job_permission_findings(ci, job_perms, wf.path, job_id, job, doc.get("env"))
-            )
+            findings.extend(_job_permission_findings(ci, job_perms, wf.path, job_id, job, doc.get("env")))
     return findings
 
 

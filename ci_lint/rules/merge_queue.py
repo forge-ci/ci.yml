@@ -70,17 +70,24 @@ def _cancel_edge_findings(path: str, document: YamlValue) -> list[Finding]:
         return []
     findings: list[Finding] = []
     if _needs(jobs[CANCEL_JOB]):
-        findings.append(Finding(
-            rule=RULE, path=path, message=f"job '{CANCEL_JOB}' has `needs:`, so it cannot run first",
-            fix=f"drop `needs:` from '{CANCEL_JOB}'",
-        ))
+        findings.append(
+            Finding(
+                rule=RULE,
+                path=path,
+                message=f"job '{CANCEL_JOB}' has `needs:`, so it cannot run first",
+                fix=f"drop `needs:` from '{CANCEL_JOB}'",
+            )
+        )
     for job_id, job in jobs.items():
         if CANCEL_JOB in _needs(job) and not _runs_janitor(job):
-            findings.append(Finding(
-                rule=RULE, path=path,
-                message=f"job '{job_id}' needs '{CANCEL_JOB}'; only the end-of-queue cache janitor may depend on it",
-                fix=f"remove '{CANCEL_JOB}' from '{job_id}'.needs",
-            ))
+            findings.append(
+                Finding(
+                    rule=RULE,
+                    path=path,
+                    message=f"job '{job_id}' needs '{CANCEL_JOB}'; only the end-of-queue cache janitor may depend on it",
+                    fix=f"remove '{CANCEL_JOB}' from '{job_id}'.needs",
+                )
+            )
     return findings
 
 
@@ -90,12 +97,15 @@ def check_gen_022(ci: CiToml, repo_root: Path) -> list[Finding]:
         return []
     queued = [wf for wf in workflows if "merge_group" in get_on_section(as_dict(wf.document))]
     if not queued:
-        return [Finding(
-            rule=RULE, path=".github/workflows",
-            message="no workflow triggers on `merge_group`: the default branch must merge through a merge queue",
-            fix="add `merge_group:` to the required CI workflow's triggers and enable the merge queue "
-            "in the default branch's ruleset",
-        )]
+        return [
+            Finding(
+                rule=RULE,
+                path=".github/workflows",
+                message="no workflow triggers on `merge_group`: the default branch must merge through a merge queue",
+                fix="add `merge_group:` to the required CI workflow's triggers and enable the merge queue "
+                "in the default branch's ruleset",
+            )
+        ]
     findings = [f for wf in queued for f in _cancel_edge_findings(wf.path, wf.document)]
     if not parse_size(ci.cache.budget):
         return findings
@@ -103,20 +113,27 @@ def check_gen_022(ci: CiToml, repo_root: Path) -> list[Finding]:
         jobs = jobs_of(as_dict(wf.document))
         janitors = [job_id for job_id, job in jobs.items() if _runs_janitor(job)]
         if not janitors:
-            findings.append(Finding(
-                rule=RULE, path=wf.path,
-                message="the merge queue workflow does not end with the cache janitor, so GitHub picks "
-                "what to evict once the repository is over [cache].budget",
-                fix="add a final job that needs every other job, runs on `always()`, holds the "
-                f"`{JANITOR_GROUP}` group without cancelling, and runs `ci-lint cache janitor`",
-            ))
+            findings.append(
+                Finding(
+                    rule=RULE,
+                    path=wf.path,
+                    message="the merge queue workflow does not end with the cache janitor, so GitHub picks "
+                    "what to evict once the repository is over [cache].budget",
+                    fix="add a final job that needs every other job, runs on `always()`, holds the "
+                    f"`{JANITOR_GROUP}` group without cancelling, and runs `ci-lint cache janitor`",
+                )
+            )
             continue
         graph = {job_id: frozenset(_needs(job)) for job_id, job in jobs.items()}
         for job_id in janitors:
             for problem in _janitor_problems(job_id, jobs[job_id], graph):
-                findings.append(Finding(
-                    rule=RULE, path=wf.path, message=f"cache janitor job '{job_id}' {problem}",
-                    fix="make the janitor the merge queue run's final job: `needs:` every other job, "
-                    f"`if: always()`, `concurrency: {{group: {JANITOR_GROUP}, cancel-in-progress: false}}`",
-                ))
+                findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=wf.path,
+                        message=f"cache janitor job '{job_id}' {problem}",
+                        fix="make the janitor the merge queue run's final job: `needs:` every other job, "
+                        f"`if: always()`, `concurrency: {{group: {JANITOR_GROUP}, cancel-in-progress: false}}`",
+                    )
+                )
     return findings

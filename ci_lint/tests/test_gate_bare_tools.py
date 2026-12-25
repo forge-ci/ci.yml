@@ -41,7 +41,9 @@ class BareRustTest(unittest.TestCase):
 
     def test_bosn_task_cmd(self) -> None:
         self._write("ci/gate.py", "")
-        self._write("bosn.toml", '[task.a]\ncmd = "cd /repo && soldr cargo fmt"\n[task.b]\ncmd = "cd /repo && cargo test"\n')
+        self._write(
+            "bosn.toml", '[task.a]\ncmd = "cd /repo && soldr cargo fmt"\n[task.b]\ncmd = "cd /repo && cargo test"\n'
+        )
         findings = check_no_bare_rust(self.tmp, GATE)
         self.assertEqual(len(findings), 1)
         self.assertIn("task 'b'", findings[0].message)
@@ -71,12 +73,14 @@ if __name__ == "__main__":
 class FalsePositiveTest(unittest.TestCase):
     def test_assignment_and_python_steps_are_not_commands(self) -> None:
         from ci_lint.gate_bare_tools import _bare, _python_findings
+
         self.assertIsNone(_bare(["cargo", "=", "tomllib.loads(x)"]))
         self.assertEqual(_bare(["cargo", "build"]), "cargo")
         self.assertEqual(_python_findings('cargo = tomllib.loads(text)\nprint(cargo["package"])\n', "wf.yml"), [])
 
     def test_separators_inside_quotes_are_not_commands(self) -> None:
         from ci_lint.gate_bare_tools import _shell_findings
+
         self.assertEqual(_shell_findings('echo "cargo | foo"\n', "wf.yml", "run"), [])
         self.assertEqual(_shell_findings("echo 'see `cargo build`; done'\n", "wf.yml", "run"), [])
         self.assertEqual(len(_shell_findings('echo "x" | cargo build\n', "wf.yml", "run")), 1)

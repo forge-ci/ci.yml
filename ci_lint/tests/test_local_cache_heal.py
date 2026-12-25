@@ -27,8 +27,7 @@ class LocalCacheHealTest(unittest.TestCase):
         self.calls = []
         self.status = 200
         self.raw = None
-        self.payload = {"schema_version": 1, "key": "old-key", "deleted_count": 1,
-                        "reclaimed_archive_bytes": 80}
+        self.payload = {"schema_version": 1, "key": "old-key", "deleted_count": 1, "reclaimed_archive_bytes": 80}
         owner = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -53,10 +52,18 @@ class LocalCacheHealTest(unittest.TestCase):
         self.endpoint = f"http://127.0.0.1:{self.server.server_port}/" + "a" * 32 + "/"
 
     def invoke(self, *args, endpoint=None, act="true"):
-        env = {"ACT": act, "ACTIONS_CACHE_URL": self.endpoint if endpoint is None else endpoint,
-               "GITHUB_TOKEN": "must-not-reach-local-server", "GITHUB_REPOSITORY": "owner/repo"}
+        env = {
+            "ACT": act,
+            "ACTIONS_CACHE_URL": self.endpoint if endpoint is None else endpoint,
+            "GITHUB_TOKEN": "must-not-reach-local-server",
+            "GITHUB_REPOSITORY": "owner/repo",
+        }
         out, err = io.StringIO(), io.StringIO()
-        with patch.dict("os.environ", env, clear=True), contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+        with (
+            patch.dict("os.environ", env, clear=True),
+            contextlib.redirect_stdout(out),
+            contextlib.redirect_stderr(err),
+        ):
             code = main(["cache", "heal", "--key", "old-key", "--json", *args])
         return CommandResult(code, out.getvalue(), err.getvalue())
 
@@ -72,8 +79,12 @@ class LocalCacheHealTest(unittest.TestCase):
 
     def test_local_failures_never_fall_back_to_github_or_follow_redirects(self):
         with patch("ci_lint.cli.default_delete") as remote:
-            for endpoint in ("", "https://github.com/" + "a" * 32, "http://127.0.0.1/unsafe",
-                             self.endpoint + "?unexpected=query"):
+            for endpoint in (
+                "",
+                "https://github.com/" + "a" * 32,
+                "http://127.0.0.1/unsafe",
+                self.endpoint + "?unexpected=query",
+            ):
                 result = self.invoke(endpoint=endpoint)
                 self.assertEqual(result.code, 1)
             self.assertEqual(self.calls, [])
@@ -95,8 +106,14 @@ class LocalCacheHealTest(unittest.TestCase):
         self.assertEqual(self.calls, [])
 
     def test_response_must_prove_exact_key_and_bounded_counts(self):
-        for field, value in (("schema_version", 2), ("key", "another-key"), ("deleted_count", -1),
-                             ("deleted_count", True), ("deleted_count", 0), ("reclaimed_archive_bytes", -1)):
+        for field, value in (
+            ("schema_version", 2),
+            ("key", "another-key"),
+            ("deleted_count", -1),
+            ("deleted_count", True),
+            ("deleted_count", 0),
+            ("reclaimed_archive_bytes", -1),
+        ):
             with self.subTest(field=field, value=value):
                 saved = self.payload[field]
                 self.payload[field] = value
@@ -109,7 +126,9 @@ class LocalCacheHealTest(unittest.TestCase):
             result = self.invoke(act="false")
             self.assertEqual(result.code, 0, result.error)
             remote.assert_called_once()
-            self.assertTrue(remote.call_args.args[0].startswith("https://api.github.com/repos/owner/repo/actions/caches?"))
+            self.assertTrue(
+                remote.call_args.args[0].startswith("https://api.github.com/repos/owner/repo/actions/caches?")
+            )
         self.assertEqual(self.calls, [])
 
     def test_absent_exact_key_reports_zero_actual_reclamation(self):
@@ -120,8 +139,11 @@ class LocalCacheHealTest(unittest.TestCase):
         self.assertEqual(json.loads(result.output)["deleted_count"], 0)
 
     def test_duplicate_fields_and_oversized_documents_are_rejected(self):
-        for raw in (b'{"schema_version":1,"key":"old-key","deleted_count":1,"deleted_count":0,"reclaimed_archive_bytes":0}',
-                    b" " * 65_537, b"not JSON"):
+        for raw in (
+            b'{"schema_version":1,"key":"old-key","deleted_count":1,"deleted_count":0,"reclaimed_archive_bytes":0}',
+            b" " * 65_537,
+            b"not JSON",
+        ):
             self.raw = raw
             result = self.invoke()
             self.assertEqual(result.code, 1)

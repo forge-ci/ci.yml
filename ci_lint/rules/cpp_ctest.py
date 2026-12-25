@@ -145,8 +145,10 @@ def _test_presets(repo_root: Path) -> list[TestPreset]:
             execution = raw.get("execution")
             jobs = execution.get("jobs") if isinstance(execution, dict) else None
             inherits = raw.get("inherits")
-            parents = (inherits,) if isinstance(inherits, str) else tuple(
-                str(x) for x in (inherits if isinstance(inherits, list) else [])
+            parents = (
+                (inherits,)
+                if isinstance(inherits, str)
+                else tuple(str(x) for x in (inherits if isinstance(inherits, list) else []))
             )
             out.append(TestPreset(str(raw.get("name")), jobs if isinstance(jobs, int) else None, parents))
     return out
@@ -270,21 +272,36 @@ def _verdict(site: CtestSite, repo_root: Path) -> Finding | None:
     where = f"{site.loc}: 'ctest'"
     if parsed.level is not None:
         if parsed.level == 1:
-            return Finding(rule=RULE, path=site.path, line=site.line,
-                           message=f"{where} pins the parallel level to 1, so the suite runs serially", fix=_FIX)
+            return Finding(
+                rule=RULE,
+                path=site.path,
+                line=site.line,
+                message=f"{where} pins the parallel level to 1, so the suite runs serially",
+                fix=_FIX,
+            )
         return None
     if site.env_level is not None:
         if site.env_level == "1":
-            return Finding(rule=RULE, path=site.path, line=site.line,
-                           message=f"{where} runs with {ENV_VAR}=1, so the suite runs serially", fix=_FIX)
+            return Finding(
+                rule=RULE,
+                path=site.path,
+                line=site.line,
+                message=f"{where} runs with {ENV_VAR}=1, so the suite runs serially",
+                fix=_FIX,
+            )
         return None
     if parsed.preset is not None:
         jobs = preset_jobs(repo_root, parsed.preset)
         if not jobs.found:
-            return Finding(rule=RULE, path=site.path, line=site.line, status=Status.NEEDS_REVIEW,
-                           message=f"{where} uses test preset '{parsed.preset}', which is not in "
-                           "CMakePresets.json/CMakeUserPresets.json; cannot confirm its execution.jobs",
-                           fix=_FIX)
+            return Finding(
+                rule=RULE,
+                path=site.path,
+                line=site.line,
+                status=Status.NEEDS_REVIEW,
+                message=f"{where} uses test preset '{parsed.preset}', which is not in "
+                "CMakePresets.json/CMakeUserPresets.json; cannot confirm its execution.jobs",
+                fix=_FIX,
+            )
         if jobs.jobs is not None and jobs.jobs > 1:
             return None
     return Finding(
@@ -324,8 +341,14 @@ def check_cpp_001(repo_root: Path, *, extra_scripts: tuple[str, ...] = ()) -> li
             if args is None:
                 continue
             literal = True
-            site = CtestSite(args, "set" if env_mentioned else None, rel, call.line,
-                             f"line {call.line}", source_line(script, call.line))
+            site = CtestSite(
+                args,
+                "set" if env_mentioned else None,
+                rel,
+                call.line,
+                f"line {call.line}",
+                source_line(script, call.line),
+            )
             finding = _verdict(site, repo_root)
             if finding is not None:
                 findings.append(finding)

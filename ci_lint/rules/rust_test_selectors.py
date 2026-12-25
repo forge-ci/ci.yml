@@ -22,9 +22,8 @@ A same-line `# ci-lint: allow RUST-015 <reason>` excuses one line.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.finding import Finding
@@ -41,14 +40,50 @@ SELECTOR_FLAGS: frozenset[str] = frozenset(
 # Options (cargo test + cargo nextest run) whose value is the next token.
 VALUE_OPTIONS: frozenset[str] = frozenset(
     {
-        "-p", "--package", "--exclude", "--features", "-F", "--target", "--target-dir",
-        "--manifest-path", "-j", "--jobs", "--profile", "-P", "--cargo-profile", "--color",
-        "--message-format", "--config", "-Z", "--bin", "--test", "--example", "--bench",
-        "-E", "--filter-expr", "--filterset", "--partition", "--retries", "--test-threads",
-        "--run-ignored", "--archive-file", "--archive-format", "--workspace-remap",
-        "--tool-config-file", "--cargo-metadata", "--binaries-metadata", "--target-dir-remap",
-        "--build-jobs", "--max-fail", "--failure-output", "--success-output", "--status-level",
-        "--final-status-level", "--hide-progress-bar", "--timings", "--lockfile-path",
+        "-p",
+        "--package",
+        "--exclude",
+        "--features",
+        "-F",
+        "--target",
+        "--target-dir",
+        "--manifest-path",
+        "-j",
+        "--jobs",
+        "--profile",
+        "-P",
+        "--cargo-profile",
+        "--color",
+        "--message-format",
+        "--config",
+        "-Z",
+        "--bin",
+        "--test",
+        "--example",
+        "--bench",
+        "-E",
+        "--filter-expr",
+        "--filterset",
+        "--partition",
+        "--retries",
+        "--test-threads",
+        "--run-ignored",
+        "--archive-file",
+        "--archive-format",
+        "--workspace-remap",
+        "--tool-config-file",
+        "--cargo-metadata",
+        "--binaries-metadata",
+        "--target-dir-remap",
+        "--build-jobs",
+        "--max-fail",
+        "--failure-output",
+        "--success-output",
+        "--status-level",
+        "--final-status-level",
+        "--hide-progress-bar",
+        "--timings",
+        "--lockfile-path",
     }
 )
 

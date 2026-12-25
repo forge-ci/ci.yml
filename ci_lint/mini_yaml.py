@@ -217,7 +217,9 @@ class _Parser:
             self.pos += 1
             item = line.text[1:].strip()
             if _split_key(item, line.number) is not None and not item.startswith(("{", "[", "'", '"')):
-                raise MiniYamlError(line.number, "mappings inside block sequences are not supported; use a flow mapping")
+                raise MiniYamlError(
+                    line.number, "mappings inside block sequences are not supported; use a flow mapping"
+                )
             out.append(_scalar(item, line.number))
         return out
 

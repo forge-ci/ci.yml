@@ -56,7 +56,7 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         via="setup-soldr:cook",
         prefix="cook-base-v4-",
         legacy_prefixes=("cook-base-v3-", "cook-base-v2-"),
-        source="setup-soldr src/lib/cook-cache.ts:266 -- COOK_BASE_KEY_PREFIX = \"cook-base-v4\"",
+        source='setup-soldr src/lib/cook-cache.ts:266 -- COOK_BASE_KEY_PREFIX = "cook-base-v4"',
         note="v4 is current in setup-soldr (setup-soldr#625 bumped v2->v3->v4); v3 and v2 are "
         "retained in legacy_prefixes so live entries across pinned versions classify cleanly "
         "(fixes #520).",
@@ -65,7 +65,7 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         via="setup-soldr:cook-delta",
         prefix="cook-delta-v3-",
         legacy_prefixes=("cook-delta-v2-",),
-        source="setup-soldr src/lib/cook-cache.ts:267 -- COOK_DELTA_KEY_PREFIX = \"cook-delta-v3\"",
+        source='setup-soldr src/lib/cook-cache.ts:267 -- COOK_DELTA_KEY_PREFIX = "cook-delta-v3"',
         note="retired fleet-wide (setup-soldr#533, issue #6 D14); declared here only so a "
         "[cache].retired entry naming it resolves to a real prefix for the live audit.",
     ),
@@ -106,7 +106,7 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         via="setup-soldr:dylint",
         prefix="setup-soldr-dylint-v2-",
         source="setup-soldr src/lib/resolve-setup.ts:1185-1186 -- "
-        "dylintCacheSchema = dylintModeEnabled ? \"v2\" : \"v1\"; dylintCacheKey",
+        'dylintCacheSchema = dylintModeEnabled ? "v2" : "v1"; dylintCacheKey',
         note="one cache entry covers the dylint tool/driver/foundation together (a single hash "
         "over all three -- resolve-setup.ts:~1155-1183); v1 when dylintModeEnabled is false.",
     ),
@@ -125,15 +125,15 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         via="setup-soldr:verdict",
         prefix="soldr-verdict-v1-",
         legacy_prefixes=("soldr-verdict-manifest-v1-",),
-        source="setup-soldr src/lib/verdict-cache.ts:28-29 -- VERDICT_PREFIX = \"soldr-verdict-v1-\", "
-        "MANIFEST_PREFIX = \"soldr-verdict-manifest-v1-\"",
+        source='setup-soldr src/lib/verdict-cache.ts:28-29 -- VERDICT_PREFIX = "soldr-verdict-v1-", '
+        'MANIFEST_PREFIX = "soldr-verdict-manifest-v1-"',
         note="soldr's verdict ledger remote tier (setup-soldr#593/#594, soldr#3894); content-addressed "
         "per-crate verdict records and per-run verdict manifests.",
     ),
     FamilyShape(
         via="setup-soldr:soldr-mini",
         prefix="soldr-mini-v2-",
-        source="setup-soldr src/lib/soldr-mini-cache.ts:85 -- MINI_KEY_PREFIX = \"soldr-mini-v2\"",
+        source='setup-soldr src/lib/soldr-mini-cache.ts:85 -- MINI_KEY_PREFIX = "soldr-mini-v2"',
     ),
     FamilyShape(
         via="setup-soldr:solo-toolchain",
@@ -165,7 +165,7 @@ EXTERNAL_FAMILY_SHAPES: tuple[FamilyShape, ...] = (
         "rust-cmd showed 6+ distinct entries across its 6 declared platforms on 2026-09-29; noted "
         "as an open question for a future round rather than changed here (the amendment says "
         "'keep max/per'). setup-uv v6 (e.g. d0d8abe699bfb85fec6de9f7adb5ae17292296ff) still "
-        "writes CACHE_VERSION = \"1\" keys (src/cache/restore-cache.ts:18,65 at that SHA: "
+        'writes CACHE_VERSION = "1" keys (src/cache/restore-cache.ts:18,65 at that SHA: '
         "`setup-uv-1-${arch}-${platform}-${pythonVersion}${pruned}${hash}${suffix}`), so "
         "`setup-uv-1-` is accepted as a legacy generation of the same family (ci.yml#87).",
     ),

@@ -24,12 +24,11 @@ restore flag in the summary is setup-soldr work, not checked by ci-lint.
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.tools import UsesStep, WorkflowJob, _iter_workflow_jobs
 from ci_lint.workflow_scan import as_dict, as_list, load, load_composite_actions, steps_of

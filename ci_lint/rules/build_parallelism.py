@@ -33,9 +33,7 @@ PINNED_VARS: frozenset[str] = frozenset({"CARGO_BUILD_JOBS", "SOLDR_JOBS"})
 # A YAML mapping entry setting one of the pinned vars, e.g.:
 #   CARGO_BUILD_JOBS: "1"
 #   - SOLDR_JOBS: 4          (rare, but tolerate a leading "- ")
-_ENV_KEY_RE = re.compile(
-    r'^\s*(?:-\s+)?["\']?(CARGO_BUILD_JOBS|SOLDR_JOBS)["\']?\s*:\s*\S'
-)
+_ENV_KEY_RE = re.compile(r'^\s*(?:-\s+)?["\']?(CARGO_BUILD_JOBS|SOLDR_JOBS)["\']?\s*:\s*\S')
 
 # A shell-style assignment inside a `run:` block, e.g.:
 #   export CARGO_BUILD_JOBS=1
@@ -45,9 +43,7 @@ _EXPORT_RE = re.compile(r"\b(?:export\s+)?(CARGO_BUILD_JOBS|SOLDR_JOBS)\s*=\s*\S
 # `-j`/`--jobs` on a cargo/soldr command line, anywhere left of the comment
 # marker on the line: `cargo build -j 2`, `soldr cargo test -j2`,
 # `cargo build --jobs=4`.
-_JOBS_FLAG_RE = re.compile(
-    r"\b(cargo|soldr)\b[^\n]*\s(-j\s*\d+|-j\d+|--jobs[= ]\d+)"
-)
+_JOBS_FLAG_RE = re.compile(r"\b(cargo|soldr)\b[^\n]*\s(-j\s*\d+|-j\d+|--jobs[= ]\d+)")
 
 _ALLOW_RE = re.compile(r"ci-lint:\s*allow\s+GEN-012\s+\S")
 

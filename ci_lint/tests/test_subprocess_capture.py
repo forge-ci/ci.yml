@@ -91,7 +91,9 @@ class RatchetTest(unittest.TestCase):
             self.skipTest("git not on PATH")
         self.tmp = Path(tempfile.mkdtemp())
         subprocess.run(["git", "init", "-q", str(self.tmp)], check=True)  # inherits stdout; no capture
-        (self.tmp / "a.py").write_text("import subprocess\nsubprocess.run(['x'], capture_output=True)\n", encoding="utf-8")
+        (self.tmp / "a.py").write_text(
+            "import subprocess\nsubprocess.run(['x'], capture_output=True)\n", encoding="utf-8"
+        )
         subprocess.run(["git", "-C", str(self.tmp), "add", "a.py"], check=True)
 
     def tearDown(self) -> None:

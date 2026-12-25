@@ -142,16 +142,8 @@ def _run_blocks(document: object) -> tuple[RunBlock, ...]:
 
 def check_cache_033(repo_root: Path) -> list[Finding]:
     findings: list[Finding] = []
-    docs = [
-        (wf.document, wf.path)
-        for wf in load_workflows(repo_root)
-        if wf.status == LoadStatus.OK
-    ]
-    docs += [
-        (act.document, act.path)
-        for act in load_composite_actions(repo_root)
-        if act.status == LoadStatus.OK
-    ]
+    docs = [(wf.document, wf.path) for wf in load_workflows(repo_root) if wf.status == LoadStatus.OK]
+    docs += [(act.document, act.path) for act in load_composite_actions(repo_root) if act.status == LoadStatus.OK]
     for document, path in docs:
         for block in _run_blocks(document):
             findings.extend(_shell_findings(block.run, path, block.where))

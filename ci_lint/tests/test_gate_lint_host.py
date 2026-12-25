@@ -36,10 +36,23 @@ class LintLikeTest(unittest.TestCase):
             self.assertFalse(lint_like(name), name)
 
     def test_lint_commands(self) -> None:
-        for cmd in ("cargo clippy --all-targets", "soldr cargo clippy -- -D warnings", "cargo +nightly fmt --check",
-                    "cargo dylint --all", "soldr lint --check", "cd /w && cargo-clippy", "soldr dylint --all"):
+        for cmd in (
+            "cargo clippy --all-targets",
+            "soldr cargo clippy -- -D warnings",
+            "cargo +nightly fmt --check",
+            "cargo dylint --all",
+            "soldr lint --check",
+            "cd /w && cargo-clippy",
+            "soldr dylint --all",
+        ):
             self.assertTrue(runs_lint_command(cmd), cmd)
-        for cmd in ("cargo test", "soldr cargo nextest run", "soldr linter", "bosn run --task test", "soldr dylint prepare"):
+        for cmd in (
+            "cargo test",
+            "soldr cargo nextest run",
+            "soldr linter",
+            "bosn run --task test",
+            "soldr dylint prepare",
+        ):
             self.assertFalse(runs_lint_command(cmd), cmd)
 
 
@@ -66,12 +79,17 @@ class Gate016Test(unittest.TestCase):
             _lane("unit", (*BOSN_RUN, "--job", "test-linux-x64-unit"), ("bosn", "docker")),
         )
         msgs = [f.message for f in check_gate_016(self.tmp, (), lanes)]
-        self.assertEqual(msgs, [
-            "lane 'dylint' runs lint job 'dylint' through `bosn ci run`",
-            "lane 'clippy' runs lint job 'lint-linux-x64' through `bosn ci run`",
-            "lane 'other' runs lint job 'fmt' through `bosn ci run`",
-        ])
-        self.assertTrue(all(f.rule == "GATE-016" and "soldr lint" in f.fix for f in check_gate_016(self.tmp, (), lanes)))
+        self.assertEqual(
+            msgs,
+            [
+                "lane 'dylint' runs lint job 'dylint' through `bosn ci run`",
+                "lane 'clippy' runs lint job 'lint-linux-x64' through `bosn ci run`",
+                "lane 'other' runs lint job 'fmt' through `bosn ci run`",
+            ],
+        )
+        self.assertTrue(
+            all(f.rule == "GATE-016" and "soldr lint" in f.fix for f in check_gate_016(self.tmp, (), lanes))
+        )
 
     def test_gate_argv_job(self) -> None:
         found = check_gate_016(self.tmp, (*BOSN_RUN, "--job", "lint"))
@@ -89,14 +107,19 @@ class Gate016Test(unittest.TestCase):
             _lane("tests", (*script, "tests"), ("bosn",)),
         )
         found = check_gate_016(self.tmp, (), lanes)
-        self.assertEqual([f.message for f in found if f.status == Status.VIOLATION], [
-            "lint lane 'dylint' declares 'bosn' in tools",
-            "lint lane 'quick' declares 'bosn' in tools",
-        ])
+        self.assertEqual(
+            [f.message for f in found if f.status == Status.VIOLATION],
+            [
+                "lint lane 'dylint' declares 'bosn' in tools",
+                "lint lane 'quick' declares 'bosn' in tools",
+            ],
+        )
         # `check`/`tests` wrap bosn in a script this fixture does not have:
         # their replay targets are unreadable, so they are needs_review.
-        self.assertEqual([f.message.split(" declares")[0] for f in found if f.status == Status.NEEDS_REVIEW],
-                         ["lane 'check'", "lane 'tests'"])
+        self.assertEqual(
+            [f.message.split(" declares")[0] for f in found if f.status == Status.NEEDS_REVIEW],
+            ["lane 'check'", "lane 'tests'"],
+        )
 
     def test_lint_lane_run_invokes_bosn(self) -> None:
         lanes = (
@@ -105,10 +128,13 @@ class Gate016Test(unittest.TestCase):
             _lane("tests", ("bosn", "run", "--task", "test"), ("bosn",)),
         )
         msgs = [f.message for f in check_gate_016(self.tmp, (), lanes)]
-        self.assertEqual(msgs, [
-            "lint lane 'rust-lint' its run invokes bosn",
-            "lint lane 'x' declares 'bosn' in tools and its run invokes bosn",
-        ])
+        self.assertEqual(
+            msgs,
+            [
+                "lint lane 'rust-lint' its run invokes bosn",
+                "lint lane 'x' declares 'bosn' in tools and its run invokes bosn",
+            ],
+        )
 
     def test_host_soldr_lint_is_clean(self) -> None:
         lanes = (
@@ -119,20 +145,27 @@ class Gate016Test(unittest.TestCase):
         self.assertEqual(check_gate_016(self.tmp, ("python3", "-m", "ci_lint", "selftest"), lanes), [])
 
     def test_bosn_tasks(self) -> None:
-        self._write("bosn.toml", (
-            '[task.test]\ncmd = "soldr cargo nextest run"\n'
-            '[task.lint]\ncmd = "echo hi"\n'
-            '[task."rust-checks"]\ncmd = "soldr cargo clippy --all-targets -- -D warnings"\n'
-            '[task.all]\ncmd = ["sh", "-c", "soldr lint --check"]\n'
-            '[task.build]\ncmd = "soldr cargo build --release"\n'
-            '[task.migration-lint-test]\ncmd = "pytest tests/test_lint.py"\n'
-            '[task.dylint-ui]\ncmd = "cd dylints/x && soldr cargo test"\n'
-            '[task.snapshot-test]\ncmd = "soldr cargo test && soldr cargo clippy -p a"\n'
-        ))
+        self._write(
+            "bosn.toml",
+            (
+                '[task.test]\ncmd = "soldr cargo nextest run"\n'
+                '[task.lint]\ncmd = "echo hi"\n'
+                '[task."rust-checks"]\ncmd = "soldr cargo clippy --all-targets -- -D warnings"\n'
+                '[task.all]\ncmd = ["sh", "-c", "soldr lint --check"]\n'
+                '[task.build]\ncmd = "soldr cargo build --release"\n'
+                '[task.migration-lint-test]\ncmd = "pytest tests/test_lint.py"\n'
+                '[task.dylint-ui]\ncmd = "cd dylints/x && soldr cargo test"\n'
+                '[task.snapshot-test]\ncmd = "soldr cargo test && soldr cargo clippy -p a"\n'
+            ),
+        )
         found = check_gate_016(self.tmp)
-        self.assertEqual([(f.path, f.line) for f in found], [("bosn.toml", 3), ("bosn.toml", 5), ("bosn.toml", 7), ("bosn.toml", 15)])
+        self.assertEqual(
+            [(f.path, f.line) for f in found], [("bosn.toml", 3), ("bosn.toml", 5), ("bosn.toml", 7), ("bosn.toml", 15)]
+        )
         self.assertIn("task 'lint' runs lint in a bosn container (its name is lint-like)", found[0].message)
-        self.assertIn("task 'rust-checks' runs lint in a bosn container (its cmd runs lint: `soldr cargo clippy", found[1].message)
+        self.assertIn(
+            "task 'rust-checks' runs lint in a bosn container (its cmd runs lint: `soldr cargo clippy", found[1].message
+        )
 
     def test_unparseable_bosn_toml_is_ignored(self) -> None:
         self._write("bosn.toml", "[task.lint\n")
@@ -218,18 +251,37 @@ jobs:
 
 class LintCommandTest(unittest.TestCase):
     def test_step_lint_commands(self) -> None:
-        for run in ("./ci.py fmt", "python ci.py clippy --all", "uv run ruff check .", "uvx ruff format --check",
-                    "python3 -m pylint src", "pyright", "npx eslint .", "clang-tidy -p build a.cc",
-                    "set -e\nsoldr lint --check", "cargo \\\n  clippy --all-targets",
-                    ".venv/bin/python -m ci.lint --static-only",
-                    # zackees/running-process preflight: a wrapper module passes `--module ci.lint` through
-                    "uv run --no-sync --module ci.run_logged --log lint.log --module ci.lint",
-                    "uv run --module=ci.lint", "python -m ci.run_logged -- -m ci.lint"):
+        for run in (
+            "./ci.py fmt",
+            "python ci.py clippy --all",
+            "uv run ruff check .",
+            "uvx ruff format --check",
+            "python3 -m pylint src",
+            "pyright",
+            "npx eslint .",
+            "clang-tidy -p build a.cc",
+            "set -e\nsoldr lint --check",
+            "cargo \\\n  clippy --all-targets",
+            ".venv/bin/python -m ci.lint --static-only",
+            # zackees/running-process preflight: a wrapper module passes `--module ci.lint` through
+            "uv run --no-sync --module ci.run_logged --log lint.log --module ci.lint",
+            "uv run --module=ci.lint",
+            "python -m ci.run_logged -- -m ci.lint",
+        ):
             self.assertIsNotNone(lint_command_in(run), run)
-        for run in ("pip install ruff pylint", "uv run --with ruff==1 pytest", "./ci.py test", "python3 -m ci_lint precheck",
-                    "python3 ci/fast.py rust-test", "# ruff check", "npm install eslint",
-                    "python -P -m ci_lint cache janitor --repo .", "uv run --module ci.run_logged --module ci_lint precheck",
-                    "uv run --module=ci-lint", "python -m ci.run_logged -- -m pytest"):
+        for run in (
+            "pip install ruff pylint",
+            "uv run --with ruff==1 pytest",
+            "./ci.py test",
+            "python3 -m ci_lint precheck",
+            "python3 ci/fast.py rust-test",
+            "# ruff check",
+            "npm install eslint",
+            "python -P -m ci_lint cache janitor --repo .",
+            "uv run --module ci.run_logged --module ci_lint precheck",
+            "uv run --module=ci-lint",
+            "python -m ci.run_logged -- -m pytest",
+        ):
             self.assertIsNone(lint_command_in(run), run)
 
 
@@ -248,8 +300,10 @@ class Gate016ReplayTest(unittest.TestCase):
         """`--job fast` is not lint-named, but the job runs `./ci.py fmt`
         behind an ACT `if:` -- the guard does not exempt it."""
 
-        lanes = (_lane("fast", (*BOSN_RUN, "--workflow", ".github/workflows/ci.yml", "--job", "fast"), ("bosn",)),
-                 _lane("unit", (*BOSN_RUN, "--job", "unit"), ("bosn",)))
+        lanes = (
+            _lane("fast", (*BOSN_RUN, "--workflow", ".github/workflows/ci.yml", "--job", "fast"), ("bosn",)),
+            _lane("unit", (*BOSN_RUN, "--job", "unit"), ("bosn",)),
+        )
         found = check_gate_016(self.tmp, (), lanes)
         self.assertEqual([(f.path, f.line) for f in found], [(".github/workflows/ci.yml", 18)])
         self.assertIn("job 'fast' runs lint (`./ci.py fmt`)", found[0].message)
@@ -260,8 +314,13 @@ class Gate016ReplayTest(unittest.TestCase):
         named only by `[[gate.replay.jobs]] source-job`."""
 
         lanes = (_lane("fast", ("uv", "run", "python", "ci/local_gate.py", "--lane", "fast"), ("bosn", "docker")),)
-        found = check_gate_016(self.tmp, ("uv", "run", "python", "ci/local_gate.py"), lanes,
-                               ("ci.yml:verify", "ci.yml:fast", ".github/workflows/ci.yml:fast"), ("fast",))
+        found = check_gate_016(
+            self.tmp,
+            ("uv", "run", "python", "ci/local_gate.py"),
+            lanes,
+            ("ci.yml:verify", "ci.yml:fast", ".github/workflows/ci.yml:fast"),
+            ("fast",),
+        )
         self.assertEqual(len(found), 1)
         self.assertIn("[gate.replay] ci.yml:fast", found[0].message)
 
@@ -270,8 +329,10 @@ class Gate016ReplayTest(unittest.TestCase):
         every job is replayed, and `precheck`'s callee runs ruff."""
 
         found = check_gate_016(self.tmp, (*BOSN_RUN,))
-        self.assertEqual(sorted((f.path, f.line) for f in found),
-                         [(".github/workflows/ci-pre.yml", 8), (".github/workflows/ci.yml", 18)])
+        self.assertEqual(
+            sorted((f.path, f.line) for f in found),
+            [(".github/workflows/ci-pre.yml", 8), (".github/workflows/ci.yml", 18)],
+        )
         self.assertTrue(all("by the gate" in f.message for f in found))
 
     def test_default_workflow_and_unknown_job(self) -> None:
@@ -285,7 +346,9 @@ class Gate016ReplayTest(unittest.TestCase):
     def _cli_gate016(self, extra_toml: str) -> list[str]:
         (self.tmp / "local-gate.toml").write_text(
             '[gate]\nmode = "shadow"\nrun = ["bosn", "ci", "run", "--workspace", ".", "--trigger", "pr", "--wait"]\n'
-            + extra_toml, encoding="utf-8")
+            + extra_toml,
+            encoding="utf-8",
+        )
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
             main(["local-gate", "lint", "--repo", str(self.tmp)])
@@ -298,8 +361,10 @@ class Gate016ReplayTest(unittest.TestCase):
         jobs are inspected. `unit` runs no lint; `fast` does."""
 
         base = '["bosn", "ci", "run", "--workspace", ".", "--trigger", "pr", "--wait", "--job", '
-        clean = self._cli_gate016(f'[gate.lanes.unit]\nrun = {base}"unit"]\ntools = ["bosn"]\n'
-                                  '[gate.lanes.lint]\nrun = ["soldr", "lint", "--check"]\ntools = ["soldr"]\n')
+        clean = self._cli_gate016(
+            f'[gate.lanes.unit]\nrun = {base}"unit"]\ntools = ["bosn"]\n'
+            '[gate.lanes.lint]\nrun = ["soldr", "lint", "--check"]\ntools = ["soldr"]\n'
+        )
         self.assertEqual(clean, [])
         dirty = self._cli_gate016(f'[gate.lanes.fast]\nrun = {base}"fast"]\ntools = ["bosn"]\n')
         self.assertEqual(len(dirty), 1)
@@ -312,15 +377,22 @@ class Gate016ReplayTest(unittest.TestCase):
         lint. The whole-gate command is flagged even though every lane is a
         host soldr lane."""
 
-        (self.tmp / ".github/workflows/ci.yml").write_text(CI_YML + (
-            "  dylint:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: python3 ci/dylint.py --shape multi-target\n"
-        ), encoding="utf-8")
+        (self.tmp / ".github/workflows/ci.yml").write_text(
+            CI_YML
+            + (
+                "  dylint:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: python3 ci/dylint.py --shape multi-target\n"
+            ),
+            encoding="utf-8",
+        )
         gate016 = self._cli_gate016(
             '[gate.full-run]\nreceipt = "lane-passes-v1"\nmin-misses = 2\n'
             '[gate.lanes.dylint]\nrun = ["soldr", "lint", "rust", "--check", "--cross-dylint"]\ntools = ["soldr"]\n'
-            '[gate.lanes.clippy]\nrun = ["soldr", "lint", "rust", "--check", "--host-only"]\ntools = ["soldr"]\n')
+            '[gate.lanes.clippy]\nrun = ["soldr", "lint", "rust", "--check", "--host-only"]\ntools = ["soldr"]\n'
+        )
         self.assertEqual(len(gate016), 3, gate016)
-        self.assertTrue(any("job 'dylint' is lint-named and is replayed through bosn by the gate" in g for g in gate016))
+        self.assertTrue(
+            any("job 'dylint' is lint-named and is replayed through bosn by the gate" in g for g in gate016)
+        )
         self.assertTrue(any("job 'fast' runs lint (`./ci.py fmt`)" in g for g in gate016))
 
     def test_lint_named_caller_of_a_reusable_workflow(self) -> None:
@@ -331,10 +403,14 @@ class Gate016ReplayTest(unittest.TestCase):
         (self.tmp / ".github/workflows/ci.yml").write_text(
             "on: [pull_request]\njobs:\n"
             "  lint-linux-x64:\n    uses: ./.github/workflows/_build-target.yml\n"
-            "  build-linux-x64:\n    uses: ./.github/workflows/_build-target.yml\n", encoding="utf-8")
+            "  build-linux-x64:\n    uses: ./.github/workflows/_build-target.yml\n",
+            encoding="utf-8",
+        )
         (self.tmp / ".github/workflows/_build-target.yml").write_text(
             "on: {workflow_call: {}}\njobs:\n  build:\n    runs-on: ubuntu-24.04\n"
-            "    steps:\n      - run: python3 ci/build_target.py\n", encoding="utf-8")
+            "    steps:\n      - run: python3 ci/build_target.py\n",
+            encoding="utf-8",
+        )
         found = check_gate_016(self.tmp, (*BOSN_RUN,))
         self.assertEqual([(f.path, f.line) for f in found], [(".github/workflows/ci.yml", 3)])
         self.assertIn("job 'lint-linux-x64' is lint-named", found[0].message)
@@ -349,19 +425,27 @@ class Gate016ReplayTest(unittest.TestCase):
         Clippy step was invisible from the lane argv. Targets come from argv
         tuples, `bosn_workflow=`/`bosn_job=` keywords and a local import."""
 
-        self._script("ci/local_gate.py", (
-            "from ci.gate_jobs import UNIT\n"
-            "CHECKS = [Check('fast', ('bosn', 'ci', 'run', '--workspace', '.', '--workflow',\n"
-            "                         '.github/workflows/ci.yml', '--job', 'fast', '--wait'), 'check',\n"
-            "                bosn_workflow='.github/workflows/ci.yml', bosn_job='fast')]\n"))
+        self._script(
+            "ci/local_gate.py",
+            (
+                "from ci.gate_jobs import UNIT\n"
+                "CHECKS = [Check('fast', ('bosn', 'ci', 'run', '--workspace', '.', '--workflow',\n"
+                "                         '.github/workflows/ci.yml', '--job', 'fast', '--wait'), 'check',\n"
+                "                bosn_workflow='.github/workflows/ci.yml', bosn_job='fast')]\n"
+            ),
+        )
         self._script("ci/gate_jobs.py", "UNIT = dict(bosn_workflow='.github/workflows/ci.yml', bosn_job='unit')\n")
         lane = _lane("check", ("uv", "run", "python", "ci/local_gate.py", "--lane", "check"), ("bosn",))
         found = check_gate_016(self.tmp, (), (lane,))
-        self.assertEqual([(f.path, f.line, f.status) for f in found], [(".github/workflows/ci.yml", 18, Status.VIOLATION)])
+        self.assertEqual(
+            [(f.path, f.line, f.status) for f in found], [(".github/workflows/ci.yml", 18, Status.VIOLATION)]
+        )
         self.assertIn("by ci/local_gate.py (bosn lanes: check)", found[0].message)
 
     def test_shell_script_and_python_module_lanes(self) -> None:
-        self._script("ci/gate.sh", "set -e\nbosn ci run --workspace . --workflow .github/workflows/ci.yml --job fast --wait\n")
+        self._script(
+            "ci/gate.sh", "set -e\nbosn ci run --workspace . --workflow .github/workflows/ci.yml --job fast --wait\n"
+        )
         found = check_gate_016(self.tmp, (), (_lane("q", ("bash", "ci/gate.sh"), ("bosn",)),))
         self.assertEqual(len(found), 1)
         self._script("ci/gate_mod.py", "ARGV = ['bosn', 'ci', 'run', '--job', 'unit']\n")
@@ -379,9 +463,13 @@ class Gate016ReplayTest(unittest.TestCase):
         """zackees/running-process: `WORKFLOW = "..."`, `SELECTED_JOB = "..."`
         and `["bosn", ..., "--workflow", WORKFLOW, "--job", SELECTED_JOB]`."""
 
-        self._script("ci/local_gate.py", (
-            'WORKFLOW = ".github/workflows/ci.yml"\nSELECTED_JOB: str = "fast"\n'
-            'def command():\n    return ["bosn", "ci", "run", "--workflow", WORKFLOW, "--job", SELECTED_JOB]\n'))
+        self._script(
+            "ci/local_gate.py",
+            (
+                'WORKFLOW = ".github/workflows/ci.yml"\nSELECTED_JOB: str = "fast"\n'
+                'def command():\n    return ["bosn", "ci", "run", "--workflow", WORKFLOW, "--job", SELECTED_JOB]\n'
+            ),
+        )
         found = check_gate_016(self.tmp, (), (_lane("q", ("python", "ci/local_gate.py"), ("bosn",)),))
         self.assertEqual([(f.path, f.status) for f in found], [(".github/workflows/ci.yml", Status.VIOLATION)])
 

@@ -129,8 +129,12 @@ def _alias_stmt(stmt: ast.stmt) -> _Alias | None:
     if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1 and isinstance(stmt.targets[0], ast.Name):
         if _type_like(stmt.value) or isinstance(stmt.value, ast.Name):
             return _Alias(stmt.targets[0].id, stmt.value)
-    elif (isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name) and stmt.value is not None
-          and _name(stmt.annotation) == "TypeAlias"):
+    elif (
+        isinstance(stmt, ast.AnnAssign)
+        and isinstance(stmt.target, ast.Name)
+        and stmt.value is not None
+        and _name(stmt.annotation) == "TypeAlias"
+    ):
         return _Alias(stmt.target.id, stmt.value)
     elif type(stmt).__name__ == "TypeAlias":  # `type Foo = ...` (3.12+)
         name = getattr(stmt, "name", None)
@@ -273,8 +277,7 @@ def scan_source(path: str, source: str, root: Path | None = None) -> list[Record
         tree = ast.parse(source)
     except SyntaxError:
         return []
-    ctx = _Ctx(_module_aliases(tree),
-               frozenset(_dataclass_names(tree) | _imported_dataclasses(tree, path, root)))
+    ctx = _Ctx(_module_aliases(tree), frozenset(_dataclass_names(tree) | _imported_dataclasses(tree, path, root)))
     out: list[RecordViolation] = []
     fields: set[int] = set()  # dataclass fields, already judged by the stricter field rule
     for node in ast.walk(tree):
@@ -285,8 +288,11 @@ def scan_source(path: str, source: str, root: Path | None = None) -> list[Record
             for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs, *(x for x in (a.vararg, a.kwarg) if x)):
                 if _offending(arg.annotation, lenient=True, ctx=ctx):
                     assert arg.annotation is not None
-                    out.append(RecordViolation(path, arg.lineno, f"parameter {node.name}({arg.arg})",
-                                               ast.unparse(arg.annotation)))
+                    out.append(
+                        RecordViolation(
+                            path, arg.lineno, f"parameter {node.name}({arg.arg})", ast.unparse(arg.annotation)
+                        )
+                    )
         elif isinstance(node, ast.ClassDef) and _is_dataclass(node):
             for item in node.body:
                 if isinstance(item, ast.AnnAssign) and _offending(item.annotation, ctx=ctx):
@@ -296,10 +302,14 @@ def scan_source(path: str, source: str, root: Path | None = None) -> list[Record
                         RecordViolation(path, item.lineno, f"field {node.name}.{target}", ast.unparse(item.annotation))
                     )
     for node in ast.walk(tree):
-        if (isinstance(node, ast.AnnAssign) and id(node) not in fields
-                and _offending(node.annotation, lenient=True, ctx=ctx)):
-            out.append(RecordViolation(path, node.lineno, f"variable {ast.unparse(node.target)}",
-                                       ast.unparse(node.annotation)))
+        if (
+            isinstance(node, ast.AnnAssign)
+            and id(node) not in fields
+            and _offending(node.annotation, lenient=True, ctx=ctx)
+        ):
+            out.append(
+                RecordViolation(path, node.lineno, f"variable {ast.unparse(node.target)}", ast.unparse(node.annotation))
+            )
     return sorted(out, key=lambda v: v.line)
 
 

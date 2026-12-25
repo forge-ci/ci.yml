@@ -73,8 +73,15 @@ class CachePayload007CmakeTest(unittest.TestCase):
     ccache/zccache object store is."""
 
     def test_classifies_cmake_build_trees(self) -> None:
-        tree = ["build", "build/", "build-linux/", "cmake-build-debug", "out/build/linux-ci",
-                "build/CMakeFiles/obs.dir/a.c.o", "build/CMakeCache.txt"]
+        tree = [
+            "build",
+            "build/",
+            "build-linux/",
+            "cmake-build-debug",
+            "out/build/linux-ci",
+            "build/CMakeFiles/obs.dir/a.c.o",
+            "build/CMakeCache.txt",
+        ]
         violations = classify_payload_paths(tree)
         self.assertEqual(tree, [v.path for v in violations])
         self.assertTrue(all(v.content_class == "CMake build tree" for v in violations))

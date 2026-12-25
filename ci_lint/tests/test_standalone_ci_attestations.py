@@ -233,9 +233,7 @@ class StandaloneAttestationTest(_StandaloneRepoMixin):
     def test_standalone_tampered_and_malformed_trailers_exit_one_and_never_skip(self) -> None:
         self._commit("feature", {"src/lib.rs": "pub fn f() -> u32 { 2 }\n"})
         tree = _git(self.repo, "rev-parse", "HEAD^{tree}")
-        good = make(
-            "rust/all/lint", tree=tree, parents=(self.base,), lane="rust", key="k", via="run", secs=3
-        ).trailer()
+        good = make("rust/all/lint", tree=tree, parents=(self.base,), lane="rust", key="k", via="run", secs=3).trailer()
         tampered = good.replace('"secs":3', '"secs":99')
 
         for label, bad_trailer in (
@@ -350,9 +348,15 @@ class StandaloneAttestationTest(_StandaloneRepoMixin):
         self.assertEqual(outputs["trust_reason"], "trusted")
         self.assertEqual(outputs["skip_lint"], "true")
         self.assertIn("trusted owner dev", out)
-        payload: dict[str, object] = {"pull_request": {
-            "head": {"sha": head, "repo": {"full_name": "o/r"}}, "base": {"sha": base, "repo": {"full_name": "o/r"}},
-            "author_association": "OWNER", "user": {"login": "dev"}, "labels": []}}
+        payload: dict[str, object] = {
+            "pull_request": {
+                "head": {"sha": head, "repo": {"full_name": "o/r"}},
+                "base": {"sha": base, "repo": {"full_name": "o/r"}},
+                "author_association": "OWNER",
+                "user": {"login": "dev"},
+                "labels": [],
+            }
+        }
         needs = {"verify": {"result": "success", "outputs": {"skip_lint": "true"}}, "lint": {"result": "skipped"}}
         jobs = verified_jobs(self.repo, "ci.yml", payload, event="pull_request", needs=needs)  # type: ignore[arg-type]
         self.assertEqual([job.job for job in jobs], ["lint"])
@@ -477,18 +481,12 @@ class HybridLocalGatePureCiAttestationTest(_StandaloneRepoMixin):
             'tools = ["git"]\n'
             "[gate.lanes.extra]\n"
             f'run = ["{py}", "gate.py", "--lane", "extra"]\n'
-            'tools = ["git"]\n'
-            + trust_block
+            'tools = ["git"]\n' + trust_block
         )
 
     @requires_yaml_tooling
     def test_local_gate_trust_accepts_pure_ci_attestation_without_local_gate_trailer(self) -> None:
-        trust = (
-            "[gate.trust]\n"
-            'mode = "enforce"\n'
-            'skip = ["ci.yml:lint"]\n'
-            "audit-rate = 0\n"
-        )
+        trust = '[gate.trust]\nmode = "enforce"\nskip = ["ci.yml:lint"]\naudit-rate = 0\n'
         base = self._commit("hybrid base", {"local-gate.toml": self._gate_toml(trust), "gate.py": "print('ok')\n"})
         self._commit("feature", {"src/lib.rs": "pub fn f() -> u32 { 4 }\n"})
         head = self._stamp_ci_attestation(want_audit_sample=None)
@@ -516,12 +514,7 @@ class HybridLocalGatePureCiAttestationTest(_StandaloneRepoMixin):
         self.assertEqual(decision.reason, "not-opted-in")
 
     def test_local_gate_only_trailer_missing_base_lane_still_fails_with_lanes_missing(self) -> None:
-        trust = (
-            "[gate.trust]\n"
-            'mode = "enforce"\n'
-            'skip = ["ci.yml:lint"]\n'
-            "audit-rate = 0\n"
-        )
+        trust = '[gate.trust]\nmode = "enforce"\nskip = ["ci.yml:lint"]\naudit-rate = 0\n'
         base = self._commit("hybrid base", {"local-gate.toml": self._gate_toml(trust), "gate.py": "print('ok')\n"})
         self._commit("feature", {"src/lib.rs": "pub fn f() -> u32 { 6 }\n"})
         tree = _git(self.repo, "rev-parse", "HEAD^{tree}")
@@ -554,13 +547,10 @@ class HybridLocalGatePureCiAttestationTest(_StandaloneRepoMixin):
         self.assertEqual([(d.job, d.skip) for d in decisions], [("ci.yml:lint", True)])
 
     def test_pr_head_deleting_local_gate_toml_still_obeys_base_policy(self) -> None:
-        trust = (
-            "[gate.trust]\n"
-            'mode = "enforce"\n'
-            'skip = ["ci.yml:lint"]\n'
-            "audit-rate = 0\n"
+        trust = '[gate.trust]\nmode = "enforce"\nskip = ["ci.yml:lint"]\naudit-rate = 0\n'
+        base = self._commit(
+            "base with local-gate", {"local-gate.toml": self._gate_toml(trust), "gate.py": "print('ok')\n"}
         )
-        base = self._commit("base with local-gate", {"local-gate.toml": self._gate_toml(trust), "gate.py": "print('ok')\n"})
         _git(self.repo, "rm", "-q", "local-gate.toml")
         self._commit("delete local-gate.toml", {})
         head = self._stamp_ci_attestation(want_audit_sample=None)

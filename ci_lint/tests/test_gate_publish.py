@@ -196,6 +196,7 @@ class GatePublishTest(TempRepoCase):
 
     def test_transport_timeout_reports_publication_uncertainty(self) -> None:
         import subprocess
+
         from ci_lint.proc import run_captured
 
         head = self.prepare()

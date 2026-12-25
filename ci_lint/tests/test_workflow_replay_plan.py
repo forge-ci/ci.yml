@@ -13,17 +13,32 @@ from ci_lint.workflow_replay_plan import build_plan
 
 class FullReplayPlanTest(unittest.TestCase):
     def setUp(self):
-        self.file = workflow(".github/workflows/ci.yml", {"jobs": {
-            "prepare": {"steps": [{"name": "Prepare", "run": "prepare"}]},
-            "lint": {"needs": "prepare", "steps": [{"name": "Lint", "run": "lint"}]},
-            "tests": {"needs": "prepare", "steps": [{"name": "Test", "run": "test"}]},
-        }})
-        self.config = ReplayConfig("owner/repo", self.file.path, "minimal", (
-            DeclaredReplayJob("ci.yml:prepare", ReplayJob("prepare", ()), ("lint", "tests"), True),
-            DeclaredReplayJob("ci.yml:lint", ReplayJob("lint", ()), ("lint",), True),
-            DeclaredReplayJob("ci.yml:tests", ReplayJob("tests", ()), ("tests",), True),
-        ), (ReplaySelection("lint", "lint", "pull_request", ()),
-            ReplaySelection("tests", "tests", "pull_request", ())), "stdout", True)
+        self.file = workflow(
+            ".github/workflows/ci.yml",
+            {
+                "jobs": {
+                    "prepare": {"steps": [{"name": "Prepare", "run": "prepare"}]},
+                    "lint": {"needs": "prepare", "steps": [{"name": "Lint", "run": "lint"}]},
+                    "tests": {"needs": "prepare", "steps": [{"name": "Test", "run": "test"}]},
+                }
+            },
+        )
+        self.config = ReplayConfig(
+            "owner/repo",
+            self.file.path,
+            "minimal",
+            (
+                DeclaredReplayJob("ci.yml:prepare", ReplayJob("prepare", ()), ("lint", "tests"), True),
+                DeclaredReplayJob("ci.yml:lint", ReplayJob("lint", ()), ("lint",), True),
+                DeclaredReplayJob("ci.yml:tests", ReplayJob("tests", ()), ("tests",), True),
+            ),
+            (
+                ReplaySelection("lint", "lint", "pull_request", ()),
+                ReplaySelection("tests", "tests", "pull_request", ()),
+            ),
+            "stdout",
+            True,
+        )
 
     def plan(self, config=None, lane=None):
         with patch("ci_lint.workflow_replay_plan.load_workflows", return_value=(self.file,)):
@@ -41,9 +56,11 @@ class FullReplayPlanTest(unittest.TestCase):
         self.assertEqual(narrow.lanes, ())
 
     def test_mixed_invocations_and_legacy_full_selection_refuse(self):
-        for selection in (replace(self.config.selections[1], event="workflow_dispatch"),
-                          replace(self.config.selections[1], inputs=(ReplayInput("tier", "test"),)),
-                          replace(self.config.selections[1], workflow=".github/workflows/other.yml")):
+        for selection in (
+            replace(self.config.selections[1], event="workflow_dispatch"),
+            replace(self.config.selections[1], inputs=(ReplayInput("tier", "test"),)),
+            replace(self.config.selections[1], workflow=".github/workflows/other.yml"),
+        ):
             with self.assertRaises(ValueError):
                 self.plan(replace(self.config, selections=(self.config.selections[0], selection)))
         with self.assertRaises(ValueError):

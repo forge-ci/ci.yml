@@ -115,9 +115,7 @@ class Gen037AuditTest(unittest.TestCase):
 
     def test_auto_merge_with_unreadable_branch_protection_is_needs_review_not_violation(self) -> None:
         reply, facts = _facts(True)
-        findings = check_gen_037(
-            REPO, reply, facts, SettingsReply(403, {}), SettingsReply(200, []), BRANCH
-        )
+        findings = check_gen_037(REPO, reply, facts, SettingsReply(403, {}), SettingsReply(200, []), BRANCH)
         self.assertEqual(len(findings), 1)
         self.assertEqual(findings[0].status, "needs_review")
 

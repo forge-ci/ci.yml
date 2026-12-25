@@ -106,7 +106,7 @@ class ToolFixtureTest(unittest.TestCase):
     def test_tool_003_no_install_project_is_accepted(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+            (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
             wf_dir = root / ".github" / "workflows"
             wf_dir.mkdir(parents=True)
             (wf_dir / "ci.yml").write_text(
@@ -128,8 +128,7 @@ class ToolFixtureTest(unittest.TestCase):
                 encoding="utf-8",
             )
             (ci_dir / "helper.py").write_text(
-                "#!/usr/bin/env -S uv run --no-install-project\n"
-                "print('ok')\n",
+                "#!/usr/bin/env -S uv run --no-install-project\nprint('ok')\n",
                 encoding="utf-8",
             )
             self.assertEqual([], check_tool_003(root))
@@ -137,16 +136,11 @@ class ToolFixtureTest(unittest.TestCase):
     def test_tool_003_fix_message_mentions_no_install_project(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "Cargo.toml").write_text('[workspace]\nmembers = []\n', encoding="utf-8")
+            (root / "Cargo.toml").write_text("[workspace]\nmembers = []\n", encoding="utf-8")
             wf_dir = root / ".github" / "workflows"
             wf_dir.mkdir(parents=True)
             (wf_dir / "ci.yml").write_text(
-                "on: [pull_request]\n"
-                "jobs:\n"
-                "  check:\n"
-                "    runs-on: ubuntu-24.04\n"
-                "    steps:\n"
-                "      - run: uv sync\n",
+                "on: [pull_request]\njobs:\n  check:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: uv sync\n",
                 encoding="utf-8",
             )
             findings = check_tool_003(root)
@@ -205,7 +199,6 @@ class ToolFixtureTest(unittest.TestCase):
         self.assertTrue(any(f.status == Status.NEEDS_REVIEW for f in findings), msg=findings)
         self.assertFalse(any(f.status == Status.VIOLATION for f in findings), msg=findings)
 
-
     def test_gen_004_accepts_the_plan_required_lint_job(self) -> None:
         """forge-ci/ghd#41, zackees/template-python-rust-cmd#82: the local
         gate replays jobs.fast under bosn, so Python lint moved to the
@@ -220,14 +213,18 @@ class ToolFixtureTest(unittest.TestCase):
             repo = Path(tmp)
             (repo / ".github" / "workflows").mkdir(parents=True)
             (repo / "ci.py").write_text("print(1)\n", encoding="utf-8")
-            lint = ("      - run: uv run --no-project ruff check --extend-select I .\n"
-                    "      - run: uv run --no-project ruff format --check .\n"
-                    "      - run: uv run --no-project basedpyright\n")
+            lint = (
+                "      - run: uv run --no-project ruff check --extend-select I .\n"
+                "      - run: uv run --no-project ruff format --check .\n"
+                "      - run: uv run --no-project basedpyright\n"
+            )
             for job in ("dylint", "py-lint"):
                 (repo / ".github" / "workflows" / "ci.yml").write_text(
                     "on: [pull_request]\njobs:\n  fast:\n    runs-on: ubuntu-24.04\n    steps:\n"
                     "      - run: python3 ci.py\n"
-                    f"  {job}:\n    runs-on: ubuntu-24.04\n    steps:\n{lint}", encoding="utf-8")
+                    f"  {job}:\n    runs-on: ubuntu-24.04\n    steps:\n{lint}",
+                    encoding="utf-8",
+                )
                 bare = dataclasses.replace(ci, lint_dylint=None, lint_job=None)
                 self.assertEqual([f.status for f in check_gen_004(repo, bare)], [Status.VIOLATION])
                 self.assertEqual([f.status for f in check_gen_004(repo)], [Status.VIOLATION])
@@ -235,8 +232,10 @@ class ToolFixtureTest(unittest.TestCase):
                 required = dataclasses.replace(ci, lint_dylint=dylint, lint_job=None if job == "dylint" else job)
                 if job == "dylint" and dylint is None:
                     from ci_lint.schema import DylintBudget, DylintConfig
+
                     required = dataclasses.replace(
-                        ci, lint_dylint=DylintConfig("all-platforms", "multi-target", DylintBudget("", "")))
+                        ci, lint_dylint=DylintConfig("all-platforms", "multi-target", DylintBudget("", ""))
+                    )
                 self.assertEqual(check_gen_004(repo, required), [], job)
 
 
@@ -265,8 +264,7 @@ class ToolUnitTest(unittest.TestCase):
             ci_dir = root / "ci"
             ci_dir.mkdir()
             (ci_dir / "build.py").write_text(
-                "import subprocess\n"
-                "subprocess.run(['cargo', 'build'])\n",
+                "import subprocess\nsubprocess.run(['cargo', 'build'])\n",
                 encoding="utf-8",
             )
             findings = check_tool_rules_python(root)

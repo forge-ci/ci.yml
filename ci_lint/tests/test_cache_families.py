@@ -8,14 +8,14 @@ import tempfile
 import unittest
 
 from ci_lint.cache.audit import classify
-from ci_lint.cache.github_cache import CacheEntry
-from ci_lint.schema import CiToml, load_ci_toml
 from ci_lint.cache.families import (
     ALLOWED_VIA_VALUES,
     resolve_prefix,
     resolve_prefixes,
     resolve_retired_prefix,
 )
+from ci_lint.cache.github_cache import CacheEntry
+from ci_lint.schema import CiToml, load_ci_toml
 
 
 class FamilyResolutionTest(unittest.TestCase):
@@ -60,7 +60,9 @@ class FamilyResolutionTest(unittest.TestCase):
         self.assertNotIn("bogus:family", ALLOWED_VIA_VALUES)
 
     def test_retired_prefix_matches_a_live_key_with_the_same_start(self) -> None:
-        self.assertTrue("solo-toolchain-v3-linux-x64-glibc-rustc1.95.0".startswith(resolve_retired_prefix("solo-toolchain")))
+        self.assertTrue(
+            "solo-toolchain-v3-linux-x64-glibc-rustc1.95.0".startswith(resolve_retired_prefix("solo-toolchain"))
+        )
         self.assertTrue("cook-delta-v2-linux-x64-whatever".startswith(resolve_retired_prefix("cook-delta-v2")))
         self.assertFalse("cook-delta-v3-linux-x64-whatever".startswith(resolve_retired_prefix("cook-delta-v2")))
 
@@ -81,12 +83,9 @@ class LiteralPrefixFamilyTest(unittest.TestCase):
     """
 
     def _toml(self, extra: str) -> CiToml:
-        text = (
-            pathlib.Path(__file__).resolve().parents[2]
-            / "examples" / "rust-pypi-app" / "ci.toml"
-        ).read_text(encoding="utf-8").replace(
-            "zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40
-        ) + extra
+        text = (pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml").read_text(
+            encoding="utf-8"
+        ).replace("zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40) + extra
         d = pathlib.Path(tempfile.mkdtemp())
         (d / "ci.toml").write_text(text, encoding="utf-8")
         _loaded = load_ci_toml(d)
@@ -99,23 +98,28 @@ class LiteralPrefixFamilyTest(unittest.TestCase):
         ci = self._toml('\n[cache.family.sccache]\nprefix = "sccache/"\nmax = "25MB"\n')
         entries = [
             CacheEntry(
-                id=1, ref="refs/heads/main",
+                id=1,
+                ref="refs/heads/main",
                 key="sccache/7/6/9/7691df0f6f0a1b347e8bfff30b5d5b49",
-                version="v", size_in_bytes=1024,
-                created_at="2026-10-01T00:00:00Z", last_accessed_at="2026-10-01T00:00:00Z",
+                version="v",
+                size_in_bytes=1024,
+                created_at="2026-10-01T00:00:00Z",
+                last_accessed_at="2026-10-01T00:00:00Z",
             )
         ]
         self.assertEqual(classify(ci, entries)[0].family_id, "sccache")
 
     def test_a_repository_owned_prefix_is_classifiable(self) -> None:
-        ci = self._toml(
-            '\n[cache.family.own]\nprefix = "zccache-Linux-X64-bench-"\nmax = "300MB"\n'
-        )
+        ci = self._toml('\n[cache.family.own]\nprefix = "zccache-Linux-X64-bench-"\nmax = "300MB"\n')
         entries = [
             CacheEntry(
-                id=1, ref="refs/heads/main",
-                key="zccache-Linux-X64-bench-abc123", version="v", size_in_bytes=1024,
-                created_at="2026-10-01T00:00:00Z", last_accessed_at="2026-10-01T00:00:00Z",
+                id=1,
+                ref="refs/heads/main",
+                key="zccache-Linux-X64-bench-abc123",
+                version="v",
+                size_in_bytes=1024,
+                created_at="2026-10-01T00:00:00Z",
+                last_accessed_at="2026-10-01T00:00:00Z",
             )
         ]
         self.assertEqual(classify(ci, entries)[0].family_id, "own")
@@ -128,10 +132,9 @@ class LiteralPrefixFamilyTest(unittest.TestCase):
         self.assertEqual(ci.cache.family["only"].via, "")
 
     def test_a_family_needing_both_via_and_prefix_is_rejected(self) -> None:
-        text = (
-            pathlib.Path(__file__).resolve().parents[2]
-            / "examples" / "rust-pypi-app" / "ci.toml"
-        ).read_text(encoding="utf-8").replace(
+        text = (pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml").read_text(
+            encoding="utf-8"
+        ).replace(
             "zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40
         ) + '\n[cache.family.both]\nvia = "setup-soldr:cook"\nprefix = "x-"\nmax = "5MB"\n'
         d = pathlib.Path(tempfile.mkdtemp())
@@ -140,10 +143,9 @@ class LiteralPrefixFamilyTest(unittest.TestCase):
         self.assertTrue(any("both 'via' and 'prefix'" in f.message for f in findings))
 
     def test_a_family_claiming_neither_is_rejected(self) -> None:
-        text = (
-            pathlib.Path(__file__).resolve().parents[2]
-            / "examples" / "rust-pypi-app" / "ci.toml"
-        ).read_text(encoding="utf-8").replace(
+        text = (pathlib.Path(__file__).resolve().parents[2] / "examples" / "rust-pypi-app" / "ci.toml").read_text(
+            encoding="utf-8"
+        ).replace(
             "zackees/ci.yml@<40-hex-sha>", "zackees/ci.yml@" + "a" * 40
         ) + '\n[cache.family.orphan]\nmax = "5MB"\n'
         d = pathlib.Path(tempfile.mkdtemp())

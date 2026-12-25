@@ -62,7 +62,9 @@ class Pkg010Test(unittest.TestCase):
             self.assertIn(needle, msgs)
 
     def test_uses_actions(self) -> None:
-        root = _repo(_wf("- uses: PyO3/maturin-action@v1\n- uses: mlugg/setup-zig@v2\n- uses: goto-bus-stop/setup-zig@v2\n"))
+        root = _repo(
+            _wf("- uses: PyO3/maturin-action@v1\n- uses: mlugg/setup-zig@v2\n- uses: goto-bus-stop/setup-zig@v2\n")
+        )
         self.assertEqual(3, len(check_pkg_010(root)))
 
     def test_allow_comment(self) -> None:

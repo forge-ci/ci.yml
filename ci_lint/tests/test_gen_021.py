@@ -105,8 +105,8 @@ class Gen021Test(unittest.TestCase):
             (repo / "ci").mkdir(exist_ok=True)
             (repo / "ci" / "always_reuse.py").write_text(
                 "import subprocess, sys\n"
-                "cmd = [\n    sys.executable,\n    \"-m\",\n    \"ci_lint\",\n    \"reuse-check\",\n"
-                "    \"--required-job\",\n    f\"Test linux-x64 (unit) [{sys.argv[1]}]\",\n]\n"
+                'cmd = [\n    sys.executable,\n    "-m",\n    "ci_lint",\n    "reuse-check",\n'
+                '    "--required-job",\n    f"Test linux-x64 (unit) [{sys.argv[1]}]",\n]\n'
                 "raise SystemExit(subprocess.run(cmd, check=False).returncode)\n",
                 encoding="utf-8",
             )

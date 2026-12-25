@@ -128,11 +128,7 @@ def _check_member(repo_root: Path, manifest: Path) -> list[Finding]:
     rel = manifest.relative_to(repo_root).as_posix()
     lints = doc.get("lints")
     own = _table(doc, "lints", "clippy")
-    weakened = [
-        lint
-        for lint in GUARD_LINTS
-        if lint in own and _level(own.get(lint)) not in _ON_LEVELS
-    ]
+    weakened = [lint for lint in GUARD_LINTS if lint in own and _level(own.get(lint)) not in _ON_LEVELS]
     if weakened:
         return [
             Finding(
@@ -179,7 +175,8 @@ def _check_clippy_toml(repo_root: Path, rel: str) -> list[Finding]:
         if not isinstance(entry, dict):
             findings.append(
                 Finding(
-                    rule=RUST019_RULE, path=rel,
+                    rule=RUST019_RULE,
+                    path=rel,
                     message=f"await-holding-invalid-types[{index}] is not a table with path and reason",
                     fix=_FIX,
                 )
@@ -189,7 +186,8 @@ def _check_clippy_toml(repo_root: Path, rel: str) -> list[Finding]:
         if not (isinstance(path, str) and path.strip() and isinstance(reason, str) and reason.strip()):
             findings.append(
                 Finding(
-                    rule=RUST019_RULE, path=rel,
+                    rule=RUST019_RULE,
+                    path=rel,
                     message=f"await-holding-invalid-types[{index}] needs a non-empty path and reason (the "
                     "reason is what the next reader sees when clippy fires on a guard they are holding)",
                     fix=_FIX,
@@ -211,9 +209,7 @@ def check_rust_019(repo_root: Path) -> list[Finding]:
     if not workspace:
         findings = _check_lint_table(_table(doc, "lints", "clippy"), "[lints.clippy]", "Cargo.toml")
     else:
-        findings = _check_lint_table(
-            _table(workspace, "lints", "clippy"), "[workspace.lints.clippy]", "Cargo.toml"
-        )
+        findings = _check_lint_table(_table(workspace, "lints", "clippy"), "[workspace.lints.clippy]", "Cargo.toml")
         if "package" in doc:
             findings.extend(_check_member(repo_root, repo_root / "Cargo.toml"))
         for member in _member_dirs(repo_root, workspace):

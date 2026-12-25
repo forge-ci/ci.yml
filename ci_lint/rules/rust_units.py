@@ -6,9 +6,8 @@ Test binaries are derived from Cargo manifests and the filesystem only
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import re
+from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.cargo_scan import (
@@ -22,7 +21,13 @@ from ci_lint.cargo_scan import (
 from ci_lint.finding import Finding
 from ci_lint.globs import matches_any
 from ci_lint.rules.soldr_pin import check_rust_013
-from ci_lint.rules.tools import _discover_python_command_files, _extract_ast_commands, ENV_ASSIGN_RE, _iter_run_steps, find_commands
+from ci_lint.rules.tools import (
+    ENV_ASSIGN_RE,
+    _discover_python_command_files,
+    _extract_ast_commands,
+    _iter_run_steps,
+    find_commands,
+)
 from ci_lint.schema import CiToml
 
 FEATURE_FLAG_RE = re.compile(r"[,\s]+")
@@ -56,7 +61,7 @@ def check_rust_012(ci: CiToml, crates: list[CargoCrate], repo_root: Path) -> lis
                     path="ci.toml",
                     message=f"[rust.tests].binaries declares '{name}', which does not correspond to "
                     "any actual Cargo target",
-                    fix=f"remove \"{name}\" from [rust.tests].binaries in ci.toml, or add the crate/"
+                    fix=f'remove "{name}" from [rust.tests].binaries in ci.toml, or add the crate/'
                     "target it should refer to",
                 )
             )
@@ -68,8 +73,7 @@ def check_rust_012(ci: CiToml, crates: list[CargoCrate], repo_root: Path) -> lis
                     Finding(
                         rule="RUST-012",
                         path=f"{c.dir}/src",
-                        message=f"'{key}' is declared and enabled, but {c.dir}/src has zero #[test] "
-                        "functions",
+                        message=f"'{key}' is declared and enabled, but {c.dir}/src has zero #[test] functions",
                         fix=f"add at least one #[test] under {c.dir}/src, or remove '{key}' from "
                         f"[rust.tests].binaries and set '[lib] test = false' in {c.manifest_path}",
                     )
@@ -161,8 +165,7 @@ def check_rust_011(ci: CiToml, crates: list[CargoCrate], repo_root: Path) -> lis
                 Finding(
                     rule="RUST-011",
                     path=c.manifest_path,
-                    message=f"private crate '{c.name}' has optional dependencies "
-                    f"{list(c.optional_dep_names)}",
+                    message=f"private crate '{c.name}' has optional dependencies {list(c.optional_dep_names)}",
                     fix=f"remove 'optional = true' from {c.manifest_path}'s dependencies; a private "
                     "crate compiles unconditionally",
                 )
@@ -184,7 +187,7 @@ def check_rust_011(ci: CiToml, crates: list[CargoCrate], repo_root: Path) -> lis
     if public_crate is not None and ci.rust.public_role == "amalgam":
         for feat_name, deps in public_crate.features.items():
             for dep in deps:
-                dep_name = dep[len("dep:"):] if dep.startswith("dep:") else None
+                dep_name = dep[len("dep:") :] if dep.startswith("dep:") else None
                 if dep_name is None or dep_name not in private_names:
                     findings.append(
                         Finding(
@@ -209,8 +212,7 @@ def check_rust_011(ci: CiToml, crates: list[CargoCrate], repo_root: Path) -> lis
                     rule="RUST-011",
                     path=path,
                     message=f"{loc}: 'cargo hack' is not allowed",
-                    fix=f"remove 'cargo hack' from {loc}; only the exact feature sets in [rust].ship "
-                    "may be compiled",
+                    fix=f"remove 'cargo hack' from {loc}; only the exact feature sets in [rust].ship may be compiled",
                 )
             )
         if "--all-features" in tokens:

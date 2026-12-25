@@ -170,13 +170,21 @@ def verify_frozen_dist(dist: Path, sha: str) -> tuple[Finding, ...]:  # noqa: C9
             findings.append(_rel004(str(manifest_path), f"malformed artifact entry {entry!r}", _FIX_REDOWNLOAD))
             continue
         name, frozen = entry.get("path"), entry.get("sha256")
-        if not isinstance(name, str) or not isinstance(frozen, str) or "/" in name or "\\" in name or name in ("", ".", ".."):
+        if (
+            not isinstance(name, str)
+            or not isinstance(frozen, str)
+            or "/" in name
+            or "\\" in name
+            or name in ("", ".", "..")
+        ):
             findings.append(_rel004(str(manifest_path), f"malformed artifact entry {entry!r}", _FIX_REDOWNLOAD))
             continue
         listed.add(name)
         file_path = dist / name
         if not file_path.is_file():
-            findings.append(_rel004(name, f"'{name}' is frozen in the manifest but missing from {dist}", _FIX_REDOWNLOAD))
+            findings.append(
+                _rel004(name, f"'{name}' is frozen in the manifest but missing from {dist}", _FIX_REDOWNLOAD)
+            )
             continue
         actual = _sha256_file(file_path)
         if actual != frozen:
@@ -331,8 +339,7 @@ def github_output_lines(d: ResumeDecision) -> list[str]:
 
 def _findings_json(findings: tuple[Finding, ...]) -> list[JsonValue]:
     return [
-        {"rule": f.rule, "status": f.status.value, "path": f.path, "message": f.message, "fix": f.fix}
-        for f in findings
+        {"rule": f.rule, "status": f.status.value, "path": f.path, "message": f.message, "fix": f.fix} for f in findings
     ]
 
 
@@ -351,7 +358,10 @@ def to_json_dict(d: ResumeDecision) -> dict[str, JsonValue]:
 
 
 def render_text(d: ResumeDecision) -> str:
-    lines = [f"ci-lint release resume-plan: resume={'true' if d.resume else 'false'} reason={d.reason}", f"  {d.detail}"]
+    lines = [
+        f"ci-lint release resume-plan: resume={'true' if d.resume else 'false'} reason={d.reason}",
+        f"  {d.detail}",
+    ]
     lines.extend(f.render() for f in d.findings)
     return "\n".join(lines)
 
@@ -408,7 +418,12 @@ def _cmd_resume_plan(args: argparse.Namespace) -> int:
     if isinstance(fetcher, str):
         return _usage("resume-plan", fetcher)
     req = ResumeRequest(
-        repo=repo, from_run=from_run, sha=sha, required_jobs=required, dist=Path(args.dist), artifact_name=args.artifact_name
+        repo=repo,
+        from_run=from_run,
+        sha=sha,
+        required_jobs=required,
+        dist=Path(args.dist),
+        artifact_name=args.artifact_name,
     )
     decision = decide(req, fetch=fetcher.fetch, token=fetcher.token)
     if fetcher.table is not None:
@@ -453,7 +468,9 @@ def register(release_sub: argparse._SubParsersAction) -> None:  # type: ignore[t
     )
     p.add_argument("--dist", required=True, help="directory the prior run's artifact was downloaded into")
     p.add_argument("--artifact-name", default=DEFAULT_ARTIFACT)
-    p.add_argument("--github-output", action="store_true", help="append resume, reason, run_id, artifact_id, artifact_digest")
+    p.add_argument(
+        "--github-output", action="store_true", help="append resume, reason, run_id, artifact_id, artifact_digest"
+    )
     p.add_argument("--json", action="store_true")
     p.add_argument("--record", default=None, help="write every GET response to this file")
     p.add_argument("--replay", default=None, help="answer GETs from a --record file instead of the network")

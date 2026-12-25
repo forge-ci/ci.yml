@@ -41,9 +41,11 @@ class RetiredCachingHalfTest(unittest.TestCase):
     def test_keys_warns_that_side_entries_are_retired(self) -> None:
         args = _parse(["attest", "keys", "--github-context", "--out-dir", "/unused", "--github-output"])
         err = io.StringIO()
-        with patch.dict(os.environ, {"GITHUB_EVENT_NAME": "release"}), patch(
-            "ci_lint.attest_cli._write_outputs"
-        ), contextlib.redirect_stderr(err):
+        with (
+            patch.dict(os.environ, {"GITHUB_EVENT_NAME": "release"}),
+            patch("ci_lint.attest_cli._write_outputs"),
+            contextlib.redirect_stderr(err),
+        ):
             self.assertEqual(args.func(args), 0)
         self.assertIn("retired", err.getvalue())
         self.assertIn("GATE-010", err.getvalue())

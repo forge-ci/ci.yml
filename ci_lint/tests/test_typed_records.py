@@ -33,10 +33,7 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self._where(src), ["return of f()", "field R.a", "field R.b"])
 
     def test_wire_boundary_dicts_and_parameters_are_allowed(self) -> None:
-        src = (
-            "def f(env: dict[str, str]) -> dict[str, JsonValue]: ...\n"
-            "def g() -> dict[str, YamlValue] | None: ...\n"
-        )
+        src = "def f(env: dict[str, str]) -> dict[str, JsonValue]: ...\ndef g() -> dict[str, YamlValue] | None: ...\n"
         self.assertEqual(self._where(src), [])
 
     def test_complex_parameters_and_variables_are_reported(self) -> None:
@@ -60,8 +57,10 @@ class ScanTest(unittest.TestCase):
         self.assertEqual(self._where(src), [])
 
     def test_mapping_aliases_count_as_dicts_at_returns(self) -> None:
-        self.assertEqual(self._where("def f() -> Mapping[str, int]: ...\ndef g() -> defaultdict[str, int]: ..."),
-                         ["return of f()", "return of g()"])
+        self.assertEqual(
+            self._where("def f() -> Mapping[str, int]: ...\ndef g() -> defaultdict[str, int]: ..."),
+            ["return of f()", "return of g()"],
+        )
 
     def test_plain_class_fields_are_not_scanned(self) -> None:
         self.assertEqual(self._where("class C:\n    a: dict[str, int]\n"), [])
@@ -128,12 +127,13 @@ class AliasTest(unittest.TestCase):
 
 class DataclassIndexTest(unittest.TestCase):
     def test_unknown_value_type_still_counts_at_returns(self) -> None:
-        self.assertEqual([v.where for v in scan_source("m.py", "def f() -> dict[str, Entry]: ...")],
-                         ["return of f()"])
+        self.assertEqual([v.where for v in scan_source("m.py", "def f() -> dict[str, Entry]: ...")], ["return of f()"])
 
     def test_dataclass_imported_from_ci_lint_module_is_resolved(self) -> None:
-        src = "from ci_lint.schema import Platform, CiToml\nfrom ci_lint.finding import Finding\n" \
-              "def f() -> dict[str, Platform]: ...\ndef g() -> dict[str, Finding]: ...\n"
+        src = (
+            "from ci_lint.schema import Platform, CiToml\nfrom ci_lint.finding import Finding\n"
+            "def f() -> dict[str, Platform]: ...\ndef g() -> dict[str, Finding]: ...\n"
+        )
         self.assertEqual([v.where for v in scan_source("ci_lint/m.py", src, ROOT)], [])
         # without a root nothing outside the module is assumed
         self.assertEqual(len(scan_source("ci_lint/m.py", src)), 2)
@@ -151,7 +151,8 @@ class RatchetTest(unittest.TestCase):
             path: (count, baseline.get(path, 0)) for path, count in current.items() if count > baseline.get(path, 0)
         }
         self.assertEqual(
-            grown, {},
+            grown,
+            {},
             "PY-002: use a typed dataclass instead of a record-shaped tuple/dict "
             f"(module: (now, allowed)) -- {grown}\n"
             + "\n".join(v.render() for v in scan_tree(ROOT, "ci_lint") if v.path in grown),
@@ -160,7 +161,11 @@ class RatchetTest(unittest.TestCase):
     def test_baseline_is_tight(self) -> None:
         baseline: dict[str, int] = json.loads(BASELINE.read_text(encoding="utf-8"))["counts"]
         current = Counter(v.path for v in scan_tree(ROOT, "ci_lint"))
-        loose = {path: (current.get(path, 0), allowed) for path, allowed in baseline.items() if current.get(path, 0) < allowed}
+        loose = {
+            path: (current.get(path, 0), allowed)
+            for path, allowed in baseline.items()
+            if current.get(path, 0) < allowed
+        }
         self.assertEqual(loose, {}, f"PY-002 ratchet: lower these baseline entries to the current count -- {loose}")
 
 

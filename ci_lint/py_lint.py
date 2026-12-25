@@ -68,9 +68,13 @@ def scan(root: Path, rules: tuple[str, ...], paths: list[str]) -> list[PyFinding
         except (OSError, UnicodeDecodeError):
             continue
         if "PY-002" in rules:
-            out.extend(PyFinding("PY-002", v.path, v.line, f"{v.where} is `{v.annotation}`") for v in scan_records(rel, source))
+            out.extend(
+                PyFinding("PY-002", v.path, v.line, f"{v.where} is `{v.annotation}`") for v in scan_records(rel, source)
+            )
         if "PY-003" in rules:
-            out.extend(PyFinding("PY-003", v.path, v.line, f"{v.call}(...) {v.reason}") for v in scan_capture(rel, source))
+            out.extend(
+                PyFinding("PY-003", v.path, v.line, f"{v.call}(...) {v.reason}") for v in scan_capture(rel, source)
+            )
     return out
 
 
@@ -147,10 +151,14 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     for f in result.findings:
         print(f"[{f.rule}] {f.path}:{f.line}: {f.text}")
     for g in result.grown:
-        print(f"[{g.rule}] {g.path}: {g.count} site(s), baseline allows {next((b.count for b in baseline if b.rule == g.rule and b.path == g.path), 0)}")
+        print(
+            f"[{g.rule}] {g.path}: {g.count} site(s), baseline allows {next((b.count for b in baseline if b.rule == g.rule and b.path == g.path), 0)}"
+        )
     for loose in result.loose:
-        print(f"[{loose.rule}] {loose.path}: baseline {loose.count} is above the current count -- lower it "
-              f"(ci-lint py lint --baseline {baseline_path} --write-baseline)")
+        print(
+            f"[{loose.rule}] {loose.path}: baseline {loose.count} is above the current count -- lower it "
+            f"(ci-lint py lint --baseline {baseline_path} --write-baseline)"
+        )
     fix = {
         "PY-002": "return a frozen @dataclass instead of a tuple/dict record",
         "PY-003": "use the running-process package (RunningProcess / subprocess_run), iterate a Popen pipe while the child runs, or capture to temporary files and forward on failure -- never capture-then-wait through a pipe",
@@ -158,8 +166,10 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     if result.grown:
         for rule in sorted({g.rule for g in result.grown}):
             print(f"fix ({rule}): {fix[rule]}")
-    print(f"ci-lint py lint: {len(findings)} site(s) total, {len(result.grown)} file(s) over baseline, "
-          f"{len(result.loose)} loose baseline entr(ies)")
+    print(
+        f"ci-lint py lint: {len(findings)} site(s) total, {len(result.grown)} file(s) over baseline, "
+        f"{len(result.loose)} loose baseline entr(ies)"
+    )
     return 1 if result.grown or result.loose else 0
 
 
@@ -171,6 +181,10 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     lint.add_argument("--rules", default=",".join(RULES), help="comma-separated (default: all)")
     lint.add_argument("--baseline", help="ratchet baseline JSON (missing file = everything must be 0)")
     lint.add_argument("--write-baseline", action="store_true", help="record current counts as the baseline")
-    lint.add_argument("--exclude", action="append", metavar="GLOB",
-                      help="skip tracked files matching GLOB (repeatable), e.g. test fixtures that are other repos' data")
+    lint.add_argument(
+        "--exclude",
+        action="append",
+        metavar="GLOB",
+        help="skip tracked files matching GLOB (repeatable), e.g. test fixtures that are other repos' data",
+    )
     lint.set_defaults(func=_cmd_lint)

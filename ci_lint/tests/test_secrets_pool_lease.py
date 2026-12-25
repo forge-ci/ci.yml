@@ -16,8 +16,15 @@ SHA = "837ae7f3ed55d1aaa74044601a62842845400d67"
 SELECT = f"forge-ci/ci.yml/actions/pool-select@{SHA}"
 
 
-def _workflow(*, uses: str = SELECT, source: str = "lease", step_extra: str = "",
-              job_extra: str = "", more_steps: str = "", top_extra: str = "") -> str:
+def _workflow(
+    *,
+    uses: str = SELECT,
+    source: str = "lease",
+    step_extra: str = "",
+    job_extra: str = "",
+    more_steps: str = "",
+    top_extra: str = "",
+) -> str:
     return (
         "on: push\n"
         "permissions:\n  contents: read\n"
@@ -66,8 +73,16 @@ class PoolLeaseSelectorTest(unittest.TestCase):
         self.assertTrue(any("is not granted to job 'pool-lint'" in m for m in messages), msg=messages)
 
     def test_other_or_computed_source_is_rejected(self) -> None:
-        for source in ("route", "signal", "merge-queue", "Lease", "''", "${{ vars.POOL_SOURCE }}",
-                       "${{ 'lease' }}", "[lease]"):
+        for source in (
+            "route",
+            "signal",
+            "merge-queue",
+            "Lease",
+            "''",
+            "${{ vars.POOL_SOURCE }}",
+            "${{ 'lease' }}",
+            "[lease]",
+        ):
             with self.subTest(source=source):
                 self._assert_rejected(_workflow(source=source))
 
@@ -94,8 +109,11 @@ class PoolLeaseSelectorTest(unittest.TestCase):
                 self._assert_rejected(_workflow(uses=f"forge-ci/ci.yml/actions/pool-select@{ref}"))
 
     def test_any_other_step_is_rejected(self) -> None:
-        for step in ("      - run: echo hi\n", f"      - uses: actions/checkout@{SHA}\n",
-                     "      - uses: ./.github/actions/local\n"):
+        for step in (
+            "      - run: echo hi\n",
+            f"      - uses: actions/checkout@{SHA}\n",
+            "      - uses: ./.github/actions/local\n",
+        ):
             with self.subTest(step=step):
                 self._assert_rejected(_workflow(more_steps=step))
 

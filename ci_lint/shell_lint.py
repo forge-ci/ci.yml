@@ -138,21 +138,20 @@ def _pins_old_soldr(repo: Path, path: str) -> bool:
 def _soldr_lint_findings(repo: Path, paths: list[str]) -> list[Finding] | None:
     """None when `soldr lint` does not provide shellcheck for this repository."""
     surface = [path for path in paths if lint_surface(path)]
-    invoked = any(
-        _runs_shell_step(command, path)
-        for path in surface
-        for command in commands(repo / path, SOLDR_TOOLS)
-    )
+    invoked = any(_runs_shell_step(command, path) for path in surface for command in commands(repo / path, SOLDR_TOOLS))
     shell = _soldr_shell_config(repo)
     if not invoked or not shell.enabled or any(_pins_old_soldr(repo, path) for path in surface):
         return None
     if shell.weak_severity is None:
         return []
-    return [Finding(
-        RULE, f"soldr lint's shell step runs shellcheck at severity {shell.weak_severity}; use info or lower",
-        fix="drop `severity` from [workspace.metadata.soldr.lint] shell (the default is info)",
-        path="Cargo.toml",
-    )]
+    return [
+        Finding(
+            RULE,
+            f"soldr lint's shell step runs shellcheck at severity {shell.weak_severity}; use info or lower",
+            fix="drop `severity` from [workspace.metadata.soldr.lint] shell (the default is info)",
+            path="Cargo.toml",
+        )
+    ]
 
 
 def check_gate_021(repo: Path) -> list[Finding]:
@@ -171,18 +170,24 @@ def check_gate_021(repo: Path) -> list[Finding]:
             found = True
             weak = _weak_severity(command)
             if weak:
-                findings.append(Finding(
-                    RULE, f"shellcheck runs at severity {weak}; use -S info or lower",
-                    fix="drop the severity flag or use `-S info` (nixpkgs writeShellApplication checks all severities)",
-                    path=path,
-                ))
+                findings.append(
+                    Finding(
+                        RULE,
+                        f"shellcheck runs at severity {weak}; use -S info or lower",
+                        fix="drop the severity flag or use `-S info` (nixpkgs writeShellApplication checks all severities)",
+                        path=path,
+                    )
+                )
     if not found:
         by_soldr = _soldr_lint_findings(repo, paths)
         if by_soldr is not None:
             return by_soldr
-        findings.append(Finding(
-            RULE, "tracked shell sources but no shellcheck invocation in the lint entry point",
-            fix="run `uvx --from shellcheck-py==<pin> shellcheck -S info <files>` from ./lint, or `soldr lint` (soldr >= 0.9.69) with its shell step enabled",
-            path="",
-        ))
+        findings.append(
+            Finding(
+                RULE,
+                "tracked shell sources but no shellcheck invocation in the lint entry point",
+                fix="run `uvx --from shellcheck-py==<pin> shellcheck -S info <files>` from ./lint, or `soldr lint` (soldr >= 0.9.69) with its shell step enabled",
+                path="",
+            )
+        )
     return findings

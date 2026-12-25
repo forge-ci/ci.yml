@@ -56,7 +56,7 @@ NAME_FLAGS: frozenset[str] = frozenset({"--lane", "--job"})
 TEST_WORDS: frozenset[str] = frozenset({"test", "tests", "testing", "ui", "e2e", "smoke"})
 FIX = (
     "run lint on the host through `soldr lint` (formatting, Clippy and the configured Dylint in one command; "
-    "`soldr lint --check` in CI) as a host soldr lane (`run = [\"soldr\", \"lint\", \"--check\"]`, `tools = [\"soldr\"]`), "
+    '`soldr lint --check` in CI) as a host soldr lane (`run = ["soldr", "lint", "--check"]`, `tools = ["soldr"]`), '
     "which GATE-007 accepts beside the gate command's lanes; never in a bosn or bosn -> act container -- "
     "bosn stays for tests and builds"
 )
@@ -127,9 +127,9 @@ def bosn_ci_run_args(argv: Sequence[str]) -> tuple[str, ...] | None:
     """The arguments after `bosn ci run`; None when argv is not one."""
 
     start = _bosn_index(argv)
-    if start is None or tuple(argv[start + 1:start + 3]) != ("ci", "run"):
+    if start is None or tuple(argv[start + 1 : start + 3]) != ("ci", "run"):
         return None
-    return tuple(argv[start + 3:])
+    return tuple(argv[start + 3 :])
 
 
 def _bosn_ci_run_jobs(argv: Sequence[str]) -> tuple[str, ...]:
@@ -158,8 +158,12 @@ def _run_lint_like(argv: Sequence[str]) -> bool:
 def _subject_finding(subject: _Subject) -> Finding | None:
     lint_jobs = [job for job in _bosn_ci_run_jobs(subject.run) if lint_like(job)]
     if lint_jobs:
-        return Finding(rule=RULE, path="local gate",
-                       message=f"{subject.where} runs lint job '{lint_jobs[0]}' through `bosn ci run`", fix=FIX)
+        return Finding(
+            rule=RULE,
+            path="local gate",
+            message=f"{subject.where} runs lint job '{lint_jobs[0]}' through `bosn ci run`",
+            fix=FIX,
+        )
     if not (lint_like(subject.name) or _run_lint_like(subject.run)):
         return None
     reasons = []
@@ -169,8 +173,7 @@ def _subject_finding(subject: _Subject) -> Finding | None:
         reasons.append("its run invokes bosn")
     if not reasons:
         return None
-    return Finding(rule=RULE, path="local gate",
-                   message=f"lint {subject.where} {' and '.join(reasons)}", fix=FIX)
+    return Finding(rule=RULE, path="local gate", message=f"lint {subject.where} {' and '.join(reasons)}", fix=FIX)
 
 
 def _task_line(text: str, name: str) -> int | None:
@@ -201,7 +204,7 @@ def _bosn_task_findings(repo_root: Path) -> list[Finding]:
         return []
     tasks = doc.get("task")
     findings: list[Finding] = []
-    for name, spec in (tasks.items() if isinstance(tasks, dict) else []):
+    for name, spec in tasks.items() if isinstance(tasks, dict) else []:
         cmd = _task_cmd(spec)
         if lint_like(name) and not _test_named(name):
             why = "its name is lint-like"
@@ -209,14 +212,26 @@ def _bosn_task_findings(repo_root: Path) -> list[Finding]:
             why = f"its cmd runs lint: `{cmd.strip()[:100]}`"
         else:
             continue
-        findings.append(Finding(rule=RULE, path="bosn.toml", line=_task_line(text, name),
-                                message=f"task '{name}' runs lint in a bosn container ({why})", fix=FIX))
+        findings.append(
+            Finding(
+                rule=RULE,
+                path="bosn.toml",
+                line=_task_line(text, name),
+                message=f"task '{name}' runs lint in a bosn container ({why})",
+                fix=FIX,
+            )
+        )
     return findings
 
 
-def check_gate_016(repo_root: Path, gate_run: Sequence[str] = (),
-                   lanes: Sequence[LaneConfig] = (), replay_jobs: Sequence[str] = (),
-                   replay_lanes: Sequence[str] = (), full_run: bool = False) -> list[Finding]:
+def check_gate_016(
+    repo_root: Path,
+    gate_run: Sequence[str] = (),
+    lanes: Sequence[LaneConfig] = (),
+    replay_jobs: Sequence[str] = (),
+    replay_lanes: Sequence[str] = (),
+    full_run: bool = False,
+) -> list[Finding]:
     """`gate_run`: the gate's own `run` argv; `lanes`: its declared lanes;
     `replay_jobs`: `[gate.replay]` job refs (`ci.yml:fast`); `replay_lanes`:
     the lanes those declarations cover; `full_run`: a `[gate.full-run]` is
@@ -246,8 +261,14 @@ def gate_replay_lanes(replay: ReplayConfig | None) -> tuple[str, ...]:
 
     if replay is None:
         return ()
-    return tuple(dict.fromkeys([*(lane for job in replay.jobs for lane in job.lanes),
-                                *(sel.lane for sel in replay.selections if sel.selected_job)]))
+    return tuple(
+        dict.fromkeys(
+            [
+                *(lane for job in replay.jobs for lane in job.lanes),
+                *(sel.lane for sel in replay.selections if sel.selected_job),
+            ]
+        )
+    )
 
 
 def gate_replay_jobs(replay: ReplayConfig | None) -> tuple[str, ...]:
@@ -255,6 +276,9 @@ def gate_replay_jobs(replay: ReplayConfig | None) -> tuple[str, ...]:
 
     if replay is None:
         return ()
-    selected = tuple(sel.selected_job if ":" in sel.selected_job else f"{sel.workflow or replay.workflow}:{sel.selected_job}"
-                     for sel in replay.selections if sel.selected_job)
+    selected = tuple(
+        sel.selected_job if ":" in sel.selected_job else f"{sel.workflow or replay.workflow}:{sel.selected_job}"
+        for sel in replay.selections
+        if sel.selected_job
+    )
     return tuple(job.source_job for job in replay.jobs) + selected

@@ -39,8 +39,20 @@ class DefaultBranchFallbackTest(unittest.TestCase):
         root = self.tmp / branch
         subprocess.run(["git", "init", "-q", "-b", branch, str(root)], check=True)
         subprocess.run(
-            ["git", "-C", str(root), "-c", "user.name=t", "-c", "user.email=t@t",
-             "commit", "-q", "--allow-empty", "-m", "x"],
+            [
+                "git",
+                "-C",
+                str(root),
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@t",
+                "commit",
+                "-q",
+                "--allow-empty",
+                "-m",
+                "x",
+            ],
             check=True,
         )
         return root

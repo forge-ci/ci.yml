@@ -89,7 +89,7 @@ def _git_dir(repo_root: Path) -> Path | None:
         except OSError:
             return None
         if text.startswith("gitdir:"):
-            gd = Path(text[len("gitdir:"):].strip())
+            gd = Path(text[len("gitdir:") :].strip())
             gd = gd if gd.is_absolute() else (repo_root / gd)
             common = gd / "commondir"
             if common.is_file():
@@ -115,7 +115,7 @@ def resolve_default_branch(repo_root: Path) -> str | None:
     except OSError:
         return None
     prefix = "ref: refs/remotes/origin/"
-    return (text[len(prefix):] or None) if text.startswith(prefix) else None
+    return (text[len(prefix) :] or None) if text.startswith(prefix) else None
 
 
 def _branch_finding(path: str, line: int, what: str, ref: str, default: str | None, fix: str) -> Finding | None:
@@ -123,13 +123,18 @@ def _branch_finding(path: str, line: int, what: str, ref: str, default: str | No
         return None
     if default is None:
         return Finding(
-            rule=RULE, status=Status.NEEDS_REVIEW, path=path, line=line,
+            rule=RULE,
+            status=Status.NEEDS_REVIEW,
+            path=path,
+            line=line,
             message=f"{what} is pinned to {ref!r}; the default branch is unknown offline (no "
             "refs/remotes/origin/HEAD), so it cannot be confirmed as the default ref",
             fix=f"{fix}; or run 'git remote set-head origin --auto' / 'ci-lint audit' to resolve the default branch",
         )
     return Finding(
-        rule=RULE, path=path, line=line,
+        rule=RULE,
+        path=path,
+        line=line,
         message=f"{what} is pinned to {ref!r}, not the default branch {default!r}",
         fix=fix,
     )
@@ -161,25 +166,39 @@ def _check_badges(repo_root: Path, default: str | None) -> list[Finding]:
         for b in scan_badges(rel, text):
             want = default or "<default>"
             if b.branch is None:
-                findings.append(Finding(
-                    rule=RULE, path=b.path, line=b.line,
-                    message=f"workflow badge for {b.workflow!r} has no branch= filter ({b.url}); GitHub shows "
-                    "whatever run it picks, including branch dispatches and cancelled runs (render as failing)",
-                    fix=f"append ?branch={want} to the badge URL",
-                ))
+                findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=b.path,
+                        line=b.line,
+                        message=f"workflow badge for {b.workflow!r} has no branch= filter ({b.url}); GitHub shows "
+                        "whatever run it picks, including branch dispatches and cancelled runs (render as failing)",
+                        fix=f"append ?branch={want} to the badge URL",
+                    )
+                )
             else:
-                f = _branch_finding(b.path, b.line, f"workflow badge for {b.workflow!r}", b.branch, default,
-                                    f"set the badge URL's branch= to {want}")
+                f = _branch_finding(
+                    b.path,
+                    b.line,
+                    f"workflow badge for {b.workflow!r}",
+                    b.branch,
+                    default,
+                    f"set the badge URL's branch= to {want}",
+                )
                 if f is not None:
                     findings.append(f)
             trig = next((t.events for t in triggers if t.name == b.workflow), None)
             if b.event == "push" and trig is not None and "push" not in trig:
-                findings.append(Finding(
-                    rule=RULE, path=b.path, line=b.line,
-                    message=f"workflow badge for {b.workflow!r} sets event=push, but that workflow has no push "
-                    f"trigger ({', '.join(sorted(trig)) or 'none'}); the badge freezes on the last push-era run",
-                    fix="drop event=push from the badge URL and keep only ?branch=<default>",
-                ))
+                findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=b.path,
+                        line=b.line,
+                        message=f"workflow badge for {b.workflow!r} sets event=push, but that workflow has no push "
+                        f"trigger ({', '.join(sorted(trig)) or 'none'}); the badge freezes on the last push-era run",
+                        fix="drop event=push from the badge URL and keep only ?branch=<default>",
+                    )
+                )
     return findings
 
 
@@ -251,7 +270,11 @@ def _check_sweeps(repo_root: Path, default: str | None) -> list[Finding]:
                 if ref is None:
                     continue
                 f = _branch_finding(
-                    wf.path, None, f"scheduled sweep job {job_id!r} checks out a ref that", ref, default,
+                    wf.path,
+                    None,
+                    f"scheduled sweep job {job_id!r} checks out a ref that",
+                    ref,
+                    default,
                     "let the scheduled sweep check out the default branch (drop the literal ref:)",
                 )
                 if f is not None:

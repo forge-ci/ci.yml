@@ -152,7 +152,7 @@ def fetch_pr_states(graphql: GraphQLFn, token: str, owner: str, name: str, numbe
 
     if not numbers:
         return {}
-    fields = "\n".join(f'  pr{n}: pullRequest(number: {n}) {{ number state }}' for n in sorted(set(numbers)))
+    fields = "\n".join(f"  pr{n}: pullRequest(number: {n}) {{ number state }}" for n in sorted(set(numbers)))
     query = f'query {{ repository(owner: "{owner}", name: "{name}") {{\n{fields}\n}} }}'
     try:
         payload = graphql(query, token)

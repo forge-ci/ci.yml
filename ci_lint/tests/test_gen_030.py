@@ -62,8 +62,15 @@ class SweepTest(unittest.TestCase):
             'env = { SOLDR_NO_GC_TARGET = "true" }',
         ):
             self.assertIsNotNone(is_broad_sweep(line), line)
-        for line in ("docker image prune", "rm -rf build", "rm -rf ./dist", "docker run --rm x", "find . -name x -delete",
-                     "auto_retention = true", "SOLDR_AUTO_GC_DISABLED=0"):
+        for line in (
+            "docker image prune",
+            "rm -rf build",
+            "rm -rf ./dist",
+            "docker run --rm x",
+            "find . -name x -delete",
+            "auto_retention = true",
+            "SOLDR_AUTO_GC_DISABLED=0",
+        ):
             self.assertIsNone(is_broad_sweep(line), line)
 
     def test_scope_and_allow(self) -> None:
@@ -76,7 +83,9 @@ class SweepTest(unittest.TestCase):
                 encoding="utf-8",
             )
             (repo / ".claude" / "skills" / "x").mkdir(parents=True)
-            (repo / ".claude" / "skills" / "x" / "go.py").write_text('import os\nos.system("rm -rf ~/.cargo")\n', encoding="utf-8")
+            (repo / ".claude" / "skills" / "x" / "go.py").write_text(
+                'import os\nos.system("rm -rf ~/.cargo")\n', encoding="utf-8"
+            )
             (repo / ".github" / "workflows").mkdir(parents=True)
             (repo / ".github" / "workflows" / "ci.yml").write_text(
                 "jobs:\n  a:\n    steps:\n      - run: docker system prune -af\n", encoding="utf-8"

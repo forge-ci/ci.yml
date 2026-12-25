@@ -1,4 +1,5 @@
 """REL-009 native release symbols (#573)."""
+
 import tempfile
 import unittest
 from dataclasses import replace
@@ -36,7 +37,9 @@ class ReleaseSymbolsTest(unittest.TestCase):
         return check_rel_009(self.root)
 
     def test_soldr_layout(self):
-        self.write(".github/scripts/stage_release_binaries.py", """
+        self.write(
+            ".github/scripts/stage_release_binaries.py",
+            """
 def stage_release_binaries(target, source):
     if target.endswith("windows-msvc"):
         return collect(source / "soldr.pdb")
@@ -45,15 +48,22 @@ def stage_debug_symbols(target, binary):
     if target.endswith("apple-darwin"):
         return collect(binary.with_suffix(".dSYM"))
     return run(["objcopy", "--only-keep-debug", binary])
-""")
-        self.write(".github/scripts/release_manifest.py", """
+""",
+        )
+        self.write(
+            ".github/scripts/release_manifest.py",
+            """
 def release_manifest():
     return {"debug_info": collect("soldr.pdb")}
-""")
-        self.write(".github/scripts/package_release_archive.py", """
+""",
+        )
+        self.write(
+            ".github/scripts/package_release_archive.py",
+            """
 parser.add_argument("--label")
 archive = output / f"soldr-{version}-{target}{suffix}.tar.zst"
-""")
+""",
+        )
         workflow = (REL / "soldr-release.yaml").read_text(encoding="utf-8")
         self.assertEqual(self.check(workflow), [])
 
@@ -68,7 +78,7 @@ archive = output / f"soldr-{version}-{target}{suffix}.tar.zst"
         ]
         for manifest, message, line in cases:
             with self.subTest(message=message):
-                finding, = self.check(manifest=manifest)
+                (finding,) = self.check(manifest=manifest)
                 self.assertEqual(finding.status, Status.VIOLATION)
                 self.assertIn(message, finding.message)
                 self.assertEqual(finding.location(), f"Cargo.toml:{line}")
@@ -80,12 +90,12 @@ archive = output / f"soldr-{version}-{target}{suffix}.tar.zst"
 
     def test_build_env_can_override_profile(self):
         workflow = RELEASE.replace("soldr cargo", "CARGO_PROFILE_RELEASE_STRIP=true soldr cargo")
-        finding, = self.check(workflow)
+        (finding,) = self.check(workflow)
         self.assertIn("strip = True", finding.message)
 
     def test_asset_is_required_despite_packaging(self):
         workflow = RELEASE.removesuffix("            tool-v1-x86_64-unknown-linux-gnu-symbols.tar.zst\n")
-        finding, = self.check(workflow)
+        (finding,) = self.check(workflow)
         self.assertIn("no matching symbols asset", finding.message)
         self.assertEqual(finding.location(), f"{RELEASE_PATH}:5")
 
@@ -101,27 +111,33 @@ jobs:
   package:
     uses: ./.github/workflows/_package.yml
 """
-        finding, = self.check(workflow, "[workspace]\n")
+        (finding,) = self.check(workflow, "[workspace]\n")
         self.assertIn("debug = None", finding.message)
 
     def test_split_must_precede_packaging(self):
         workflow = RELEASE.replace("          objcopy --only-keep-debug tool tool.debug\n", "")
-        workflow = workflow.replace("          tar -caf tool-v1-x86_64-unknown-linux-gnu-symbols",
-                                    "          objcopy --only-keep-debug tool tool.debug\n"
-                                    "          tar -caf tool-v1-x86_64-unknown-linux-gnu-symbols")
-        finding, = self.check(workflow)
+        workflow = workflow.replace(
+            "          tar -caf tool-v1-x86_64-unknown-linux-gnu-symbols",
+            "          objcopy --only-keep-debug tool tool.debug\n"
+            "          tar -caf tool-v1-x86_64-unknown-linux-gnu-symbols",
+        )
+        (finding,) = self.check(workflow)
         self.assertIn("no post-link", finding.message)
 
     def test_matrix_sidecar_for_other_target_does_not_count(self):
-        workflow = RELEASE.replace("    runs-on:", """    strategy:
+        workflow = RELEASE.replace(
+            "    runs-on:",
+            """    strategy:
       matrix:
         target: [x86_64-unknown-linux-gnu, aarch64-unknown-linux-gnu]
-    runs-on:""")
+    runs-on:""",
+        )
         start = workflow.index("    steps:")
         workflow = workflow[:start] + workflow[start:].replace("x86_64-unknown-linux-gnu", "${{ matrix.target }}")
-        workflow = workflow.replace("            tool-v1-${{ matrix.target }}-symbols",
-                                    "            tool-v1-x86_64-unknown-linux-gnu-symbols")
-        finding, = self.check(workflow)
+        workflow = workflow.replace(
+            "            tool-v1-${{ matrix.target }}-symbols", "            tool-v1-x86_64-unknown-linux-gnu-symbols"
+        )
+        (finding,) = self.check(workflow)
         self.assertIn("aarch64-unknown-linux-gnu", finding.message)
 
     def test_unrelated_workflow_and_pure_python(self):
@@ -189,7 +205,7 @@ jobs:
 
     def test_precheck_and_artifact_exception(self):
         workflow = RELEASE.removesuffix("            tool-v1-x86_64-unknown-linux-gnu-symbols.tar.zst\n")
-        finding, = self.check(workflow)
+        (finding,) = self.check(workflow)
         base = EXAMPLE.read_text(encoding="utf-8")
         exception = f'''
 [[exceptions]]

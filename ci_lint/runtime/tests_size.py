@@ -134,7 +134,14 @@ def to_json_dict(report: TestsSizeReport) -> dict[str, JsonValue]:
         "max_binary_bytes": report.max_binary_bytes,
         "max_total_bytes": report.max_total_bytes,
         "findings": [
-            {"rule": f.rule, "status": f.status.value, "path": f.path, "line": f.line, "message": f.message, "fix": f.fix}
+            {
+                "rule": f.rule,
+                "status": f.status.value,
+                "path": f.path,
+                "line": f.line,
+                "message": f.message,
+                "fix": f.fix,
+            }
             for f in report.findings
         ],
     }

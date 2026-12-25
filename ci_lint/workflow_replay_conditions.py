@@ -5,8 +5,8 @@ import json
 import re
 from dataclasses import dataclass
 
-from ci_lint.workflow_replay_inputs import BoundInput
 from ci_lint.workflow_replay_identity import JobIdentity
+from ci_lint.workflow_replay_inputs import BoundInput
 from ci_lint.workflow_replay_outputs import ReplayOutput, dependency_output
 from ci_lint.yaml_io import YamlValue
 
@@ -108,8 +108,11 @@ def condition_output_references(expression: YamlValue) -> tuple[GuardOutput, ...
         parsed = _parsed_condition(expression)
     except (SyntaxError, ValueError, RecursionError):
         return ()
-    return tuple(GuardOutput(match[1], match[2]) for item in parsed.references
-                 if (match := _OUTPUT_REFERENCE.fullmatch(item.reference)) is not None)
+    return tuple(
+        GuardOutput(match[1], match[2])
+        for item in parsed.references
+        if (match := _OUTPUT_REFERENCE.fullmatch(item.reference)) is not None
+    )
 
 
 def _scalar(value: str | bool, *, bound: bool = False) -> GuardValue:
@@ -217,8 +220,7 @@ def _value(node: ast.AST, context: GuardContext) -> GuardValue:
         return _call(node, context)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.Invert):
         operand = _value(node.operand, context)
-        return (_scalar(not operand.truth, bound=operand.bound)
-                if operand.truth is not None else GuardValue())
+        return _scalar(not operand.truth, bound=operand.bound) if operand.truth is not None else GuardValue()
     if isinstance(node, ast.BoolOp):
         result = _value(node.values[0], context)
         for child in node.values[1:]:
@@ -227,10 +229,17 @@ def _value(node: ast.AST, context: GuardContext) -> GuardValue:
     return GuardValue()
 
 
-def condition_excludes(expression: YamlValue, inputs: tuple[BoundInput, ...],
-                       producers: set[str], *, successful: bool = False, event: str | None = None,
-                       outputs: tuple[ReplayOutput, ...] = (), dependencies: tuple[str, ...] = (),
-                       scope: tuple[JobIdentity, ...] = ()) -> bool:
+def condition_excludes(
+    expression: YamlValue,
+    inputs: tuple[BoundInput, ...],
+    producers: set[str],
+    *,
+    successful: bool = False,
+    event: str | None = None,
+    outputs: tuple[ReplayOutput, ...] = (),
+    dependencies: tuple[str, ...] = (),
+    scope: tuple[JobIdentity, ...] = (),
+) -> bool:
     """A bound source condition must prove false; constants alone never waive.
 
     `successful` is permitted only for proof requiring success for every
@@ -239,23 +248,29 @@ def condition_excludes(expression: YamlValue, inputs: tuple[BoundInput, ...],
     """
     try:
         parsed = _parsed_condition(expression)
-        context = GuardContext(inputs, frozenset(producers), parsed.references, successful, event,
-                               outputs, dependencies, scope)
+        context = GuardContext(
+            inputs, frozenset(producers), parsed.references, successful, event, outputs, dependencies, scope
+        )
         result = _value(parsed.node.body, context)
     except (SyntaxError, ValueError, RecursionError):
         return False
     return result.truth is False and result.bound
 
 
-def condition_boolean(expression: YamlValue, inputs: tuple[BoundInput, ...], *,
-                      event: str | None = None) -> bool | None:
+def condition_boolean(
+    expression: YamlValue, inputs: tuple[BoundInput, ...], *, event: str | None = None
+) -> bool | None:
     """Resolve a boolean scalar for a call input, preserving unknown values.
 
     Unlike guard exclusion, a known truth alone is insufficient: GitHub's
     logical operators return operands, which may have unknown scalar types.
     No execution/status/output context is assumed while binding a call.
     """
-    if not isinstance(expression, str) or not expression.strip().startswith("${{") or not expression.strip().endswith("}}"):
+    if (
+        not isinstance(expression, str)
+        or not expression.strip().startswith("${{")
+        or not expression.strip().endswith("}}")
+    ):
         return None
     try:
         parsed = _parsed_condition(expression)

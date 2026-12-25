@@ -39,9 +39,7 @@ class Rust013FixtureTest(unittest.TestCase):
         ci = load_ci_toml(repo).ci
         findings = check_rust_013(ci, repo)
         self.assertIn("RUST-013", [f.rule for f in findings])
-        version_findings = [
-            f for f in findings if f.rule == "RUST-013" and f.path.endswith("action.yml")
-        ]
+        version_findings = [f for f in findings if f.rule == "RUST-013" and f.path.endswith("action.yml")]
         self.assertTrue(version_findings, "expected a RUST-013 finding at the wrapper action.yml")
 
     @requires_yaml_tooling
@@ -58,9 +56,7 @@ class Rust013FixtureTest(unittest.TestCase):
         self.assertIn("RUST-013", [f.rule for f in raw_findings], "sanity: rule still fires raw")
 
         outcome = apply_exceptions(ci, raw_findings)
-        remaining_violations = [
-            f.rule for f in outcome.findings if f.status.value == "violation"
-        ]
+        remaining_violations = [f.rule for f in outcome.findings if f.status.value == "violation"]
         self.assertNotIn("RUST-013", remaining_violations)
         self.assertTrue(
             any(f.rule == "RUST-013" for f in outcome.findings),

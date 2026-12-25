@@ -57,9 +57,9 @@ from pathlib import Path
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.cache_static import (
     _NO_SAVE_VALUES,
-    _CompositeSoldr,
     _as_text,
     _composite_soldr_steps,
+    _CompositeSoldr,
     _is_build_soldr,
     _resolve_input,
     _self_hosted,

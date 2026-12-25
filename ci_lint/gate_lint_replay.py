@@ -32,7 +32,14 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.gate_lint_host import (
-    BOSN_COMMANDS, FIX, RULE, TEST_WORDS, bosn_ci_run_args, cmd_name, lint_like, runs_lint_command,
+    BOSN_COMMANDS,
+    FIX,
+    RULE,
+    TEST_WORDS,
+    bosn_ci_run_args,
+    cmd_name,
+    lint_like,
+    runs_lint_command,
 )
 from ci_lint.lane_cache import LaneConfig
 from ci_lint.repo_files import read_source_text
@@ -43,7 +50,18 @@ from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 WORKFLOW_DIR = ".github/workflows"
 DEFAULT_WORKFLOW = f"{WORKFLOW_DIR}/ci.yml"
 LINT_TOOLS: frozenset[str] = frozenset(
-    {"ruff", "basedpyright", "pylint", "pyright", "eslint", "clang-tidy", "rustfmt", "cargo-clippy", "cargo-dylint", "cargo-fmt"}
+    {
+        "ruff",
+        "basedpyright",
+        "pylint",
+        "pyright",
+        "eslint",
+        "clang-tidy",
+        "rustfmt",
+        "cargo-clippy",
+        "cargo-dylint",
+        "cargo-fmt",
+    }
 )
 CI_PY_LINT: frozenset[str] = frozenset({"fmt", "clippy", "lint", "dylint", "format"})
 # A lint tool named as a package to install/fetch, not run: `pip install
@@ -184,9 +202,15 @@ class _Scan:
             ok = loaded.status == LoadStatus.OK and isinstance(loaded.document, dict)
             self.docs[rel] = _Doc(as_dict(loaded.document) if ok else None)
             if not ok:
-                self.findings.append(Finding(
-                    rule=RULE, path=rel, status=Status.NEEDS_REVIEW, fix=FIX,
-                    message=f"cannot parse the workflow bosn replays ({loaded.reason}); its jobs' lint steps are unchecked"))
+                self.findings.append(
+                    Finding(
+                        rule=RULE,
+                        path=rel,
+                        status=Status.NEEDS_REVIEW,
+                        fix=FIX,
+                        message=f"cannot parse the workflow bosn replays ({loaded.reason}); its jobs' lint steps are unchecked",
+                    )
+                )
         return self.docs[rel].document
 
     def lint_steps(self, rel: str, job_id: str, depth: int = 0) -> list[LintStep]:
@@ -259,12 +283,19 @@ def check_replayed_jobs(repo_root: Path, refs: Sequence[JobRef]) -> list[Finding
     for hit in _collect(scan, refs).values():
         cmd = hit.step.command
         line = _line_of(repo_root, hit.workflow, hit.job, None if cmd == LINT_NAMED else cmd)
-        scan.findings.append(Finding(
-            rule=RULE, path=hit.workflow, line=line, fix=FIX,
-            message=(f"job '{hit.job}' {'is lint-named' if cmd == LINT_NAMED else f'runs lint (`{cmd[:100]}`)'} "
-                     f"and is replayed through bosn by {', '.join(hit.by)}")))
+        scan.findings.append(
+            Finding(
+                rule=RULE,
+                path=hit.workflow,
+                line=line,
+                fix=FIX,
+                message=(
+                    f"job '{hit.job}' {'is lint-named' if cmd == LINT_NAMED else f'runs lint (`{cmd[:100]}`)'} "
+                    f"and is replayed through bosn by {', '.join(hit.by)}"
+                ),
+            )
+        )
     return scan.findings
-
 
 
 # ── replay targets hidden inside a bosn-tooled lane's script ─────────────────
@@ -437,22 +468,33 @@ def _bosn_script_lanes(repo_root: Path, lanes: Sequence[LaneConfig]) -> list[Lan
     launches it. (A lane that runs `bosn ci run` is read from its argv; one
     that runs `bosn run --task` is a bosn.toml task, clause 3.)"""
 
-    return [lane for lane in lanes
-            if any(cmd_name(tool) in BOSN_COMMANDS for tool in lane.tools)
-            and not any(cmd_name(token) in BOSN_COMMANDS for token in lane.run)]
+    return [
+        lane
+        for lane in lanes
+        if any(cmd_name(tool) in BOSN_COMMANDS for tool in lane.tools)
+        and not any(cmd_name(token) in BOSN_COMMANDS for token in lane.run)
+    ]
 
 
 def _unresolved(lane: LaneConfig) -> Finding:
     return Finding(
-        rule=RULE, path="local gate", status=Status.NEEDS_REVIEW,
-        message=(f"lane '{lane.id}' declares bosn in tools but no workflow job it replays could be read from "
-                 f"`{' '.join(lane.run)[:100]}`, so its replayed steps are unchecked for lint"),
-        fix=("declare the jobs the lane replays in [[gate.replay.jobs]] (source-job = \"ci.yml:<job>\", lanes = [...]) "
-             "or [[gate.replay.selections]], or make the lane's run the `bosn ci run --workflow W --job J` argv"))
+        rule=RULE,
+        path="local gate",
+        status=Status.NEEDS_REVIEW,
+        message=(
+            f"lane '{lane.id}' declares bosn in tools but no workflow job it replays could be read from "
+            f"`{' '.join(lane.run)[:100]}`, so its replayed steps are unchecked for lint"
+        ),
+        fix=(
+            'declare the jobs the lane replays in [[gate.replay.jobs]] (source-job = "ci.yml:<job>", lanes = [...]) '
+            "or [[gate.replay.selections]], or make the lane's run the `bosn ci run --workflow W --job J` argv"
+        ),
+    )
 
 
-def script_replays(repo_root: Path, lanes: Sequence[LaneConfig], declared_lanes: Sequence[str] = (),
-                   reported_lanes: Sequence[str] = ()) -> ScriptReplays:
+def script_replays(
+    repo_root: Path, lanes: Sequence[LaneConfig], declared_lanes: Sequence[str] = (), reported_lanes: Sequence[str] = ()
+) -> ScriptReplays:
     """Every bosn-tooled lane whose own `run` is not a `bosn ci run` argv: the
     replay targets its script launches. A script shared by several lanes
     cannot be split per lane statically, so its targets are attributed to the
@@ -470,6 +512,8 @@ def script_replays(repo_root: Path, lanes: Sequence[LaneConfig], declared_lanes:
     refs: list[JobRef] = []
     for rel, lane_ids in by_script.items():
         label = f"{rel} (bosn lanes: {', '.join(lane_ids)})"
-        refs.extend(JobRef(t.workflow, t.job, label)
-                    for t in sorted(script_targets(repo_root, repo_root / rel), key=lambda t: (t.workflow, t.job)))
+        refs.extend(
+            JobRef(t.workflow, t.job, label)
+            for t in sorted(script_targets(repo_root, repo_root / rel), key=lambda t: (t.workflow, t.job))
+        )
     return ScriptReplays(tuple(refs), tuple(findings))

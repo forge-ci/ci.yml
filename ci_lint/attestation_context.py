@@ -1,4 +1,5 @@
 """Trusted event parsing for a one-line GitHub attestation publisher."""
+
 from __future__ import annotations
 
 import json

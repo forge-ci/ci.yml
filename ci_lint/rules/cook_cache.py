@@ -30,12 +30,11 @@ CACHE-018 (interim): a cooking setup-soldr step in `ci-pre.yml` is a
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.tools import find_commands
 from ci_lint.schema import CiToml

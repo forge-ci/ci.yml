@@ -138,8 +138,7 @@ class Plan:
             "event_name": self.event_name,
             "tags": list(self.tags),
             "platforms": [
-                {"id": p.id, "target": p.target, "runs_on": p.runs_on, "group": p.group}
-                for p in self.platforms
+                {"id": p.id, "target": p.target, "runs_on": p.runs_on, "group": p.group} for p in self.platforms
             ],
             "suites": list(self.suites),
             "dylint_targets": list(self.dylint_targets),
@@ -312,9 +311,7 @@ def _compute_lane_digests(
     fast_platforms_payload: list[JsonValue] = [
         {"id": pid, "target": ci.platforms[pid].target} for pid in sorted(fast_platform_ids)
     ]
-    digests["fast"] = _lane_digest(
-        {"platforms": fast_platforms_payload, "suites": sorted(fast_suites), "env": env}
-    )
+    digests["fast"] = _lane_digest({"platforms": fast_platforms_payload, "suites": sorted(fast_suites), "env": env})
 
     digests["dylint"] = _lane_digest({"targets": sorted(dylint_targets), "env": env})
 
@@ -383,9 +380,7 @@ def compute_plan(  # noqa: C901
     resolved = resolve_flow(ci, flow_id)
     platforms = _expand_platforms(ci, resolved.platforms)
     suites = _expand_suites(ci, resolved.suites)
-    reasons.append(
-        f"flow '{flow_id}' base: platforms={sorted(platforms)}, suites={sorted(suites)}"
-    )
+    reasons.append(f"flow '{flow_id}' base: platforms={sorted(platforms)}, suites={sorted(suites)}")
 
     cache_mode = "write" if resolved.cache == "write" else "read"
     flow_publish = resolved.publish
@@ -415,13 +410,9 @@ def compute_plan(  # noqa: C901
                     # `[ci-perf][no-test]` still runs perf regardless of tag
                     # order in the title (ci.yml#46: the perf loop must stay
                     # build+perf only, not empty).
-                    test_suite_ids = {
-                        sid for sid, s in ci.suites.items() if s.kind != "bench"
-                    }
+                    test_suite_ids = {sid for sid, s in ci.suites.items() if s.kind != "bench"}
                     removed_tests = suites & test_suite_ids
-                    reasons.append(
-                        f"tag '[{token}]' removes test suites {sorted(removed_tests)}"
-                    )
+                    reasons.append(f"tag '[{token}]' removes test suites {sorted(removed_tests)}")
                     suites -= test_suite_ids
                 elif rule.remove.suites is not None:
                     removed = _expand_suites(ci, rule.remove.suites)
@@ -438,7 +429,7 @@ def compute_plan(  # noqa: C901
         # Derived tags not declared in [tags]: platform id, platform group,
         # ci-test-<suite>, no-test-<suite>, ci-perf-<group>.
         if token.startswith("ci-"):
-            rest = token[len("ci-"):]
+            rest = token[len("ci-") :]
             if rest in platform_ids:
                 platforms.add(rest)
                 reasons.append(f"tag '[{token}]' adds platform '{rest}'")
@@ -449,7 +440,7 @@ def compute_plan(  # noqa: C901
                 reasons.append(f"tag '[{token}]' adds platform group '{rest}': {sorted(added)}")
                 continue
             if rest.startswith("test-"):
-                sid = rest[len("test-"):]
+                sid = rest[len("test-") :]
                 if sid in suite_ids:
                     suites.add(sid)
                     reasons.append(f"tag '[{token}]' adds suite '{sid}'")
@@ -460,7 +451,7 @@ def compute_plan(  # noqa: C901
                     reasons.append(f"tag '[{token}]' adds suite 'perf' (derived {token})")
                     continue
         if token.startswith("no-test-"):
-            sid = token[len("no-test-"):]
+            sid = token[len("no-test-") :]
             if sid in suite_ids:
                 suites.discard(sid)
                 mergeable = False
@@ -487,7 +478,9 @@ def compute_plan(  # noqa: C901
         reasons.append(f"workflow_dispatch pinned to sha={dispatch_sha}")
 
     plan_platforms = tuple(
-        PlanPlatform(id=pid, target=ci.platforms[pid].target, runs_on=ci.platforms[pid].runs_on, group=ci.platforms[pid].group)
+        PlanPlatform(
+            id=pid, target=ci.platforms[pid].target, runs_on=ci.platforms[pid].runs_on, group=ci.platforms[pid].group
+        )
         for pid in sorted(platforms)
     )
 

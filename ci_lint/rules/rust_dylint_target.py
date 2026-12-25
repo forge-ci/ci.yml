@@ -37,8 +37,8 @@ from ci_lint.finding import Finding
 from ci_lint.rules.test_invocations import (
     allowed,
     is_cargo_token,
-    normalize_expr,
     logical_lines,
+    normalize_expr,
     raw_lines_of,
     script_calls,
     source_line,

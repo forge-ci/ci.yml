@@ -34,7 +34,7 @@ from dataclasses import dataclass
 from typing import Callable, cast
 
 from ci_lint.cargo_messages import JsonValue
-from ci_lint.github_api import FetchStatusFn, HttpResult, WriteFn
+from ci_lint.github_api import FetchStatusFn, HttpResult
 from ci_lint.settings_audit import (
     API_ROOT,
     RepoFacts,
@@ -203,23 +203,77 @@ def evaluate(
     queue = _has_active_merge_queue(_ruleset_payloads(rulesets), default_branch)
     allow = facts.allow_auto_merge if facts is not None else None
     if facts is None or allow is None:
-        return RepoPolicy(full_name, default_branch, archived, fork, allow, contexts, queue, "unreadable",
-                          "the repository payload carries no allow_auto_merge (admin-only on private "
-                          "repositories); never treated as policed")
+        return RepoPolicy(
+            full_name,
+            default_branch,
+            archived,
+            fork,
+            allow,
+            contexts,
+            queue,
+            "unreadable",
+            "the repository payload carries no allow_auto_merge (admin-only on private "
+            "repositories); never treated as policed",
+        )
     if allow and not contexts:
-        return RepoPolicy(full_name, default_branch, archived, fork, allow, contexts, queue, "unpoliced",
-                          "allow_auto_merge is on but the default branch requires no status check")
+        return RepoPolicy(
+            full_name,
+            default_branch,
+            archived,
+            fork,
+            allow,
+            contexts,
+            queue,
+            "unpoliced",
+            "allow_auto_merge is on but the default branch requires no status check",
+        )
     if queue:
-        return RepoPolicy(full_name, default_branch, archived, fork, allow, contexts, queue, "policed-by-queue",
-                          "an active merge queue with required checks is the merge path")
+        return RepoPolicy(
+            full_name,
+            default_branch,
+            archived,
+            fork,
+            allow,
+            contexts,
+            queue,
+            "policed-by-queue",
+            "an active merge queue with required checks is the merge path",
+        )
     if not contexts:
-        return RepoPolicy(full_name, default_branch, archived, fork, allow, contexts, queue, "no-checks",
-                          "no required status check on the default branch; auto-merge must stay off")
+        return RepoPolicy(
+            full_name,
+            default_branch,
+            archived,
+            fork,
+            allow,
+            contexts,
+            queue,
+            "no-checks",
+            "no required status check on the default branch; auto-merge must stay off",
+        )
     if allow:
-        return RepoPolicy(full_name, default_branch, archived, fork, allow, contexts, queue, "policed",
-                          "auto-merge is on and policed by required checks")
-    return RepoPolicy(full_name, default_branch, archived, fork, allow, contexts, queue, "enable",
-                      "required checks exist but auto-merge is off: a green PR cannot land unattended")
+        return RepoPolicy(
+            full_name,
+            default_branch,
+            archived,
+            fork,
+            allow,
+            contexts,
+            queue,
+            "policed",
+            "auto-merge is on and policed by required checks",
+        )
+    return RepoPolicy(
+        full_name,
+        default_branch,
+        archived,
+        fork,
+        allow,
+        contexts,
+        queue,
+        "enable",
+        "required checks exist but auto-merge is off: a green PR cannot land unattended",
+    )
 
 
 def _set_auto_merge(write: HttpWriteFn, token: str, full_name: str, value: bool) -> HttpResult:

@@ -48,7 +48,7 @@ class _Repo(unittest.TestCase):
 
 class Gate014Test(_Repo):
     def test_a_local_gate_only_repo_without_push_is_clean(self) -> None:
-        self.write("local-gate.toml", "[gate]\nrun = [\"./ci.py\"]\n")
+        self.write("local-gate.toml", '[gate]\nrun = ["./ci.py"]\n')
         self.assertEqual(self.rules(), [])
 
     def test_a_delegating_push_with_a_lint_lane_is_clean(self) -> None:
@@ -64,8 +64,11 @@ class Gate014Test(_Repo):
         self.assertEqual(check_gate_014(self.root), [])
 
     def test_a_push_that_attests_and_pushes_itself_is_flagged_per_line(self) -> None:
-        self.write("push", "#!/usr/bin/env python\nrun(['python', '-m', 'ci.attest'])\nrun(['git', 'push', 'origin'])\n"
-                   "run(['gh', 'pr', 'create', '--fill'])\n")
+        self.write(
+            "push",
+            "#!/usr/bin/env python\nrun(['python', '-m', 'ci.attest'])\nrun(['git', 'push', 'origin'])\n"
+            "run(['gh', 'pr', 'create', '--fill'])\n",
+        )
         findings = check_gate_014(self.root)
         messages = [f.message for f in findings]
         self.assertIn("`./push` does not delegate to the prooft runner", messages)
@@ -87,8 +90,11 @@ class Gate014Test(_Repo):
         self.assertEqual(check_gate_014(self.root), [])
 
     def test_docstring_prose_does_not_count(self) -> None:
-        self.write("push", '#!/usr/bin/env python\n"""Publish.\n\nNo more `git push origin HEAD` by hand.\n"""\n'
-                   'import os\nimport sys\n\nos.execvp("prooft", ["prooft", "--push", *sys.argv[1:]])\n')
+        self.write(
+            "push",
+            '#!/usr/bin/env python\n"""Publish.\n\nNo more `git push origin HEAD` by hand.\n"""\n'
+            'import os\nimport sys\n\nos.execvp("prooft", ["prooft", "--push", *sys.argv[1:]])\n',
+        )
         self.assertEqual(check_gate_014(self.root), [])
 
     def test_a_long_push_that_mentions_prooft_needs_review(self) -> None:
@@ -105,22 +111,29 @@ class Gate017Test(_Repo):
 
     def test_lanes_without_run_are_not_runnable(self) -> None:
         self.write("push", DELEGATING_PUSH)
-        self.write("ci-attestations.yml", "version: 1\nlanes:\n  lint: {max-age-hours: 24}\n"
-                   "gates:\n  python/all/lint: {lane: lint}\n")
+        self.write(
+            "ci-attestations.yml",
+            "version: 1\nlanes:\n  lint: {max-age-hours: 24}\ngates:\n  python/all/lint: {lane: lint}\n",
+        )
         findings = check_gate_017(self.root)
         self.assertEqual(len(findings), 1)
         self.assertIn("no runnable lint lane", findings[0].message)
 
     def test_only_a_test_lane_is_not_enough(self) -> None:
         self.write("push", DELEGATING_PUSH)
-        self.write("ci-attestations.yml", "version: 1\nlanes:\n  tests:\n    run: [./test]\n"
-                   "gates:\n  python/linux-x64/test: {lane: tests}\n")
+        self.write(
+            "ci-attestations.yml",
+            "version: 1\nlanes:\n  tests:\n    run: [./test]\ngates:\n  python/linux-x64/test: {lane: tests}\n",
+        )
         self.assertEqual([f.rule for f in check_gate_017(self.root)], ["GATE-017"])
 
     def test_a_declared_lint_stage_counts(self) -> None:
         self.write("push", DELEGATING_PUSH)
-        self.write("ci-attestations.yml", "version: 1\nlanes:\n  gate:\n    run: [./lint]\n    stage: lint\n"
-                   "gates:\n  general/linux-x64/static-checks: {lane: gate}\n")
+        self.write(
+            "ci-attestations.yml",
+            "version: 1\nlanes:\n  gate:\n    run: [./lint]\n    stage: lint\n"
+            "gates:\n  general/linux-x64/static-checks: {lane: gate}\n",
+        )
         self.assertEqual(check_gate_017(self.root), [])
 
 
@@ -131,21 +144,32 @@ class Gate019Test(_Repo):
         self.assertEqual(check_gate_019(self.root), [])
 
     def test_a_locally_attested_test_gate_is_flagged(self) -> None:
-        self.write("ci-attestations.yml", RUST_POLICY.replace(
-            "jobs:", "  rust/x86_64-unknown-linux-gnu/test: {lane: rust}\njobs:"))
+        self.write(
+            "ci-attestations.yml",
+            RUST_POLICY.replace("jobs:", "  rust/x86_64-unknown-linux-gnu/test: {lane: rust}\njobs:"),
+        )
         findings = check_gate_019(self.root)
         self.assertEqual([f.rule for f in findings], ["GATE-019"])
         self.assertIn("rust/x86_64-unknown-linux-gnu/test", findings[0].message)
 
     def test_vm_and_emulation_lanes_are_test_class(self) -> None:
-        self.write("ci-attestations.yml", RUST_POLICY.replace(
-            "jobs:", "  rust/x86_64-pc-windows-msvc/probe: {lane: rust, fidelity: emulation}\n"
-            "  rust/x86_64-pc-windows-msvc/guest: {lane: rust, fidelity: vm}\njobs:"))
+        self.write(
+            "ci-attestations.yml",
+            RUST_POLICY.replace(
+                "jobs:",
+                "  rust/x86_64-pc-windows-msvc/probe: {lane: rust, fidelity: emulation}\n"
+                "  rust/x86_64-pc-windows-msvc/guest: {lane: rust, fidelity: vm}\njobs:",
+            ),
+        )
         self.assertEqual([f.rule for f in check_gate_019(self.root)], ["GATE-019", "GATE-019"])
 
     def test_a_test_stage_lane_is_flagged(self) -> None:
-        self.write("ci-attestations.yml", RUST_POLICY.replace(
-            "  rust: {run: soldr}\n", "  rust: {run: soldr}\n  gate:\n    stage: test\n    run: [./ci.py]\n"))
+        self.write(
+            "ci-attestations.yml",
+            RUST_POLICY.replace(
+                "  rust: {run: soldr}\n", "  rust: {run: soldr}\n  gate:\n    stage: test\n    run: [./ci.py]\n"
+            ),
+        )
         findings = check_gate_019(self.root)
         self.assertEqual([f.rule for f in findings], ["GATE-019"])
         self.assertIn("stage: test", findings[0].message)
@@ -155,27 +179,46 @@ class Gate019Test(_Repo):
         self.assertEqual([f.rule for f in check_gate_019(self.root)], ["GATE-019"])
 
     def test_cross_target_lint_is_local_lint(self) -> None:
-        self.write("ci-attestations.yml", RUST_POLICY.replace(
-            "  rust: {run: soldr}\n", "  rust: {run: soldr}\n  cross: {run: [soldr, lint, rust], stage: lint}\n").replace(
-            "jobs:", "  rust/x86_64-pc-windows-msvc/clippy: {lane: cross}\n"
-            "  rust/x86_64-pc-windows-msvc/dylint: {lane: cross}\n"
-            "  rust/aarch64-apple-darwin/dylint: {lane: rust}\n"
-            "  rust/aarch64-apple-darwin/clippy: {lane: rust}\njobs:"))
+        self.write(
+            "ci-attestations.yml",
+            RUST_POLICY.replace(
+                "  rust: {run: soldr}\n", "  rust: {run: soldr}\n  cross: {run: [soldr, lint, rust], stage: lint}\n"
+            ).replace(
+                "jobs:",
+                "  rust/x86_64-pc-windows-msvc/clippy: {lane: cross}\n"
+                "  rust/x86_64-pc-windows-msvc/dylint: {lane: cross}\n"
+                "  rust/aarch64-apple-darwin/dylint: {lane: rust}\n"
+                "  rust/aarch64-apple-darwin/clippy: {lane: rust}\njobs:",
+            ),
+        )
         self.assertEqual(check_gate_019(self.root), [])
 
     def test_a_locally_attested_cross_target_test_is_flagged(self) -> None:
-        self.write("ci-attestations.yml", RUST_POLICY.replace(
-            "jobs:", "  rust/x86_64-pc-windows-msvc/test: {lane: rust}\n"
-            "  rust/aarch64-apple-darwin/cross-run: {lane: rust}\njobs:"))
+        self.write(
+            "ci-attestations.yml",
+            RUST_POLICY.replace(
+                "jobs:",
+                "  rust/x86_64-pc-windows-msvc/test: {lane: rust}\n"
+                "  rust/aarch64-apple-darwin/cross-run: {lane: rust}\njobs:",
+            ),
+        )
         findings = check_gate_019(self.root)
         self.assertEqual([(f.rule, f.status) for f in findings], [("GATE-019", Status.VIOLATION)] * 2)
 
     def test_a_ci_toml_target_without_local_lint_needs_review(self) -> None:
-        self.write("ci-attestations.yml", RUST_POLICY.replace(
-            "jobs:", "  rust/x86_64-unknown-linux-gnu/dylint: {lane: rust}\n"
-            "  rust/x86_64-pc-windows-msvc/clippy: {lane: rust}\njobs:"))
-        self.write("ci.toml", '[platforms]\nlinux-x64 = { target = "x86_64-unknown-linux-gnu" }\n'
-                   'windows-x64 = { target = "x86_64-pc-windows-msvc" }\n')
+        self.write(
+            "ci-attestations.yml",
+            RUST_POLICY.replace(
+                "jobs:",
+                "  rust/x86_64-unknown-linux-gnu/dylint: {lane: rust}\n"
+                "  rust/x86_64-pc-windows-msvc/clippy: {lane: rust}\njobs:",
+            ),
+        )
+        self.write(
+            "ci.toml",
+            '[platforms]\nlinux-x64 = { target = "x86_64-unknown-linux-gnu" }\n'
+            'windows-x64 = { target = "x86_64-pc-windows-msvc" }\n',
+        )
         findings = check_gate_019(self.root)
         self.assertEqual([(f.rule, f.status) for f in findings], [("GATE-019", Status.NEEDS_REVIEW)])
         self.assertIn("x86_64-pc-windows-msvc", findings[0].message)
@@ -184,8 +227,19 @@ class Gate019Test(_Repo):
     def test_test_words(self) -> None:
         for check in ("test", "unit", "nextest", "client-test", "cross-run", "wine", "bosn_replay", "e2e"):
             self.assertTrue(is_test_check(check), check)
-        for check in ("fmt", "clippy", "dylint", "deps", "static", "guards", "client-lint", "attest", "cross-clippy",
-                      "cross-dylint", "dylint-product"):
+        for check in (
+            "fmt",
+            "clippy",
+            "dylint",
+            "deps",
+            "static",
+            "guards",
+            "client-lint",
+            "attest",
+            "cross-clippy",
+            "cross-dylint",
+            "dylint-product",
+        ):
             self.assertFalse(is_test_check(check), check)
 
 

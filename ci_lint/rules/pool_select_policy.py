@@ -86,8 +86,14 @@ def scan_text(text: str, rel_path: str) -> list[Finding]:
 
 
 def _violation(rel_path: str, line: int, message: str, fix: str) -> Finding:
-    return Finding(rule=RULE, path=rel_path, line=line, status=Status.VIOLATION, message=message,
-                   fix=f"{fix} ({POLICY}; a deliberate exception takes a same-line `# ci-lint: allow {RULE} <reason>`)")
+    return Finding(
+        rule=RULE,
+        path=rel_path,
+        line=line,
+        status=Status.VIOLATION,
+        message=message,
+        fix=f"{fix} ({POLICY}; a deliberate exception takes a same-line `# ci-lint: allow {RULE} <reason>`)",
+    )
 
 
 def _is_expression(value: str) -> bool:
@@ -103,29 +109,51 @@ def _check_step(entries: dict[str, Entry], rel_path: str, uses_line: int) -> lis
     elif maximum is not None and not _is_expression(maximum.value):
         bound = -1
     minimum = entries.get("min-idle")
-    if minimum is not None and minimum.value.isdecimal() and bound >= 1 and int(minimum.value) > bound \
-            and not allowed(minimum.raw, RULE):
-        found.append(_violation(
-            rel_path, minimum.line,
-            f"pool-select `min-idle: {minimum.value}` is above the bound {bound}: the step fails (a value that high "
-            "would route every job to hosted runners)",
-            f"lower `min-idle` to at most {bound}, or use `bypass-reason` and `bypass-until` for a deliberate bypass"))
+    if (
+        minimum is not None
+        and minimum.value.isdecimal()
+        and bound >= 1
+        and int(minimum.value) > bound
+        and not allowed(minimum.raw, RULE)
+    ):
+        found.append(
+            _violation(
+                rel_path,
+                minimum.line,
+                f"pool-select `min-idle: {minimum.value}` is above the bound {bound}: the step fails (a value that high "
+                "would route every job to hosted runners)",
+                f"lower `min-idle` to at most {bound}, or use `bypass-reason` and `bypass-until` for a deliberate bypass",
+            )
+        )
     reason, until = entries.get("bypass-reason"), entries.get("bypass-until")
     if (reason is None) != (until is None) or (reason and until and bool(reason.value) != bool(until.value)):
         anchor = reason or until
         assert anchor is not None
         if not allowed(anchor.raw, RULE):
             missing = "bypass-until (an expiry)" if until is None or not until.value else "bypass-reason"
-            found.append(_violation(
-                rel_path, anchor.line,
-                f"pool-select bypass has no {missing}: a bypass needs both a reason and an expiry, and the step fails",
-                "set `bypass-reason` and `bypass-until` (RFC 3339, e.g. 2026-12-01T00:00:00Z) together, or remove both"))
-    if until is not None and until.value and not _is_expression(until.value) and not _RFC3339.match(until.value) \
-            and not allowed(until.raw, RULE):
-        found.append(_violation(
-            rel_path, until.line,
-            f"pool-select `bypass-until: {until.value}` is not an RFC 3339 timestamp with an offset: the step fails",
-            "use e.g. `2026-12-01T00:00:00Z`"))
+            found.append(
+                _violation(
+                    rel_path,
+                    anchor.line,
+                    f"pool-select bypass has no {missing}: a bypass needs both a reason and an expiry, and the step fails",
+                    "set `bypass-reason` and `bypass-until` (RFC 3339, e.g. 2026-12-01T00:00:00Z) together, or remove both",
+                )
+            )
+    if (
+        until is not None
+        and until.value
+        and not _is_expression(until.value)
+        and not _RFC3339.match(until.value)
+        and not allowed(until.raw, RULE)
+    ):
+        found.append(
+            _violation(
+                rel_path,
+                until.line,
+                f"pool-select `bypass-until: {until.value}` is not an RFC 3339 timestamp with an offset: the step fails",
+                "use e.g. `2026-12-01T00:00:00Z`",
+            )
+        )
     return found
 
 

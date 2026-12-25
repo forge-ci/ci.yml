@@ -18,7 +18,7 @@ from ci_lint.finding import Finding
 from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.pkg_abi3 import check_pkg_008
 from ci_lint.rules.pkg_one_compile import check_pkg_009
-from ci_lint.schema import CliBinary, CiToml
+from ci_lint.schema import CiToml, CliBinary
 from ci_lint.toml_cursor import TomlValue
 from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus
@@ -47,9 +47,7 @@ def check_pkg_007(repo_root: Path) -> list[Finding]:
             continue
         doc = as_dict(wf.document)
         for job_id, job in jobs_of(doc).items():
-            run_texts = [
-                s.get("run") for s in steps_of(job) if isinstance(s.get("run"), str)
-            ]
+            run_texts = [s.get("run") for s in steps_of(job) if isinstance(s.get("run"), str)]
             joined = "\n".join(t for t in run_texts if isinstance(t, str))
             if not (_LINUX_GNU_TARGET_RE.search(joined) and _RELEASE_FLAG_RE.search(joined)):
                 continue  # not a release build of a *-unknown-linux-gnu wheel
@@ -143,7 +141,7 @@ def check_pkg_004(repo_root: Path) -> list[Finding]:  # noqa: C901
             Finding(
                 rule="PKG-004",
                 path="pyproject.toml",
-                message=f"[build-system].build-backend = {backend!r}, expected \"soldr\"",
+                message=f'[build-system].build-backend = {backend!r}, expected "soldr"',
                 fix='set [build-system] build-backend = "soldr" in pyproject.toml',
             )
         )
@@ -176,8 +174,10 @@ def check_pkg_004(repo_root: Path) -> list[Finding]:  # noqa: C901
             if not isinstance(entries, list):
                 continue
             for entry in entries:
-                name = entry if isinstance(entry, str) else (
-                    entry.get("include-group") if isinstance(entry, dict) else None
+                name = (
+                    entry
+                    if isinstance(entry, str)
+                    else (entry.get("include-group") if isinstance(entry, dict) else None)
                 )
                 if isinstance(name, str) and "maturin" in name.lower():
                     findings.append(
@@ -199,19 +199,18 @@ def check_pkg_004(repo_root: Path) -> list[Finding]:  # noqa: C901
             if pkg_name == "soldr":
                 continue
             deps = pkg.get("dependencies")
-            dep_names = {
-                d.get("name")
-                for d in deps
-                if isinstance(d, dict) and isinstance(d.get("name"), str)
-            } if isinstance(deps, list) else set()
+            dep_names = (
+                {d.get("name") for d in deps if isinstance(d, dict) and isinstance(d.get("name"), str)}
+                if isinstance(deps, list)
+                else set()
+            )
             if "maturin" in dep_names:
                 findings.append(
                     Finding(
                         rule="PKG-004",
                         path="uv.lock",
                         message=f"uv.lock: package '{pkg_name}' depends on maturin directly",
-                        fix=f"remove the direct maturin dependency from '{pkg_name}'; only soldr may "
-                        "depend on maturin",
+                        fix=f"remove the direct maturin dependency from '{pkg_name}'; only soldr may depend on maturin",
                     )
                 )
     return findings
@@ -270,7 +269,7 @@ def check_pkg_003(ci: CiToml, repo_root: Path) -> list[Finding]:
                 path="pyproject.toml",
                 message=f"[tool.soldr.pep517].bundle-bins {bundle_bins} does not include "
                 f"'{ci.python.cli.crate}' (as a plain string, or as a table with "
-                f"bin = \"{ci.python.cli.name}\")",
+                f'bin = "{ci.python.cli.name}")',
                 fix=f'add "{ci.python.cli.crate}" (or {{ bin = "{ci.python.cli.name}", package = '
                 f'"{ci.python.cli.crate}" }}) to [tool.soldr.pep517].bundle-bins in pyproject.toml',
             )
@@ -312,9 +311,7 @@ def check_pkg_005(repo_root: Path) -> list[Finding]:
     # git-tracked (or not-yet-ignored) files under src/ only (ci_lint.repo_files):
     # round-1A's `src_dir.rglob("*.py")` also walked gitignored build output
     # such as a stray `src/**/.venv/`, `src/**/__pycache__/` or vendored tree.
-    py_files = [
-        repo_root / rel for rel in list_repo_files(repo_root) if rel.startswith("src/") and rel.endswith(".py")
-    ]
+    py_files = [repo_root / rel for rel in list_repo_files(repo_root) if rel.startswith("src/") and rel.endswith(".py")]
     for f in py_files:
         try:
             tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
@@ -386,8 +383,7 @@ def check_pkg_001(ci: CiToml) -> list[Finding]:
         Finding(
             rule="PKG-001",
             path=f"ci.toml#flow.{flow.id}",
-            message=f"flow '{flow.id}' has no required suite whose run command performs a wheel "
-            "install smoke test",
+            message=f"flow '{flow.id}' has no required suite whose run command performs a wheel install smoke test",
             fix='add a suite (e.g. suites.smoke = { run = "ci/wheel.py smoke", required = true }) '
             f"that builds the wheel, installs it into a clean venv, and smoke-tests it, and select "
             f"it in flow.{flow.id}.suites",

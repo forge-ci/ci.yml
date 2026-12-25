@@ -11,7 +11,6 @@ from ci_lint.finding import Finding, Status
 from ci_lint.rules.ghapi_reread import check_ghapi_001, scanned_scripts, shell_loops
 from ci_lint.tests.helpers import requires_yaml_tooling
 
-
 PY_POLL = """\
 import subprocess
 import time
@@ -100,9 +99,7 @@ class PythonTest(_Repo):
         self.assertEqual([], check_ghapi_001(self.tmp))
 
     def test_conditional_header_passes(self) -> None:
-        src = PY_POLL.replace(
-            '"--json", "status"]', '"--json", "status", "-H", "If-None-Match: x"]'
-        )
+        src = PY_POLL.replace('"--json", "status"]', '"--json", "status", "-H", "If-None-Match: x"]')
         self.write("ci/watch.py", src)
         self.assertEqual([], check_ghapi_001(self.tmp))
 
@@ -121,9 +118,7 @@ class PythonTest(_Repo):
             "import subprocess, time\ndef main():\n    for _ in range(30):\n        time.sleep(2)\n"
             "        subprocess.run(['gh', 'run', 'list', '--limit', '10'])\n",
         )
-        self.assertEqual(
-            [Status.NEEDS_REVIEW], self.statuses(check_ghapi_001(self.tmp))
-        )
+        self.assertEqual([Status.NEEDS_REVIEW], self.statuses(check_ghapi_001(self.tmp)))
 
     def test_non_literal_wrapper_call_is_needs_review(self) -> None:
         src = PY_WRAPPER_POLL.replace(
@@ -131,9 +126,7 @@ class PythonTest(_Repo):
             "gh_json(cmd)",
         )
         self.write("ci/poll.py", src)
-        self.assertEqual(
-            [Status.NEEDS_REVIEW], self.statuses(check_ghapi_001(self.tmp))
-        )
+        self.assertEqual([Status.NEEDS_REVIEW], self.statuses(check_ghapi_001(self.tmp)))
 
     def test_no_sleep_pagination_and_writes_are_clean(self) -> None:
         self.write(
@@ -147,9 +140,7 @@ class PythonTest(_Repo):
     def test_allow_comment_on_loop_line(self) -> None:
         self.write(
             "ci/watch.py",
-            PY_POLL.replace(
-                "while True:", "while True:  # ci-lint: allow GHAPI-001 one-shot"
-            ),
+            PY_POLL.replace("while True:", "while True:  # ci-lint: allow GHAPI-001 one-shot"),
         )
         self.assertEqual([], check_ghapi_001(self.tmp))
 
@@ -192,9 +183,7 @@ class ShellScriptTest(_Repo):
             "ci/wait.sh",
             "for i in $(seq 30); do gh run view 1 --json status; sleep 10; done\n",
         )
-        self.assertEqual(
-            [Status.NEEDS_REVIEW], self.statuses(check_ghapi_001(self.tmp))
-        )
+        self.assertEqual([Status.NEEDS_REVIEW], self.statuses(check_ghapi_001(self.tmp)))
 
     def test_allow_comment_on_read_line(self) -> None:
         self.write(
@@ -223,9 +212,7 @@ class WorkflowTest(_Repo):
         )
         findings = check_ghapi_001(self.tmp)
         self.assertEqual([Status.VIOLATION, Status.VIOLATION], self.statuses(findings))
-        self.assertTrue(
-            all(f.path == ".github/workflows/release.yml" for f in findings)
-        )
+        self.assertTrue(all(f.path == ".github/workflows/release.yml" for f in findings))
 
     def test_run_watch_allow_comment(self) -> None:
         self.write(

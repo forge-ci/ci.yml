@@ -50,12 +50,15 @@ jobs:
       - run: cmake -B build && cmake --build build
 """
 
-CCACHE_SUMMARY = CCACHE_NO_SUMMARY + """\
+CCACHE_SUMMARY = (
+    CCACHE_NO_SUMMARY
+    + """\
       - if: always()
         run: |
           echo '### linux ccache stats' >> "$GITHUB_STEP_SUMMARY"
           ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
 """
+)
 
 ZCCACHE_RUN = """\
 on: push

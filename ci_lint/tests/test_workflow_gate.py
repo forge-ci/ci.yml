@@ -1,17 +1,17 @@
 """#362: native required selection comes from source, never skip outputs."""
 
-import tempfile
-import unittest
 import contextlib
 import io
 import json
-from unittest.mock import patch
+import tempfile
+import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from ci_lint.cargo_messages import JsonValue
-from ci_lint.workflow_gate import build_plan
 from ci_lint.cli import main
 from ci_lint.tests.helpers import requires_yaml_tooling
+from ci_lint.workflow_gate import build_plan
 
 
 class WorkflowGateTest(unittest.TestCase):

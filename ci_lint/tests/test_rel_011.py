@@ -195,7 +195,9 @@ jobs:
         self.assertEqual([], _check({".github/workflows/release.yml": wf}))
 
     def test_dev_channel_publish_is_not_flagged(self) -> None:
-        wf = FIXED_SOLDR_RELEASE + """\
+        wf = (
+            FIXED_SOLDR_RELEASE
+            + """\
   dev_publish:
     needs: [prepare]
     if: inputs.channel == 'dev'
@@ -203,6 +205,7 @@ jobs:
     steps:
       - run: gh release create dev-abc dist/*
 """
+        )
         self.assertEqual([], _check({".github/workflows/auto-release.yml": wf}))
 
     def test_allow_comments_excuse_both_clauses(self) -> None:

@@ -102,7 +102,7 @@ def _event_visibility(repo_root: Path) -> str | None:
 
 
 def repo_visibility(repo_root: Path, declared: str | None) -> str | None:
-    """"private", "public", or None when nothing typed says which."""
+    """ "private", "public", or None when nothing typed says which."""
 
     sources = (declared, _event_visibility(repo_root))
     if PRIVATE in sources:
@@ -128,7 +128,7 @@ class _Scope:
 
 
 def _json_value(text: str) -> YamlValue:
-    if text.strip()[:1] not in ('[', '{', '"'):
+    if text.strip()[:1] not in ("[", "{", '"'):
         return None
     try:
         return json.loads(text)
@@ -353,8 +353,9 @@ def _finding(path: str, line: int | None, where: str, labels: set[str]) -> Findi
     )
 
 
-def _pool_select_findings(path: str, line: int | None, where: str, steps: list[dict[str, YamlValue]],
-                          scope: _Scope) -> list[Finding]:
+def _pool_select_findings(
+    path: str, line: int | None, where: str, steps: list[dict[str, YamlValue]], scope: _Scope
+) -> list[Finding]:
     findings: list[Finding] = []
     for step in steps:
         uses = step.get("uses")
@@ -367,9 +368,7 @@ def _pool_select_findings(path: str, line: int | None, where: str, steps: list[d
     return findings
 
 
-def _job_findings(
-    wf: ParsedYamlFile, text: str, job_id: str, workflows: tuple[ParsedYamlFile, ...]
-) -> list[Finding]:
+def _job_findings(wf: ParsedYamlFile, text: str, job_id: str, workflows: tuple[ParsedYamlFile, ...]) -> list[Finding]:
     doc = as_dict(wf.document)
     job = jobs_of(doc)[job_id]
     scope = _Scope(doc, job)

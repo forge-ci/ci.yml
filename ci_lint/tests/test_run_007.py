@@ -30,7 +30,9 @@ def _job(runs_on: str, name: str = "lint") -> str:
 @requires_yaml_tooling
 class Run007Test(unittest.TestCase):
     def test_fromjson_pool_var_is_report_only_finding(self) -> None:
-        findings = _check(_job("${{ vars.FORGE_POOL_LABELS != '' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}"))
+        findings = _check(
+            _job("${{ vars.FORGE_POOL_LABELS != '' && fromJSON(vars.FORGE_POOL_LABELS) || 'ubuntu-24.04' }}")
+        )
         self.assertEqual(1, len(findings))
         self.assertEqual("RUN-007", findings[0].rule)
         self.assertEqual(Status.NEEDS_REVIEW, findings[0].status)

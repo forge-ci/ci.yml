@@ -53,9 +53,7 @@ class DylintCoverageRuntimeTest(unittest.TestCase):
         self.assertEqual(6, len(report.required))
 
     def test_results_json_shape_covers_every_declared_target(self) -> None:
-        report = compute_dylint_coverage(
-            self.ci, [self.repo / "results" / "template-dylint-green.json"]
-        )
+        report = compute_dylint_coverage(self.ci, [self.repo / "results" / "template-dylint-green.json"])
         self.assertEqual((), report.findings)
         self.assertEqual(ALL_SIX_TARGETS, report.covered_targets)
 
@@ -96,15 +94,15 @@ class DylintCoverageRuntimeTest(unittest.TestCase):
     # -- RED: sequential results.json, one failed + one never attempted --
 
     def test_sequential_results_json_failed_and_unattempted_targets(self) -> None:
-        report = compute_dylint_coverage(
-            self.ci, [self.repo / "results" / "red-sequential-one-failed.json"]
-        )
+        report = compute_dylint_coverage(self.ci, [self.repo / "results" / "red-sequential-one-failed.json"])
         messages = " ".join(f.message for f in report.findings)
         self.assertIn("aarch64-pc-windows-msvc", messages)  # explicitly failed (rc=101)
         self.assertIn("x86_64-pc-windows-msvc", messages)  # never attempted (sequential stopped)
         self.assertEqual(2, len(report.findings))
         self.assertTrue(all(f.rule == "RUST-003" for f in report.findings))
-        self.assertEqual(ALL_SIX_TARGETS - {"aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"}, report.covered_targets)
+        self.assertEqual(
+            ALL_SIX_TARGETS - {"aarch64-pc-windows-msvc", "x86_64-pc-windows-msvc"}, report.covered_targets
+        )
 
     # -- No evidence at all: every declared target is unconfirmed ---------
 

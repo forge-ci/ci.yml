@@ -48,7 +48,16 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
-from ci_lint.workflow_scan import ParsedYamlFile, as_dict, as_list, get_on_section, jobs_of, load, load_workflows, steps_of
+from ci_lint.workflow_scan import (
+    ParsedYamlFile,
+    as_dict,
+    as_list,
+    get_on_section,
+    jobs_of,
+    load,
+    load_workflows,
+    steps_of,
+)
 from ci_lint.yaml_io import LoadStatus, YamlValue
 
 RULE = "GEN-021"

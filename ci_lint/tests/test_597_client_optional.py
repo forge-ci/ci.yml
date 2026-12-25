@@ -221,15 +221,14 @@ class GatePushProoft597Test(unittest.TestCase):
         )
         self.write(
             "Cargo.toml",
-            '[workspace]\nmembers = []\n[workspace.metadata.soldr]\n'
+            "[workspace]\nmembers = []\n[workspace.metadata.soldr]\n"
             'targets = ["x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]\n',
         )
         for lane_yaml in ("  rust: {run: soldr}\n", "  rust:\n    run: [soldr, lint]\n"):
             with self.subTest(lane=lane_yaml.strip()):
                 self.write(
                     "ci-attestations.yml",
-                    f"version: 1\nlanes:\n{lane_yaml}"
-                    "gates:\n  rust/all/lint: {lane: rust}\n",
+                    f"version: 1\nlanes:\n{lane_yaml}gates:\n  rust/all/lint: {{lane: rust}}\n",
                 )
                 self.assertEqual(check_gate_019(self.root), [])
 
@@ -237,8 +236,7 @@ class GatePushProoft597Test(unittest.TestCase):
         self.write("ci.toml", '[platforms]\nwin = { target = "x86_64-pc-windows-msvc" }\n')
         self.write(
             "ci-attestations.yml",
-            "version: 1\nlanes:\n  rust:\n    run: [./custom_lint.py]\n"
-            "gates:\n  rust/all/lint: {lane: rust}\n",
+            "version: 1\nlanes:\n  rust:\n    run: [./custom_lint.py]\ngates:\n  rust/all/lint: {lane: rust}\n",
         )
         findings = check_gate_019(self.root)
         self.assertEqual([(f.rule, f.status) for f in findings], [("GATE-019", Status.NEEDS_REVIEW)])
@@ -246,7 +244,7 @@ class GatePushProoft597Test(unittest.TestCase):
     def test_cargo_metadata_soldr_targets_checked_without_ci_toml(self) -> None:
         self.write(
             "Cargo.toml",
-            '[workspace]\nmembers = []\n[workspace.metadata.soldr]\n'
+            "[workspace]\nmembers = []\n[workspace.metadata.soldr]\n"
             'targets = ["x86_64-unknown-linux-gnu", "aarch64-apple-darwin"]\n',
         )
         self.write(
@@ -267,13 +265,11 @@ class GatePushProoft597Test(unittest.TestCase):
         )
         self.write(
             "Cargo.toml",
-            '[workspace]\nmembers = []\n[workspace.metadata.soldr]\n'
-            'targets = ["x86_64-unknown-linux-gnu"]\n',
+            '[workspace]\nmembers = []\n[workspace.metadata.soldr]\ntargets = ["x86_64-unknown-linux-gnu"]\n',
         )
         self.write(
             "ci-attestations.yml",
-            "version: 1\nlanes:\n  rust: {run: soldr}\n"
-            "gates:\n  rust/all/lint: {lane: rust}\n",
+            "version: 1\nlanes:\n  rust: {run: soldr}\ngates:\n  rust/all/lint: {lane: rust}\n",
         )
         findings = check_gate_019(self.root)
         self.assertEqual([(f.rule, f.status) for f in findings], [("GATE-019", Status.NEEDS_REVIEW)])
@@ -289,9 +285,7 @@ class Gate020OptionalDefinitionTest(TempRepoCase):
         (self.tmp / "pyproject.toml").write_text(
             "[tool.basedpyright]\n[tool.ruff.lint]\nselect = ['I']\n", encoding="utf-8"
         )
-        (self.tmp / "lint").write_text(
-            "basedpyright\nruff check .\nruff format --check .\n", encoding="utf-8"
-        )
+        (self.tmp / "lint").write_text("basedpyright\nruff check .\nruff format --check .\n", encoding="utf-8")
         _git(self.tmp, "add", "-A")
         _git(self.tmp, "commit", "-qm", "init")
         self.assertEqual(check_gate_020(self.tmp), [])
@@ -309,7 +303,7 @@ class OidcCiAttestationRulesTest(unittest.TestCase):
         text = ci_toml.read_text(encoding="utf-8")
         arr = ", ".join(f'"{j}"' for j in jobs)
         text = text.replace(
-            'secrets           = []\n',
+            "secrets           = []\n",
             f'secrets           = []\npermissions       = {{ "id-token: write" = [{arr}] }}\n',
         )
         ci_toml.write_text(text, encoding="utf-8")

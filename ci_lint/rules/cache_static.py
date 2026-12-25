@@ -29,20 +29,19 @@ truncates that PR's saved cache every time).
 
 from __future__ import annotations
 
-from ci_lint import repo_identity
-
 import itertools
 import re
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.resolve import resolve_flow
+from ci_lint.rules import soldr_key_expr
+from ci_lint.rules.tools import _is_plan_expr, _iter_uses_with
 from ci_lint.schema import CacheFamily, CiToml
 from ci_lint.workflow_scan import as_dict, jobs_of, load_composite_actions, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
-from ci_lint.rules.tools import _iter_uses_with, _is_plan_expr
-from ci_lint.rules import soldr_key_expr
 
 SIZE_RE = re.compile(r"^(\d+(?:\.\d+)?)\s*(B|KB|MB|GB)$", re.IGNORECASE)
 SIZE_UNITS: dict[str, int] = {"B": 1, "KB": 1024, "MB": 1024**2, "GB": 1024**3}
@@ -129,7 +128,9 @@ class EnvEntry:
 
 
 def _loaded_files(repo_root: Path) -> list[LoadedFile]:
-    files = [LoadedFile(w.path, False, as_dict(w.document)) for w in load_workflows(repo_root) if w.status == LoadStatus.OK]
+    files = [
+        LoadedFile(w.path, False, as_dict(w.document)) for w in load_workflows(repo_root) if w.status == LoadStatus.OK
+    ]
     files += [
         LoadedFile(a.path, True, as_dict(a.document))
         for a in load_composite_actions(repo_root)
@@ -222,16 +223,12 @@ def check_cache_002(ci: CiToml, repo_root: Path) -> list[Finding]:
                 findings.extend(_check_key_value(with_.get(field_name), path, f"{loc}.with.{field_name}"))
             slug = uses.split("@", 1)[0]
             if _is_cache_action_slug(slug) and file_dir == only_in and "key" in with_:
-                findings.extend(
-                    _check_wrapper_key_is_dynamic(with_.get("key"), path, f"{loc}.with.key")
-                )
+                findings.extend(_check_wrapper_key_is_dynamic(with_.get("key"), path, f"{loc}.with.key"))
     for fam_id, fam in ci.cache.family.items():
         if fam.key is None:
             continue
         for component in fam.key:
-            findings.extend(
-                _check_key_value(component, "ci.toml", f"[cache.family.{fam_id}].key")
-            )
+            findings.extend(_check_key_value(component, "ci.toml", f"[cache.family.{fam_id}].key"))
     return findings
 
 
@@ -269,7 +266,7 @@ def _check_setup_uv_save_gate_implied(repo_root: Path) -> list[Finding]:
                     rule="CACHE-003",
                     path=loaded.path,
                     message=f"{use_step.loc}: astral-sh/setup-uv input 'save-cache' {reason}, but "
-                    "[cache.pr].mode = \"none\" allows no PR cache entries",
+                    '[cache.pr].mode = "none" allows no PR cache entries',
                     fix=f"at {use_step.loc} set 'save-cache' to an expression false on pull requests "
                     "(e.g. '${{ github.event_name != 'pull_request' }}', or the precheck plan's "
                     "cache_save output), or 'enable-cache: false'",
@@ -322,9 +319,8 @@ def check_cache_003_setup_uv(ci: CiToml, repo_root: Path) -> list[Finding]:
                         Finding(
                             rule="CACHE-003",
                             path=path,
-                            message=f"{loc}: astral-sh/setup-uv input '{key}' = {actual!r}, expected "
-                            f"'{expected}'",
-                            fix=f'set \'{key}: "{expected}"\' at {loc}',
+                            message=f"{loc}: astral-sh/setup-uv input '{key}' = {actual!r}, expected '{expected}'",
+                            fix=f"set '{key}: \"{expected}\"' at {loc}",
                         )
                     )
     return findings
@@ -491,10 +487,7 @@ def check_cache_004(ci: CiToml) -> CacheBudgetResult:  # noqa: C901
         return CacheBudgetResult(findings, arithmetic)
 
     if worst > budget:
-        fix = (
-            "lower family 'max' sizes or their cardinality ('per'), or raise [cache].budget (up to "
-            "10GB)"
-        )
+        fix = "lower family 'max' sizes or their cardinality ('per'), or raise [cache].budget (up to 10GB)"
         if not all_pre_pruned:
             fix += (
                 "; setting 'pre-prune = true' on every writer flow (cache = \"write\") removes the "
@@ -750,7 +743,6 @@ def check_cache_032(ci: CiToml) -> list[Finding]:
 
     _ = ci
     return []
-
 
 
 # CACHE-034: `pre-prune = true` is a CLAIM about what the workflow does, and
@@ -1009,9 +1001,7 @@ def _composite_soldr_steps(repo_root: Path) -> list[_CompositeSoldr]:
     return out
 
 
-def _resolve_input(
-    value: YamlValue, caller: dict[str, YamlValue], defaults: tuple[_InputDefault, ...]
-) -> YamlValue:
+def _resolve_input(value: YamlValue, caller: dict[str, YamlValue], defaults: tuple[_InputDefault, ...]) -> YamlValue:
     """Substitute a bare `${{ inputs.<n> }}` with the caller's value or default."""
 
     if isinstance(value, str):
@@ -1040,9 +1030,7 @@ def _runs_on_key(value: YamlValue) -> str | None:
     return None
 
 
-def _cross_targets(
-    raw: YamlValue, ctx: soldr_key_expr.Context, leg_token: str
-) -> frozenset[str] | None:
+def _cross_targets(raw: YamlValue, ctx: soldr_key_expr.Context, leg_token: str) -> frozenset[str] | None:
     """setup-soldr folds the cross target into the key's toolchain digest.
 
     `mergeToolchainTargets` (zackees/setup-soldr src/lib/blessed-cross-prepare.ts,
@@ -1144,9 +1132,7 @@ def _collect_soldr_writers(repo_root: Path) -> list[_SoldrWriter]:
                     continue
                 for comp in (c for c in composites if c.action == uses.rstrip("/")):
                     resolved = {k: _resolve_input(v, with_, comp.defaults) for k, v in comp.with_.items()}
-                    ctx = soldr_key_expr.Context(
-                        caller=with_, defaults=comp.defaults, composite=True
-                    )
+                    ctx = soldr_key_expr.Context(caller=with_, defaults=comp.defaults, composite=True)
                     writer = _writer_from_with(item.path, job_id, loc, runs_on, resolved, comp.with_, ctx, push)
                     if writer is not None:
                         writers.append(writer)
@@ -1200,7 +1186,7 @@ def check_cache_038(ci: CiToml, repo_root: Path) -> list[Finding]:
     )
     fix = (
         "give every saving setup-soldr job on the same runner a distinct `cache-key-suffix` "
-        "(e.g. the job id), or set `save-cache: \"false\"` on all but the one job whose build "
+        '(e.g. the job id), or set `save-cache: "false"` on all but the one job whose build '
         "the others should restore (zackees/ci.yml#125, FastLED/fbuild#1587)"
     )
     for members in _race_groups(static):
@@ -1246,9 +1232,7 @@ def check_cache_038(ci: CiToml, repo_root: Path) -> list[Finding]:
 # `auto-key-trusted-writers`, or every restore takes setup-soldr's legacy
 # fallback and the job becomes a write-only cache.
 _ACT_GUARD_RE = re.compile(r"^\$\{\{\s*env\.ACT\s*&&\s*'auto'\s*\|\|\s*''\s*\}\}$")
-_TRUSTED_WRITER_RE = re.compile(
-    r"^[\w.-]+/[\w.-]+/\.github/workflows/[\w.-]+\.ya?ml@[0-9a-f]{40}:\d+:\d+:\d+$"
-)
+_TRUSTED_WRITER_RE = re.compile(r"^[\w.-]+/[\w.-]+/\.github/workflows/[\w.-]+\.ya?ml@[0-9a-f]{40}:\d+:\d+:\d+$")
 _TRUE_VALUES = frozenset({"true", "1", "yes", "on"})
 
 

@@ -181,12 +181,17 @@ def _cmd_sync_issues(args: argparse.Namespace) -> int:  # noqa: C901
         return 2
     if args.apply:
         if args.offline:
-            print("ci-lint sync-issues --apply: --offline cannot be combined with --apply "
-                  "(existing issues must be read live so updates/closes are correct)", file=sys.stderr)
+            print(
+                "ci-lint sync-issues --apply: --offline cannot be combined with --apply "
+                "(existing issues must be read live so updates/closes are correct)",
+                file=sys.stderr,
+            )
             return 2
         if args.replay:
-            print("ci-lint sync-issues --apply: --replay has no write path; use --dry-run to test "
-                  "against a recording", file=sys.stderr)
+            print(
+                "ci-lint sync-issues --apply: --replay has no write path; use --dry-run to test against a recording",
+                file=sys.stderr,
+            )
             return 2
         if args.max_writes <= 0:
             print("ci-lint sync-issues --apply: --max-writes must be a positive integer", file=sys.stderr)
@@ -200,7 +205,11 @@ def _cmd_sync_issues(args: argparse.Namespace) -> int:  # noqa: C901
             return 2
         if args.dry_run and args.offline:
             plan = plan_sync(report, None, "")
-            print(json.dumps(sync_to_json_list(plan.actions), indent=2) if args.json else render_sync_text(plan.actions, plan.errors))
+            print(
+                json.dumps(sync_to_json_list(plan.actions), indent=2)
+                if args.json
+                else render_sync_text(plan.actions, plan.errors)
+            )
             return 0
         got = _fetcher(args, "sync-issues")
         if got is None:
@@ -219,7 +228,11 @@ def _cmd_sync_issues(args: argparse.Namespace) -> int:  # noqa: C901
         return 1 if result.errors else 0
 
     plan = plan_sync(report, None if args.offline else fetch, token)
-    print(json.dumps(sync_to_json_list(plan.actions), indent=2) if args.json else render_sync_text(plan.actions, plan.errors))
+    print(
+        json.dumps(sync_to_json_list(plan.actions), indent=2)
+        if args.json
+        else render_sync_text(plan.actions, plan.errors)
+    )
     return 0
 
 
@@ -249,7 +262,8 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     p_scan.add_argument("--record", default=None, help="write every API response to this JSON file")
     p_scan.set_defaults(func=_cmd_fleet_scan)
     p_daily = fleet_sub.add_parser(
-        "daily", help="scheduler entry point: scan into <out-dir>/fleet-scan-<date>.json, diff vs the previous scan (#38)"
+        "daily",
+        help="scheduler entry point: scan into <out-dir>/fleet-scan-<date>.json, diff vs the previous scan (#38)",
     )
     _common(p_daily)
     p_daily.add_argument("--out-dir", required=True, help="directory holding the dated fleet-scan-*.json files")
@@ -278,6 +292,8 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
     p_hist = sub.add_parser(
         "history", help="diff recorded `fleet scan --json` files: new/persisting/resolved findings (#99)"
     )
-    p_hist.add_argument("scans", nargs="+", help="two or more `fleet scan --json` files (dated by scanned_at or filename)")
+    p_hist.add_argument(
+        "scans", nargs="+", help="two or more `fleet scan --json` files (dated by scanned_at or filename)"
+    )
     p_hist.add_argument("--json", action="store_true")
     p_hist.set_defaults(func=_cmd_history)

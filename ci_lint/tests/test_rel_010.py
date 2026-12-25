@@ -57,8 +57,11 @@ class Rel010PatternTest(unittest.TestCase):
 class Rel010Test(unittest.TestCase):
     @requires_yaml_tooling
     def test_tap_job_in_a_tag_release_is_violation(self) -> None:
-        release = TAG_ON + "jobs:\n" + _job("publish", "gh release create v1 dist/*") + _job(
-            "homebrew", TAP_PUSH, "    needs: publish\n"
+        release = (
+            TAG_ON
+            + "jobs:\n"
+            + _job("publish", "gh release create v1 dist/*")
+            + _job("homebrew", TAP_PUSH, "    needs: publish\n")
         )
         findings = _run({".github/workflows/release.yml": release})
         self.assertEqual(["REL-010"], [f.rule for f in findings])

@@ -111,9 +111,7 @@ def _parse_cargo_test_log(path: Path) -> SuiteSourceCounts:
     passed = sum(int(m.group("passed")) for m in matches)
     failed = sum(int(m.group("failed")) for m in matches)
     ignored = sum(int(m.group("ignored")) for m in matches)
-    return SuiteSourceCounts(
-        source=str(path), kind="cargo-test-log", passed=passed, failed=failed, ignored=ignored
-    )
+    return SuiteSourceCounts(source=str(path), kind="cargo-test-log", passed=passed, failed=failed, ignored=ignored)
 
 
 @dataclass(frozen=True)
@@ -151,8 +149,7 @@ def _parse_pytest_junit(path: Path) -> SuiteSourceCounts:
         suite_elems = [root]
     else:
         raise SuiteCheckError(
-            f"{path}: root element is <{root.tag}>, not the <testsuite>/<testsuites> pytest "
-            "JUnit XML produces"
+            f"{path}: root element is <{root.tag}>, not the <testsuite>/<testsuites> pytest JUnit XML produces"
         )
 
     tests = failures = errors = skipped = 0
@@ -170,9 +167,7 @@ def _parse_pytest_junit(path: Path) -> SuiteSourceCounts:
             f"{path}: tests={tests} is less than failures({failures}) + errors({errors}) + "
             f"skipped({skipped}) -- malformed JUnit report"
         )
-    return SuiteSourceCounts(
-        source=str(path), kind="pytest-junit", passed=passed, failed=failed, ignored=skipped
-    )
+    return SuiteSourceCounts(source=str(path), kind="pytest-junit", passed=passed, failed=failed, ignored=skipped)
 
 
 def compute_suite_check(
@@ -183,9 +178,7 @@ def compute_suite_check(
 ) -> SuiteCheckReport:
     suite = ci.suites.get(suite_id)
     if suite is None:
-        raise SuiteCheckError(
-            f"ci.toml has no [suites.{suite_id}]; declared suites: {sorted(ci.suites)}"
-        )
+        raise SuiteCheckError(f"ci.toml has no [suites.{suite_id}]; declared suites: {sorted(ci.suites)}")
 
     sources: list[SuiteSourceCounts] = [_parse_cargo_test_log(p) for p in cargo_test_logs]
     sources.extend(_parse_pytest_junit(p) for p in pytest_junit_files)

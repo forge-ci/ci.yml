@@ -9,18 +9,29 @@ from ci_lint.tests.test_workflow_replay_expansion import workflow
 from ci_lint.workflow_replay import ReplayJob
 from ci_lint.workflow_replay_config import DeclaredReplayJob, ReplayConfig, ReplaySelection
 from ci_lint.workflow_replay_expansion import expand_selection
-from ci_lint.workflow_replay_static import check_replay_static
 from ci_lint.workflow_replay_inputs import BoundInput, bind_call_inputs
+from ci_lint.workflow_replay_static import check_replay_static
 
 
 class ReplayInputIdentityTest(unittest.TestCase):
     def setUp(self):
-        self.entry = workflow(".github/workflows/ci.yml", {"name": "CI", "jobs": {
-            "linux": {"uses": "./.github/workflows/check.yml", "with": {"target": "linux-x64"}},
-        }})
-        self.called = workflow(".github/workflows/check.yml", {"name": "Check", "on": {
-            "workflow_call": {"inputs": {"target": {"type": "string", "required": True}}}},
-            "jobs": {"test": {"name": "Test (${{ inputs.target }})", "steps": []}}})
+        self.entry = workflow(
+            ".github/workflows/ci.yml",
+            {
+                "name": "CI",
+                "jobs": {
+                    "linux": {"uses": "./.github/workflows/check.yml", "with": {"target": "linux-x64"}},
+                },
+            },
+        )
+        self.called = workflow(
+            ".github/workflows/check.yml",
+            {
+                "name": "Check",
+                "on": {"workflow_call": {"inputs": {"target": {"type": "string", "required": True}}}},
+                "jobs": {"test": {"name": "Test (${{ inputs.target }})", "steps": []}},
+            },
+        )
 
     def proof(self):
         return expand_selection((self.entry, self.called), self.entry.path, "linux")
@@ -49,8 +60,16 @@ class ReplayInputIdentityTest(unittest.TestCase):
         caller = self.entry.document["jobs"]["linux"]
         self.called.document["on"]["workflow_call"]["inputs"]["compile"] = {"type": "boolean"}
         cases = (
-            ("github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci-integration')", "workflow_dispatch", False),
-            ("github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci-integration')", "pull_request", None),
+            (
+                "github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci-integration')",
+                "workflow_dispatch",
+                False,
+            ),
+            (
+                "github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'ci-integration')",
+                "pull_request",
+                None,
+            ),
             ("github.event_name == 'workflow_dispatch' || github.ref == 'main'", "workflow_dispatch", True),
             ("github.ref == 'main' || true", "workflow_dispatch", None),
             ("github.ref", "workflow_dispatch", None),
@@ -73,10 +92,14 @@ class ReplayInputIdentityTest(unittest.TestCase):
         proof = expand_selection((self.entry, self.called), self.entry.path, "linux", qualified=True)
         self.assertIsNone(proof.problem)
         self.assertEqual(len(proof.jobs), 4)
-        self.assertEqual({tuple(item.value for item in job.inputs) for job in proof.jobs}, {
-            ("linux-x64", False), ("linux-x64", True), ("linux-arm64", False), ("linux-arm64", True)})
+        self.assertEqual(
+            {tuple(item.value for item in job.inputs) for job in proof.jobs},
+            {("linux-x64", False), ("linux-x64", True), ("linux-arm64", False), ("linux-arm64", True)},
+        )
         caller["with"]["compile"] = "${{ matrix.absent }}"
-        self.assertIsNotNone(expand_selection((self.entry, self.called), self.entry.path, "linux", qualified=True).problem)
+        self.assertIsNotNone(
+            expand_selection((self.entry, self.called), self.entry.path, "linux", qualified=True).problem
+        )
 
     def test_default_and_explicit_empty_override_are_distinct(self):
         self.entry.document["jobs"]["linux"]["with"] = {}
@@ -96,25 +119,30 @@ class ReplayInputIdentityTest(unittest.TestCase):
         inner = copy.deepcopy(self.called)
         inner = workflow(".github/workflows/inner.yml", inner.document)
         self.called.document["jobs"] = {
-            "nested": {"uses": "./.github/workflows/inner.yml", "with": {"target": "${{ inputs.target }}"}}}
+            "nested": {"uses": "./.github/workflows/inner.yml", "with": {"target": "${{ inputs.target }}"}}
+        }
         inner.document["jobs"]["helper"] = {"name": "Prepare ${{ inputs.target }}", "steps": []}
         inner.document["jobs"]["test"]["needs"] = "helper"
         proof = expand_selection((self.entry, self.called, inner), self.entry.path, "linux")
         self.assertIsNone(proof.problem)
-        self.assertEqual({job.key for job in proof.jobs}, {
-            "linux/nested/Check/Test (linux-x64)", "linux/nested/Check/Prepare linux-x64"})
+        self.assertEqual(
+            {job.key for job in proof.jobs},
+            {"linux/nested/Check/Test (linux-x64)", "linux/nested/Check/Prepare linux-x64"},
+        )
 
     def test_nested_caller_display_name_uses_parent_input_binding(self):
         inner = workflow(".github/workflows/inner.yml", copy.deepcopy(self.called.document))
         self.entry.document["jobs"]["linux"]["name"] = "Linux x64"
         self.called.document["jobs"] = {
-            "nested": {"name": "Prepare ${{ inputs.target }}",
-                       "uses": "./.github/workflows/inner.yml",
-                       "with": {"target": "${{ inputs.target }}"}}}
+            "nested": {
+                "name": "Prepare ${{ inputs.target }}",
+                "uses": "./.github/workflows/inner.yml",
+                "with": {"target": "${{ inputs.target }}"},
+            }
+        }
         proof = expand_selection((self.entry, self.called, inner), self.entry.path, "linux")
         self.assertIsNone(proof.problem)
-        self.assertEqual(proof.jobs[0].key,
-                         "Linux x64/Prepare linux-x64/Check/Test (linux-x64)")
+        self.assertEqual(proof.jobs[0].key, "Linux x64/Prepare linux-x64/Check/Test (linux-x64)")
 
     def test_duplicate_caller_display_names_never_hide_different_inputs(self):
         first = self.entry.document["jobs"]["linux"]
@@ -134,10 +162,16 @@ class ReplayInputIdentityTest(unittest.TestCase):
 
     def test_static_binding_checks_expanded_identity_and_caller_changes(self):
         self.called.document["jobs"]["test"]["steps"] = [{"name": "Run tests", "run": "pytest"}]
-        declared = DeclaredReplayJob("check.yml:test", ReplayJob(
-            "linux/Check/Test (linux-x64)", ("Run tests",)), ("tests",))
-        config = ReplayConfig("owner/repo", self.entry.path, "minimal", (declared,),
-                              (ReplaySelection("tests", "linux", "pull_request", ()),))
+        declared = DeclaredReplayJob(
+            "check.yml:test", ReplayJob("linux/Check/Test (linux-x64)", ("Run tests",)), ("tests",)
+        )
+        config = ReplayConfig(
+            "owner/repo",
+            self.entry.path,
+            "minimal",
+            (declared,),
+            (ReplaySelection("tests", "linux", "pull_request", ()),),
+        )
         with patch("ci_lint.workflow_replay_static.load_workflows", return_value=(self.entry, self.called)):
             self.assertEqual(check_replay_static(config, Path("/unused")), [])
             self.entry.document["jobs"]["linux"]["with"]["target"] = "another-target"

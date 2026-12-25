@@ -39,12 +39,13 @@ from pathlib import Path
 from ci_lint.finding import Finding
 from ci_lint.rules.packaging import check_pkg_007
 from ci_lint.rules.test_invocations import allowed, iter_command_sites
-from ci_lint.toml_cursor import TomlValue
 from ci_lint.rules.tools import UsesStep, _is_bare_banned, _iter_uses_with
+from ci_lint.toml_cursor import TomlValue
 from ci_lint.workflow_scan import as_dict, load_composite_actions, load_workflows
 from ci_lint.yaml_io import LoadStatus
 
 RULE = "PKG-010"
+
 
 @dataclass(frozen=True)
 class _ZigPattern:
@@ -97,9 +98,7 @@ def _maturin_subcommand(tokens: tuple[str, ...]) -> _MaturinCall | None:
 
 
 def _pkg_007_zig_jobs(repo_root: Path) -> frozenset[str]:
-    return frozenset(
-        f.path for f in check_pkg_007(repo_root) if f.path and "--zig" in f.message
-    )
+    return frozenset(f.path for f in check_pkg_007(repo_root) if f.path and "--zig" in f.message)
 
 
 def _job_key(path: str, loc: str) -> str:

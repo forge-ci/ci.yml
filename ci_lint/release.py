@@ -225,8 +225,7 @@ def verify_staged_artifacts(  # noqa: C901
         if count == 0:
             findings.append(
                 _pkg006(
-                    f"no staged wheel matches platform '{pid}' (expected platform_tag matching "
-                    f"{pattern.pattern!r})",
+                    f"no staged wheel matches platform '{pid}' (expected platform_tag matching {pattern.pattern!r})",
                     f"build and stage a wheel for '{pid}' before this candidate can be released",
                     f"platforms.{pid}",
                 )
@@ -334,7 +333,9 @@ def verify_staged_artifacts(  # noqa: C901
     if staged.sdist is not None:
         path, parts = staged.sdist.path, staged.sdist.parts
         artifacts.append(
-            ArtifactRecord(path=path.name, kind="sdist", platform=None, version=parts.version, sha256=_sha256_file(path))
+            ArtifactRecord(
+                path=path.name, kind="sdist", platform=None, version=parts.version, sha256=_sha256_file(path)
+            )
         )
     artifacts.sort(key=lambda a: a.path)
 
@@ -371,7 +372,9 @@ def load_smoke_results(smoke_dir: Path) -> list[SmokeResult]:
         if not isinstance(platform, str) or not isinstance(wheel, str) or not isinstance(passed, bool):
             continue
         results.append(
-            SmokeResult(platform=platform, wheel=wheel, passed=passed, detail=detail if isinstance(detail, str) else None)
+            SmokeResult(
+                platform=platform, wheel=wheel, passed=passed, detail=detail if isinstance(detail, str) else None
+            )
         )
     return results
 
@@ -527,8 +530,7 @@ def verify_resume(
                 rule="REL-004",
                 path=str(prior_manifest_path),
                 message=f"cannot read frozen manifest {prior_manifest_path}: {exc}",
-                fix="point --resume at the release-manifest.json written by the prior (frozen) "
-                "'release verify' run",
+                fix="point --resume at the release-manifest.json written by the prior (frozen) 'release verify' run",
             )
         ]
     prior_artifacts = prior_raw.get("artifacts") if isinstance(prior_raw, dict) else None

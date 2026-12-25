@@ -37,10 +37,7 @@ class Cache039Test(unittest.TestCase):
         self.assertIn("features", findings[0].message)
 
     def test_different_rustflags(self) -> None:
-        steps = (
-            "      - run: cargo build\n"
-            "      - env:\n          RUSTFLAGS: -Dwarnings\n        run: cargo test\n"
-        )
+        steps = "      - run: cargo build\n      - env:\n          RUSTFLAGS: -Dwarnings\n        run: cargo test\n"
         findings = self._run(steps)
         self.assertEqual(1, len(findings))
         self.assertIn("RUSTFLAGS=-Dwarnings", findings[0].message)
