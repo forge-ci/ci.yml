@@ -209,7 +209,7 @@ jobs:
     name: Select runner
     # forge-quick through the kill switch (RUN-004); e.g. FORGE_QUICK_LABELS = ["self-hosted","forge-quick"]
     runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}
-    timeout-minutes: 2
+    timeout-minutes: 5
     permissions:
       id-token: write
     outputs:
@@ -244,7 +244,7 @@ tool cache, so the selector downloads nothing and stays inside the 256 MiB budge
 together with soldrix `image/quick/Dockerfile`.
 
 `ci_lint` rule `RUN-004` holds any job that can land on `forge-quick` to the
-class's limits: `timeout-minutes` of 2 or less; every `uses:` in the shared
+class's limits: `timeout-minutes` of 5 or less; every `uses:` in the shared
 allowlist at its pinned sha (`ci_lint/data/forge_quick_allowlist.toml`, the
 same list the forge-quick image pre-seeds into its action cache, so the job
 downloads no action); no `container:` or `services:`; and `runs-on` through
