@@ -60,6 +60,7 @@ from ci_lint.rules.npm_publish import check_rel_013
 from ci_lint.rules.packaging import NATIVE_WHEEL_PROFILES, check_group8
 from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
 from ci_lint.rules.pkg_sdist_pax import check_pkg_012
+from ci_lint.rules.pool_select_faults import check_gen_040
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.private_hosted import check_run_008
 from ci_lint.rules.profile_required import check_group13
@@ -398,6 +399,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_gen_023(repo_root))
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))
+        all_findings.extend(check_gen_040(repo_root))
         all_findings.extend(check_gen_026(repo_root))
         gate_cfg = ci.local.gate
         gate_runs = () if gate_cfg is None else (gate_cfg.run, *(lane.run for lane in gate_cfg.lanes))

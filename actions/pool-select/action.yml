@@ -114,6 +114,14 @@ outputs:
   pool:
     description: "'true' when the pool was selected, else 'false'."
     value: ${{ steps.select.outputs.pool || 'false' }}
+  reason:
+    description: Why hosted was chosen, set only when there is a configuration fault or a refusal.
+    value: ${{ steps.select.outputs.reason }}
+  fault:
+    description: >-
+      Empty, or what to add to the workflow to fix a configuration fault that
+      keeps the job off the pool (forge-ci/ci.yml#703).
+    value: ${{ steps.select.outputs.fault }}
 runs:
   using: composite
   steps:
@@ -135,6 +143,7 @@ runs:
         POOL_LABELS: ${{ inputs.labels }}
         POOL_ONBOARDED_LABELS: ${{ inputs.onboarded-labels }}
         POOL_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
+        POOL_REPOSITORY_TOKEN: ${{ github.token }}
         POOL_FALLBACK: ${{ inputs.fallback }}
         POOL_TOKEN: ${{ inputs.token }}
         POOL_MIN_IDLE: ${{ inputs.min-idle }}
@@ -151,17 +160,31 @@ runs:
       run: uv run --no-project --script "${GITHUB_ACTION_PATH}/select_pool.py"
     - name: Fall back to hosted runners
       id: fallback
-      if: steps.select.outcome != 'success' && steps.select.outputs.config-error != 'true'
+      if: >-
+        steps.select.outcome != 'success' && steps.select.outputs.config-error != 'true' &&
+        steps.select.outputs.refused != 'true'
       shell: bash
       env:
         POOL_FALLBACK: ${{ inputs.fallback }}
+        POOL_PRIVATE_REPOSITORY: ${{ github.event.repository.private }}
       run: |
-        echo "::warning::pool-select: the selector could not run; using hosted runners."
         value="$(jq -ce 'select(type == "array")' <<<"${POOL_FALLBACK}" 2>/dev/null \
           || jq -cn --arg v "${POOL_FALLBACK:-ubuntu-latest}" '$v' 2>/dev/null \
           || echo '"ubuntu-latest"')"
+        if [[ "${POOL_PRIVATE_REPOSITORY}" != "false" && ! "${value}" =~ (self-hosted|forge-|dell-) ]]; then
+          echo "::error::pool-select: the selector could not run, and this repository is not known to be public: refusing a hosted runner."
+          printf 'runs-on=["self-hosted","pool-select-refused"]\npool=false\n' >> "${GITHUB_OUTPUT}"
+          exit 1
+        fi
+        echo "::warning::pool-select: the selector could not run; using the fallback."
         echo "runs-on=${value}" >> "${GITHUB_OUTPUT}"
         printf '### Runner pool selection\n\nSelected **hosted** (`%s`): the selector could not run.\n' "${value}" >> "${GITHUB_STEP_SUMMARY}"
+    - name: Refuse a hosted runner for a private repository
+      if: steps.select.outputs.refused == 'true'
+      shell: bash
+      run: |
+        echo "::error::pool-select: refused a hosted runner for a private repository (see the step summary)."
+        exit 1
     - name: Fail on invalid pool-select configuration
       if: steps.select.outputs.config-error == 'true'
       shell: bash
