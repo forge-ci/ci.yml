@@ -54,7 +54,7 @@ from pathlib import Path
 from typing import BinaryIO
 
 from ci_lint import repo_identity
-from ci_lint.attestations import MISSING, VALID
+from ci_lint.attestations import MISSING, VALID, unreadable_records
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import make as make_attestation
 from ci_lint.attestations import parse_trailers as parse_attestation_trailers
@@ -112,7 +112,6 @@ SETUP_ACTIONS: frozenset[str] = frozenset(
 VERIFY_TOKEN = "local-gate verify"
 _SHA40 = re.compile(r"^[0-9a-f]{40}$")
 _TRAILER_RE = re.compile(rf"^{TRAILER_KEY}:\s*(?P<body>.+?)\s*$", re.MULTILINE)
-_CI_ATTESTATION_LINE = re.compile(r"^Ci-Attestation:(?P<rest>.*)$", re.MULTILINE)
 _SHELL_BOILERPLATE = re.compile(r"^(set\s+-[a-zA-Z]+(\s+\S+)*|shopt\s.*|cd\s+\S+)$")
 
 
@@ -462,6 +461,9 @@ def check_commit(repo: Path, sha: str, *, _depth: int = 0) -> CommitCheck:
         parents = _git(repo, "log", "-1", "--format=%P", sha).split()
     except GitError as exc:
         return CommitCheck(sha, "missing", f"cannot read commit {sha}: {exc}")
+    unreadable = unreadable_records(message)
+    if unreadable:
+        return CommitCheck(sha, "unreadable", f"{sha[:12]}: {'; '.join(unreadable)}")
     att = parse_attestation(message)
     if att is not None:
         if att.tree == tree:
@@ -1190,26 +1192,20 @@ class PushCheck:
 
 
 def tampered_attestation_problems(repo: Path, sha: str) -> tuple[str, ...]:
-    """Return problems for any malformed or bad-stamp Ci-Attestation trailer on `sha`.
+    """Return problems for any unreadable record or bad-stamp Ci-Attestation on `sha`.
 
     Missing client attestations are allowed (client attestation is optional),
-    but tamper-evidence stays fail-closed when a trailer is present and
-    malformed or its stamp does not match the record (ci.yml#597).
+    but tamper-evidence stays fail-closed when a record is present and
+    unreadable or its stamp does not match (ci.yml#597, ci.yml#701).
     """
 
     try:
         message = _git(repo, "log", "-1", "--format=%B", sha)
     except GitError:
         return ()
-    problems: list[str] = []
-    for match in _CI_ATTESTATION_LINE.finditer(message):
-        body = match.group("rest").strip()
-        if not (body.startswith("{") and body.endswith("}")):
-            problems.append("malformed Ci-Attestation trailer: expected a JSON object")
+    problems = list(unreadable_records(message))
     for item in parse_attestation_trailers(message):
-        if item.error is not None:
-            problems.append(item.error)
-        elif item.attestation is not None and item.attestation.compute_stamp() != item.attestation.stamp:
+        if item.attestation is not None and item.attestation.compute_stamp() != item.attestation.stamp:
             problems.append(f"{item.attestation.gate}: bad-stamp: stamp does not match the record")
     return tuple(problems)
 
