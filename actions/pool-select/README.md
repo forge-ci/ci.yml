@@ -71,7 +71,10 @@ existing routing result as `fallback`.
 A merge group, a push to `main`, or a same-repository pull request with
 auto-merge enabled requests `["self-hosted","forge-pool-mq"]` when a fresh
 Signal dispatcher report advertises the lane. The dispatcher can start the
-priority runner even when regular capacity is full. Other events use the
+priority runner even when regular capacity is full. Only the dispatcher report
+decides this: each host report must be at most 180 s old, while an aged runner
+list does not disqualify the lane (the legacy probes still require a fresh
+one). An organization entry in error still selects the fallback. Other events use the
 supplied fallback, and fork PRs stay hosted. The selector summary records
 the event that qualified for priority or the fallback reason.
 
