@@ -238,3 +238,24 @@ class WorkflowDecode(unittest.TestCase):
                 steps = (doc.get("runs") or {}).get("steps")
         """)
         self.assertEqual([finding.line for finding in findings], [4])
+
+    def test_job_items_value_requires_validation(self):
+        source = """
+            @dataclass(frozen=True)
+            class Job:
+                condition: str
+            def read(text):
+                for name, job in yaml.safe_load(text)["jobs"].items():
+                    return Job(job.get("if"))
+        """
+        self.assertEqual([finding.line for finding in self.findings(source)], [7])
+        self.assertFalse(self.findings(source.replace('job.get("if")', 'require_string(job.get("if"))')))
+
+    def test_unrelated_job_data(self):
+        self.assertTrue(self.findings("class BuildJob:\n    steps: list[Step]\n    data: dict[str, str]"))
+        for source in (
+            "class BackgroundJob:\n    data: dict[str, str]",
+            'def completed(payload): return payload["jobs"][0]["steps"][0]["completed_at"]',
+        ):
+            with self.subTest(source):
+                self.assertFalse(self.findings(source))

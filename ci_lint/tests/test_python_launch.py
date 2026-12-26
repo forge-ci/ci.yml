@@ -204,3 +204,31 @@ subprocess.run(f'"{sys.executable}" "ci/test suite.py"', shell=True)
             2,
         )
         self.check("action.yml", """run: '"python3" "ci/test suite.py"'""", "PY-007", 1)
+
+    def test_folded_run_lines(self) -> None:
+        self.check(
+            "ci.yml",
+            """steps:
+  - run: >-
+      python3
+      ci/build.py
+  - run: >-
+      uv run
+      python3 ci/build.py
+  - run: |
+      python3
+      ci/build.py
+  - run: python ci/test.py
+""",
+            "PY-007",
+            3,
+            11,
+        )
+
+    def test_script_extensions(self) -> None:
+        for script in ("ci/app.pyw", "ci/build.PY"):
+            with self.subTest(script):
+                self.check("check.sh", f"python3 {script}", "PY-007", 1)
+
+    def test_folded_command_after_separator(self) -> None:
+        self.check("ci.yml", "run: >-\n  echo ready &&\n  python3\n  ci/build.py\n", "PY-007", 3)

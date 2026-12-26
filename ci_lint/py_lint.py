@@ -86,16 +86,27 @@ def _misplaced(rel: str, source: str) -> bool:
     return first.startswith("#!") and ("python" in first or "uv run" in first)
 
 
+def _source(root: Path, rel: str, rules: tuple[str, ...]) -> str:
+    path = root / rel
+    if path.is_symlink():
+        return ""
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        if "PY-008" in rules and rel.startswith(".github/") and not _misplaced(rel, ""):
+            # Read the index blob directly, without checkout filters or a lazy fetch.
+            blob = run_captured(["git", "--no-lazy-fetch", "-C", str(root), "cat-file", "blob", f":{rel}"])
+            if blob.ok:
+                return blob.stdout
+    except (OSError, UnicodeDecodeError):
+        pass
+    return ""
+
+
 def scan(root: Path, rules: tuple[str, ...], paths: list[str]) -> list[PyFinding]:
     out: list[PyFinding] = []
     for rel in paths:
-        source = ""
-        path = root / rel
-        if not path.is_symlink():
-            try:
-                source = path.read_text(encoding="utf-8")
-            except (OSError, UnicodeDecodeError):
-                pass  # Sparse checkouts still enforce the index-based layout rule.
+        source = _source(root, rel, rules)
         if "PY-008" in rules and _misplaced(rel, source):
             out.append(
                 PyFinding(
@@ -179,9 +190,9 @@ def _scan_tracked(root: Path, rules: tuple[str, ...], excluded: tuple[str, ...])
         findings.extend(
             scan(root, strict, [p for p in paths if matches_any(p, excluded) and not matches_any(p, vendor)])
         )
-    shell_rules = tuple(rule for rule in rules if rule in {"PY-007", "PY-008"})
-    if shell_rules:
-        findings.extend(scan(root, shell_rules, [p for p in launcher_paths(root) if not matches_any(p, vendor)]))
+    launcher_rules = tuple(rule for rule in rules if rule in (*LAUNCH_RULES, "PY-008"))
+    if launcher_rules:
+        findings.extend(scan(root, launcher_rules, [p for p in launcher_paths(root) if not matches_any(p, vendor)]))
     return findings
 
 

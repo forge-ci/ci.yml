@@ -172,14 +172,28 @@ def _type_tests(test: ast.expr) -> Iterator[str]:
             yield names[-1]
 
 
+def _job_source(base: ast.Subscript) -> ast.expr | None:
+    # Workflow jobs use identifiers. Actions REST jobs use array offsets.
+    if isinstance(base.slice, ast.Constant) and isinstance(base.slice.value, int):
+        return None
+    return _receiver(base.value) if _key(base.value) == "jobs" else None
+
+
 def _raw_fields(cls: ast.ClassDef) -> Iterator[Violation]:
-    if not cls.name.lower().endswith(("workflow", "step", "job", "environment")):
+    record = cls.name.lower().strip("_")
+    if not record.endswith(("workflow", "step", "job", "environment")):
         return
+    fields = {_name(n.target).strip("_") for n in cls.body if isinstance(n, ast.AnnAssign)}
+    # A generic data map and a Job suffix also describe background workers.
+    ambiguous_job = record.endswith("job") and record != "job" and "workflow" not in record
+    job_keys = {"steps", "runs_on", "needs", "strategy", "uses", "env", "with"}
     for field in cls.body:
         if not isinstance(field, ast.AnnAssign):
             continue
         name = _name(field.target).strip("_")
         types = {_name(n) for n in ast.walk(field.annotation)}
+        if ambiguous_job and name == "data" and not fields & job_keys and not types & {"YamlValue", "YamlMap"}:
+            continue
         if name in _RAW | {"env", "with"} and types & {
             "dict",
             "Mapping",
@@ -282,10 +296,8 @@ class _Scope:
                     self.context = True
                     self.values[root] = _Kind.RAW
             elif _key(node) == "steps" and isinstance(base, ast.Subscript):
-                # A job selected by identifier, followed by its step list.
-                jobs = base.value
-                source = _receiver(jobs)
-                if _key(jobs) == "jobs" and isinstance(source, ast.Name) and source.id in self.parameters:
+                source = _job_source(base)
+                if isinstance(source, ast.Name) and source.id in self.parameters:
                     self.context = True
                     self.values[source.id] = _Kind.RAW
 
@@ -398,6 +410,17 @@ class _Scope:
             )
         return value
 
+    def bind_iteration(self, target: ast.expr, iterable: ast.expr) -> None:
+        if (
+            isinstance(target, (ast.Tuple, ast.List))
+            and len(target.elts) == 2
+            and isinstance(iterable, ast.Call)
+            and isinstance(iterable.func, ast.Attribute)
+            and iterable.func.attr == "items"
+        ):
+            target = target.elts[1]
+        self.bind(target, iterable)
+
     def bind(self, target: ast.expr, value: ast.expr) -> None:
         kind = self.kind(value)
         if isinstance(target, ast.Name):
@@ -442,7 +465,7 @@ class _Scope:
         elif isinstance(node, ast.AnnAssign) and node.value:
             self.bind(node.target, node.value)
         elif isinstance(node, (ast.For, ast.comprehension)):
-            self.bind(node.target, node.iter)
+            self.bind_iteration(node.target, node.iter)
         elif isinstance(node, ast.expr) and _receiver(node) is not None and self.kind(node):
             self.reads.append(node)
             if self.workflow_read(node):

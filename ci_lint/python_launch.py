@@ -47,7 +47,7 @@ _RUNNERS = {f"subprocess.{name}" for name in ("run", "call", "check_call", "chec
 
 def _local_script(word: str) -> bool:
     return (
-        word.endswith(".py")
+        word.lower().endswith((".py", ".pyw"))
         and not word.startswith(("/", "~", "http:", "https:"))
         and not re.match(r"^[A-Za-z]:", word)
     )
@@ -112,23 +112,46 @@ def _commands(tokens: list[str], line: int) -> list[_Command]:
 _RUN = re.compile(r"^(\s*)(?:-\s+)?run:\s*(.*)$")
 
 
+def _block(lines: list[str], result: list[str], start: int, indent: int, folded: bool) -> int:
+    """Fold adjacent ordinary lines, preserving breaks around more-indented text."""
+    width = None
+    i = start
+    while i < len(lines):
+        line = lines[i]
+        if not line.strip():
+            i += 1
+            continue
+        depth = len(line) - len(line.lstrip())
+        if depth <= indent:
+            return i
+        if width is None:
+            width = depth
+        first = i
+        i += 1
+        if folded and depth == width:
+            # Keep the next command's physical line after a shell separator.
+            while i < len(lines) and not lines[i - 1].rstrip().endswith((";", "&&", "|")):
+                following = lines[i]
+                if not following.strip() or len(following) - len(following.lstrip()) != width:
+                    break
+                i += 1
+        result[first] = " ".join(part[width:] for part in lines[first:i])
+    return i
+
+
 def _workflow(lines: list[str]) -> list[str]:
     """Preserve physical line numbers for ordinary inline and block run steps."""
     result = [""] * len(lines)
-    indent = -1
+    end = 0
     for i, line in enumerate(lines):
-        if not line.strip():
+        if i < end:
             continue
-        if indent >= 0 and len(line) - len(line.lstrip()) > indent:
-            result[i] = line
-            continue
-        indent = -1
         match = _RUN.match(line)
         if not match:
             continue
         value = match[2].strip()
         if value.startswith(("|", ">")):
-            indent = line.index("run:")
+            end = _block(lines, result, i + 1, line.index("run:"), value.startswith(">"))
         elif len(value) >= 2 and value[0] in "'\"" and value[-1] == value[0] and value.count(value[0]) == 2:
             result[i] = value[1:-1]
         else:

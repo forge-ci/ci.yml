@@ -21,6 +21,7 @@ class LaunchGateTests(unittest.TestCase):
             for args in (["init", "-q"], ["add", "."]):
                 self.assertTrue(run_captured(["git", "-C", directory, *args]).ok)
             (root / ".github/scripts/lint.py").rename(root / "not-checked-out")
+            (root / ".github/tool").rename(root / "missing-tool")
             with contextlib.redirect_stdout(io.StringIO()) as output:
                 self.assertEqual(main(["py", "lint", "--root", directory, "--exclude", ".github/**"]), 1)
             report = output.getvalue()
@@ -54,3 +55,15 @@ class LaunchGateTests(unittest.TestCase):
             workflow.write_text("jobs:\n  check:\n    steps:\n      - run: uv run python check.py\n", encoding="utf-8")
             with contextlib.redirect_stdout(io.StringIO()):
                 self.assertEqual(main(command), 0)
+
+    def test_mutation_in_launchers(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            for name in ("tool", "app.pyw"):
+                (Path(directory) / name).write_text("import sys\nsys.path.append('src')\n", encoding="utf-8")
+            for args in (["init", "-q"], ["add", "."]):
+                self.assertTrue(run_captured(["git", "-C", directory, *args]).ok)
+            for extra in ([], ["--rules", "PY-006"]):
+                with self.subTest(extra=extra), contextlib.redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(main(["py", "lint", "--root", directory, *extra]), 1)
+                    for name in ("tool", "app.pyw"):
+                        self.assertIn(f"[PY-006] {name}:2", output.getvalue())
