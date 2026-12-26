@@ -17,6 +17,7 @@ from pathlib import Path
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.resolve import platform_groups, resolve_flow
 from ci_lint.rules.contract import extract_bracket_tokens
+from ci_lint.rules.rust_toolchain import parse_soldr_toolchain_policy
 from ci_lint.schema import CiToml
 
 # The blob-hash lockfiles read (when present) into every lane digest, so a
@@ -284,6 +285,9 @@ def _env_fingerprint(ci: CiToml, repo_root: Path | None) -> dict[str, JsonValue]
             digest = _sha256_file(repo_root / name)
             if digest is not None:
                 fingerprint[name] = digest
+        policy = parse_soldr_toolchain_policy(repo_root)
+        if policy is not None:
+            fingerprint["soldr_toolchain"] = policy.to_json_dict()
     return fingerprint
 
 
