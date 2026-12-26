@@ -444,16 +444,23 @@ class _VerifyContext:
     candidate_base: str | None
 
 
+def _str_key(obj: dict[str, JsonValue], key: str) -> str | None:
+    val = obj.get(key)
+    return val if isinstance(val, str) else None
+
+
 def _verify_context(args: argparse.Namespace, payload: dict[str, JsonValue]) -> _VerifyContext:
     pr = payload.get("pull_request")
     pr = pr if isinstance(pr, dict) else {}
+    mg = payload.get("merge_group")
+    mg = mg if isinstance(mg, dict) else {}
     head = head_v if isinstance(head_v := pr.get("head"), dict) else {}
     user = user_v if isinstance(user_v := pr.get("user"), dict) else {}
     base_obj = base_v if isinstance(base_v := pr.get("base"), dict) else {}
     event = args.event or os.environ.get("GITHUB_EVENT_NAME") or ""
-    sha = args.sha or (sha_v if isinstance(sha_v := head.get("sha"), str) else None) or os.environ.get("GITHUB_SHA")
-    author = args.author or (login_v if isinstance(login_v := user.get("login"), str) else None)
-    candidate_base = args.base_sha or (sha_v if isinstance(sha_v := base_obj.get("sha"), str) else None)
+    sha = args.sha or _str_key(head, "sha") or _str_key(mg, "head_sha") or os.environ.get("GITHUB_SHA")
+    author = args.author or _str_key(user, "login")
+    candidate_base = args.base_sha or _str_key(base_obj, "sha") or _str_key(mg, "base_sha")
     return _VerifyContext(event=event, sha=sha, author=author, candidate_base=candidate_base)
 
 
