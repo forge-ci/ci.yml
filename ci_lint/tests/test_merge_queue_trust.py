@@ -163,11 +163,11 @@ class MergeGroupTest(TrustCase):
     def test_tree_mismatch_fails_closed(self) -> None:
         # The API's trees differ but git finds no differing path: contradictory.
         self.assertReason(self.run_case(fetch=Replay(self.fixtures(queue_tree="c" * 40))), "tree-mismatch")
-        # The base moved under a path a lane reads.
+        # The base moved under a path a lane reads, overlapping the PR on the same lane.
         moved = self.moved_queue({"other.txt": "x\n"})
         result = self.run_case(event=self.event(head_sha=moved[0]), fetch=Replay(self.fixtures(queue=moved)))
-        self.assertReason(result, "tree-mismatch")
-        self.assertIn("lane lint reads other.txt", result.decision.detail)
+        self.assertReason(result, "overlap-rerun")
+        self.assertIn("lane lint overlaps between main (other.txt) and PR (src.txt)", result.decision.detail)
 
     def test_base_moved_only_outside_lane_inputs_is_credited(self) -> None:
         # #537: main moved under docs/**, which every lane excludes.
@@ -188,11 +188,11 @@ class MergeGroupTest(TrustCase):
         # A workflow is a trust surface even when every lane excludes .github/.
         moved = self.moved_queue({"docs/a.md": "n\n", ".github/workflows/ci.yml": "changed: true\n"})
         result = self.run_case(event=self.event(head_sha=moved[0]), fetch=Replay(self.fixtures(queue=moved)))
-        self.assertReason(result, "tree-mismatch")
+        self.assertReason(result, "overlap-rerun")
         # The gate script a lane runs is a mandatory input despite its exclusion.
         moved = self.moved_queue({"gate.py": "print('changed')\n"})
         result = self.run_case(event=self.event(head_sha=moved[0]), fetch=Replay(self.fixtures(queue=moved)))
-        self.assertReason(result, "tree-mismatch")
+        self.assertReason(result, "overlap-rerun")
 
     def test_unreadable_api_fails_closed(self) -> None:
         self.assertReason(self.run_case(fetch=Replay({}, broken=True)), "queue-unreadable")
