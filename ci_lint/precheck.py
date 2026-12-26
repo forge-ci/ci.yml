@@ -92,6 +92,7 @@ from ci_lint.rules.test_parallelism import check_test_003
 from ci_lint.rules.tools import check_group4
 from ci_lint.rules.version_published import check_rel_014
 from ci_lint.rules.wheel_soldr_only import check_pkg_010
+from ci_lint.rules.workflow_gates import check_gen_043
 from ci_lint.rules.workflows import check_group2
 from ci_lint.schema import CiToml, load_ci_toml, profile_excludes_rule
 from ci_lint.workflow_scan import discover_composite_actions, discover_workflow_files
@@ -183,6 +184,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "GEN-025",
     "GEN-026",
     "GEN-031",
+    "GEN-043",
     "TAG-003",
     "SEC-001",
     "SEC-002",
@@ -405,6 +407,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))
         all_findings.extend(check_gen_040(repo_root))
+        all_findings.extend(check_gen_043(repo_root))
         all_findings.extend(check_gen_026(repo_root))
         gate_cfg = ci.local.gate
         gate_runs = () if gate_cfg is None else (gate_cfg.run, *(lane.run for lane in gate_cfg.lanes))

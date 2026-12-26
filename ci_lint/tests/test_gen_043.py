@@ -1,0 +1,495 @@
+"""GEN-043 (forge-ci/soldr#5404, PR forge-ci/soldr#5409): two-stage typed
+workflow decision gates — tokenizer, clauses GEN-043a..d, merge-base ratchet,
+allow-comment escape hatch, CLI wiring, and migrated soldr2 workflow smoke."""
+
+from __future__ import annotations
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+
+from ci_lint.cli import main as cli_main
+from ci_lint.finding import Finding, Status
+from ci_lint.precheck import YAML_DEPENDENT_RULES
+from ci_lint.proc import run_captured
+from ci_lint.rules.workflow_gates import (
+    RULE,
+    analyze_expression,
+    check_gen_043,
+    extract_expressions,
+)
+from ci_lint.tests.helpers import requires_yaml_tooling
+
+ALLOW = "ci-lint: allow GEN-043"
+SOLDR2_ROOT = Path("/home/niteris/dev/forge-ci/soldr2")
+MIGRATED_SOLDR2_WORKFLOWS = frozenset(
+    {
+        ".github/workflows/auto-release.yml",
+        ".github/workflows/ci-pre.yml",
+        ".github/workflows/cache-budget.yml",
+        ".github/workflows/_build-and-test.yml",
+    }
+)
+
+
+class _Repo(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+
+    def write(self, rel: str, content: str) -> None:
+        path = self.root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
+
+    def findings(self) -> list[Finding]:
+        return check_gen_043(self.root, env={})
+
+    def clauses(self) -> list[str]:
+        return [f.message.split(" ", 1)[0] for f in self.findings()]
+
+
+class TokenizerTests(unittest.TestCase):
+    def test_ignores_operators_parens_and_contexts_inside_single_quotes(self) -> None:
+        m = analyze_expression("${{ inputs.msg == 'foo || bar && (baz) github.ref' }}")
+        self.assertEqual(m.bool_ops, 0)
+        self.assertEqual(m.total_ops, 1)
+        self.assertFalse(m.mixes_and_or)
+        self.assertEqual(m.max_paren_depth, 0)
+        self.assertEqual(m.raw_contexts, frozenset({"inputs.msg"}))
+
+    def test_handles_escaped_single_quotes(self) -> None:
+        m = analyze_expression("${{ inputs.msg == 'it''s a || b && c' }}")
+        self.assertEqual(m.bool_ops, 0)
+        self.assertEqual(m.total_ops, 1)
+
+    def test_function_call_parens_do_not_count_as_grouping_depth(self) -> None:
+        m = analyze_expression("${{ contains(fromJSON(vars.LABELS), 'ci-full') }}")
+        self.assertEqual(m.max_paren_depth, 0)
+        self.assertEqual(m.total_ops, 0)
+        self.assertEqual(m.raw_contexts, frozenset({"vars.labels"}))
+
+    def test_nested_grouping_parens_measured_accurately(self) -> None:
+        shallow = analyze_expression("${{ a && (b || c) }}")
+        self.assertEqual(shallow.max_paren_depth, 1)
+        self.assertTrue(shallow.mixes_and_or)
+
+        deep = analyze_expression("${{ a && (b || (c && d)) }}")
+        self.assertEqual(deep.max_paren_depth, 2)
+
+    def test_detects_not_cancelled_always_and_checked_need_results(self) -> None:
+        m = analyze_expression(
+            "${{ always() && !cancelled() && needs.build.result == 'success' "
+            "&& needs.smoke-windows.result != 'failure' }}"
+        )
+        self.assertTrue(m.has_always)
+        self.assertTrue(m.has_not_cancelled)
+        self.assertTrue(m.has_needs)
+        self.assertEqual(m.checked_need_results, frozenset({"build", "smoke-windows"}))
+
+    def test_extract_expressions_from_output_strings(self) -> None:
+        self.assertEqual(extract_expressions("plain-literal"), [])
+        self.assertEqual(
+            extract_expressions("${{ steps.a.outputs.x == '1' && 'yes' || 'no' }}"),
+            ["steps.a.outputs.x == '1' && 'yes' || 'no'"],
+        )
+
+
+@requires_yaml_tooling
+class ClauseATests(_Repo):
+    def test_flags_over_op_budget_mixed_and_deep_parens(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  too_many_ops:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    if: ${{ needs.a.outputs.x == '1' && needs.b.outputs.y == '2' && needs.c.outputs.z == '3' }}\n"
+            "    steps: [{run: echo hi}]\n"
+            "  mixed_ops:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    if: ${{ needs.a.outputs.x && (needs.b.outputs.y || needs.c.outputs.z) }}\n"
+            "    steps: [{run: echo hi}]\n"
+            "  deep_parens:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    if: ${{ ((needs.a.outputs.x && needs.b.outputs.y)) }}\n"
+            "    steps: [{run: echo hi}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(len(found), 3, found)
+        self.assertTrue(all("GEN-043a" in f.message for f in found))
+        self.assertIn("operators (max 3)", found[0].message)
+        self.assertIn("mixes && and ||", found[1].message)
+        self.assertIn("paren nesting depth 2", found[2].message)
+
+    def test_flags_complex_gate_ternary_in_job_outputs(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      runs_on: ${{ steps.p.outputs.runs_on || 'ubuntu-24.04' }}\n"
+            "      should_run: ${{ github.event_name == 'push' && 'true' || 'false' }}\n"
+            "    steps: [{id: p, run: echo hi}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("GEN-043a", found[0].message)
+        self.assertIn("outputs.should_run", found[0].message)
+        self.assertEqual(found[0].line, 8)
+
+    def test_allows_thin_stage2_consumers(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo plan}]\n"
+            "  lint:\n"
+            "    needs: plan\n"
+            "    if: needs.plan.outputs.run_lint == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo lint}]\n"
+            "  cleanup:\n"
+            "    needs: plan\n"
+            "    if: always() && needs.plan.outputs.x == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo cleanup}]\n"
+            "  completeness:\n"
+            "    needs: [plan, lint]\n"
+            "    if: ${{ !cancelled() && needs.plan.outputs.allow_completeness == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo done}]\n",
+        )
+        self.assertEqual([], self.findings())
+
+
+@requires_yaml_tooling
+class ClauseBTests(_Repo):
+    def test_flags_non_planner_mixing_needs_and_raw_context(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  build:\n"
+            "    needs: plan\n"
+            "    if: ${{ needs.plan.outputs.ok == 'true' && github.event_name == 'push' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo build}]\n",
+        )
+        found = self.findings()
+        self.assertTrue(any("GEN-043b" in f.message and "mixes `needs.*`" in f.message for f in found), found)
+
+    def test_flags_consumer_referencing_multiple_raw_contexts(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  deploy:\n"
+            "    if: ${{ github.event_name == 'push' && vars.ENABLE_DEPLOY == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo deploy}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("GEN-043b", found[0].message)
+        self.assertIn("2 raw contexts", found[0].message)
+
+    def test_allows_planner_gate_and_summary_jobs(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  plan:\n"
+            "    if: ${{ github.event_name == 'push' && vars.ENABLE == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo plan}]\n"
+            "  route:\n"
+            "    if: ${{ github.event_name == 'push' && inputs.fast == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo route}]\n"
+            "  pre-publish-gate:\n"
+            "    needs: [plan, route]\n"
+            "    if: ${{ needs.plan.result == 'success' && inputs.channel != 'dev' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo gate}]\n"
+            "  ci-summary:\n"
+            "    needs: [plan, route]\n"
+            "    if: ${{ always() && github.event.action != 'closed' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo summary}]\n"
+            "  full-coverage:\n"
+            "    needs: [plan, route]\n"
+            "    if: ${{ always() && needs.plan.outputs.mode == 'full' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo full}]\n",
+        )
+        self.assertEqual([], self.findings())
+
+
+@requires_yaml_tooling
+class ClauseCTests(_Repo):
+    def test_auto_release_51879679274_repro_flagged(self) -> None:
+        """Exact repro of auto-release.yml run 51879679274: verify_github_release
+        ran after publish skipped because always() ignored publish.result."""
+        self.write(
+            ".github/workflows/auto-release.yml",
+            "name: Auto Release\non: workflow_dispatch\njobs:\n"
+            "  verify_github_release:\n"
+            "    needs: [route, prepare, build, publish]\n"
+            "    if: always() && needs.prepare.outputs.should_release == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo verify}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(len(found), 1, found)
+        msg = found[0].message
+        self.assertIn("GEN-043c", msg)
+        self.assertIn("!cancelled()", msg)
+        self.assertIn("needs.build.result", msg)
+        self.assertIn("needs.publish.result", msg)
+        # Config jobs route/prepare are not required in needs.<job>.result checks.
+        self.assertNotIn("needs.route.result", msg)
+        self.assertNotIn("needs.prepare.result", msg)
+
+    def test_fixed_two_stage_single_decision_gate_is_clean(self) -> None:
+        self.write(
+            ".github/workflows/auto-release.yml",
+            "name: Auto Release\non: workflow_dispatch\njobs:\n"
+            "  post_github_gate:\n"
+            "    needs: [prepare, pre_publish_gate, publish]\n"
+            "    if: ${{ !cancelled() && inputs.channel != 'dev' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      allow_verify_github: ${{ steps.gate.outputs.allow_verify_github }}\n"
+            "    steps:\n"
+            "      - id: gate\n"
+            "        env:\n"
+            "          NEEDS_JSON: ${{ toJSON(needs) }}\n"
+            "        run: python3 .github/scripts/release_plan.py gate --stage after-github\n"
+            "  verify_github_release:\n"
+            "    needs: [route, prepare, post_github_gate]\n"
+            "    if: needs.post_github_gate.outputs.allow_verify_github == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo verify}]\n",
+        )
+        self.assertEqual([], self.findings())
+
+    def test_explicit_guards_satisfy_clause_c(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  notify:\n"
+            "    needs: [route, build, test]\n"
+            "    if: always() && !cancelled() && needs.build.result == 'success' && needs.test.result == 'success'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo notify}]\n",
+        )
+        found = self.findings()
+        self.assertFalse(any("GEN-043c" in f.message for f in found), found)
+
+
+@requires_yaml_tooling
+class ClauseDTests(_Repo):
+    def test_flags_verbatim_duplicated_multi_op_job_if(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  job_a:\n"
+            "    needs: [plan]\n"
+            "    if: ${{ needs.plan.outputs.a && needs.plan.outputs.b && needs.plan.outputs.c }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo a}]\n"
+            "  job_b:\n"
+            "    needs: [plan]\n"
+            "    if: ${{ needs.plan.outputs.a   &&   needs.plan.outputs.b && needs.plan.outputs.c }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo b}]\n",
+        )
+        found = [f for f in self.findings() if "GEN-043d" in f.message]
+        self.assertEqual(len(found), 1, found)
+        self.assertIn("job 'job_b'", found[0].message)
+        self.assertIn("job 'job_a'", found[0].message)
+        self.assertEqual(found[0].line, 11)
+
+    def test_allows_repeated_thin_single_output_gates(self) -> None:
+        self.write(
+            ".github/workflows/auto-release.yml",
+            "name: Auto Release\non: workflow_dispatch\njobs:\n"
+            "  smoke_macos_x64:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: needs.pre_smoke_gate.outputs.allow_smoke == 'true'\n"
+            "    runs-on: macos-15-intel\n"
+            "    steps: [{run: echo x64}]\n"
+            "  smoke_windows:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: needs.pre_smoke_gate.outputs.allow_smoke == 'true'\n"
+            "    runs-on: windows-2025\n"
+            "    steps: [{run: echo win}]\n"
+            "  pre_smoke_gate:\n"
+            "    needs: [prepare, build]\n"
+            "    if: ${{ !cancelled() && inputs.channel != 'dev' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo gate1}]\n"
+            "  post_github_gate:\n"
+            "    needs: [prepare, publish]\n"
+            "    if: ${{ !cancelled() && inputs.channel != 'dev' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo gate2}]\n",
+        )
+        self.assertEqual([], self.findings())
+
+
+@requires_yaml_tooling
+class AllowEscapeTests(_Repo):
+    def test_same_line_allow_with_reason_suppresses_and_empty_reason_does_not(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  allowed_on_if:\n"
+            "    needs: [a, b]\n"
+            f"    if: always() && needs.a.outputs.x == 'true'  # {ALLOW} staged migration\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo ok}]\n"
+            f"  allowed_on_header:  # {ALLOW} legacy transition\n"
+            "    if: ${{ github.event_name == 'push' && vars.ENABLE == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo ok}]\n"
+            "  allowed_output:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            f"      flag: ${{{{ github.event_name == 'push' && 'true' || 'false' }}}}  # {ALLOW} shim\n"
+            "    steps: [{run: echo ok}]\n"
+            "  missing_reason:\n"
+            f"    if: ${{{{ github.event_name == 'push' && vars.ENABLE == 'true' }}}}  # {ALLOW}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo bad}]\n"
+            "  punct_only_reason:\n"
+            f"    if: ${{{{ github.event_name == 'push' && vars.ENABLE == 'true' }}}}  # {ALLOW} ---\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo bad}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(len(found), 2, found)
+        self.assertIn("missing_reason", found[0].message)
+        self.assertIn("punct_only_reason", found[1].message)
+
+
+@requires_yaml_tooling
+class RatchetTests(_Repo):
+    """Pre-existing violations at merge base -> needs_review; new ones -> violation."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.git("init", "-q", "-b", "main")
+        self.write(
+            ".github/workflows/legacy.yml",
+            "name: Legacy\non: push\njobs:\n"
+            "  legacy_job:\n"
+            "    needs: [a, b]\n"
+            "    if: always() && needs.a.outputs.x == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo legacy}]\n",
+        )
+        self.base = self.commit()
+        self.git("update-ref", "refs/remotes/origin/main", self.base)
+        self.git("checkout", "-q", "-b", "topic")
+
+    def git(self, *args: str) -> str:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+        done = run_captured(["git", *identity, "-c", "core.hooksPath=/dev/null", *args], cwd=self.root)
+        self.assertTrue(done.ok, done.stderr)
+        return done.stdout.strip()
+
+    def commit(self) -> str:
+        self.git("add", "-A")
+        self.git("commit", "-q", "-m", "x")
+        return self.git("rev-parse", "HEAD")
+
+    def pull_request(self, base_sha: str) -> dict[str, str]:
+        event = Path(self.root).parent / f"{self.root.name}-gen043-event.json"
+        event.write_text(json.dumps({"pull_request": {"base": {"sha": base_sha}}}), encoding="utf-8")
+        self.addCleanup(event.unlink, missing_ok=True)
+        return {"GITHUB_ACTIONS": "true", "GITHUB_EVENT_NAME": "pull_request", "GITHUB_EVENT_PATH": str(event)}
+
+    def test_rename_keeps_baseline_and_uncommitted_new_gate_fails(self) -> None:
+        self.git("mv", ".github/workflows/legacy.yml", ".github/workflows/legacy-renamed.yml")
+        self.commit()
+        renamed = check_gen_043(self.root, env=self.pull_request(self.base))
+        self.assertEqual([Status.NEEDS_REVIEW], [f.status for f in renamed], renamed)
+
+        # Uncommitted working-tree addition is caught immediately as VIOLATION.
+        self.write(
+            ".github/workflows/brand-new.yml",
+            "name: Brand New\non: push\njobs:\n"
+            "  worker:\n"
+            "    needs: [build, publish]\n"
+            "    if: always() && needs.build.outputs.ok == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo hi}]\n",
+        )
+        dirty = check_gen_043(self.root, env=self.pull_request(self.base))
+        violations = [f for f in dirty if f.status == Status.VIOLATION]
+        self.assertEqual(len(violations), 1, dirty)
+        self.assertEqual(violations[0].path, ".github/workflows/brand-new.yml")
+
+    def test_preexisting_stays_needs_review_and_new_is_violation(self) -> None:
+        # Unrelated change leaves pre-existing finding as needs_review.
+        self.write("README.md", "hello\n")
+        self.commit()
+        baseline = check_gen_043(self.root, env=self.pull_request(self.base))
+        self.assertEqual(len(baseline), 1, baseline)
+        self.assertEqual(baseline[0].status, Status.NEEDS_REVIEW)
+
+        # Adding a new complex gate in a new job fails as violation while baseline stays needs_review.
+        self.write(
+            ".github/workflows/legacy.yml",
+            "name: Legacy\non: push\njobs:\n"
+            "  legacy_job:\n"
+            "    needs: [a, b]\n"
+            "    if: always() && needs.a.outputs.x == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo legacy}]\n"
+            "  new_bad_job:\n"
+            "    if: ${{ github.event_name == 'push' && vars.ENABLE == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo new}]\n",
+        )
+        self.commit()
+        after = check_gen_043(self.root, env=self.pull_request(self.base))
+        violations = [f for f in after if f.status == Status.VIOLATION]
+        reviews = [f for f in after if f.status == Status.NEEDS_REVIEW]
+        self.assertEqual(len(violations), 1, after)
+        self.assertIn("new_bad_job", violations[0].message)
+        self.assertEqual(len(reviews), 1, after)
+        self.assertIn("legacy_job", reviews[0].message)
+
+    def test_cli_subcommand_exit_codes(self) -> None:
+        self.assertEqual(cli_main(["workflow-gates", "--repo", str(self.root)]), 0)
+        self.write(
+            ".github/workflows/new.yml",
+            "name: New\non: push\njobs:\n"
+            "  bad:\n"
+            "    if: ${{ needs.a.outputs.x && (needs.b.outputs.y || needs.c.outputs.z) }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo bad}]\n",
+        )
+        self.assertEqual(cli_main(["workflow-gates", "--repo", str(self.root)]), 1)
+
+
+class WiringAndLiveSmokeTests(unittest.TestCase):
+    def test_registered_in_yaml_dependent_rules(self) -> None:
+        self.assertIn(RULE, YAML_DEPENDENT_RULES)
+
+    @requires_yaml_tooling
+    def test_live_smoke_against_migrated_soldr2_workflows(self) -> None:
+        if not (SOLDR2_ROOT / ".git").exists():
+            self.skipTest("local soldr2 checkout not present")
+        findings = check_gen_043(SOLDR2_ROOT, env={})
+        migrated_violations = [
+            f for f in findings if f.path in MIGRATED_SOLDR2_WORKFLOWS and f.status == Status.VIOLATION
+        ]
+        self.assertEqual([], migrated_violations, [f.render() for f in migrated_violations])
+
+
+if __name__ == "__main__":
+    unittest.main()
