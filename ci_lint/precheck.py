@@ -24,6 +24,7 @@ from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay
 from ci_lint.gate_push_prooft import check_push_prooft
 from ci_lint.local_gate import GATE_FILE, check_gate_static
 from ci_lint.remote_only import check_gate_012
+from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.acceptance_evidence import check_rel_008
 from ci_lint.rules.agent_docs import check_gen_044
 from ci_lint.rules.bin_artifacts import check_group_bin
@@ -59,6 +60,7 @@ from ci_lint.rules.merge_queue import check_gen_022
 from ci_lint.rules.needs_graph import check_needs_graph
 from ci_lint.rules.npm_publish import check_rel_013
 from ci_lint.rules.packaging import NATIVE_WHEEL_PROFILES, check_group8
+from ci_lint.rules.pipeline_circuit_breaker import check_pipe_001
 from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
 from ci_lint.rules.pkg_sdist_pax import check_pkg_012
 from ci_lint.rules.pool_select_faults import check_gen_040
@@ -66,9 +68,11 @@ from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.private_hosted import check_run_008
 from ci_lint.rules.profile_required import check_group13
 from ci_lint.rules.py_benchmark import check_group14
+from ci_lint.rules.py_safety import check_py_004_timeout, check_py_005_regex_slice
 from ci_lint.rules.release_channels import check_rel_010
 from ci_lint.rules.release_forge_cache import check_rel_012
 from ci_lint.rules.release_gate import check_group11
+from ci_lint.rules.release_parallelism import check_rel_015
 from ci_lint.rules.release_recompute import check_rel_007
 from ci_lint.rules.release_sdist_gate import check_rel_011
 from ci_lint.rules.release_symbols import check_rel_009
@@ -82,7 +86,7 @@ from ci_lint.rules.rust_fs_sqlite_hygiene import check_rust_036
 from ci_lint.rules.rust_nocapture import check_rust_017
 from ci_lint.rules.rust_system_packages import check_rust_028
 from ci_lint.rules.rust_test_selectors import check_rust_015
-from ci_lint.rules.rust_toolchain import check_rust_035
+from ci_lint.rules.rust_toolchain import check_rust_035, check_rust_036_toolchain_conformance
 from ci_lint.rules.rust_units import check_group7
 from ci_lint.rules.sanitizer_lanes import check_test_005
 from ci_lint.rules.script_tests import check_gate_018
@@ -94,6 +98,7 @@ from ci_lint.rules.test_parallelism import check_test_003
 from ci_lint.rules.tools import check_group4
 from ci_lint.rules.version_published import check_rel_014
 from ci_lint.rules.wheel_soldr_only import check_pkg_010
+from ci_lint.rules.workflow_concurrency import check_wf_conc_001
 from ci_lint.rules.workflow_gates import check_gen_043
 from ci_lint.rules.workflows import check_group2
 from ci_lint.schema import CiToml, load_ci_toml, profile_excludes_rule
@@ -203,6 +208,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "WF-002",
     "WF-003",
     "WF-004",
+    "WF-CONC-001",
     "CT-004",
     "TOOL-001",
     "TOOL-002",
@@ -244,6 +250,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "REL-011",
     "REL-012",
     "REL-013",
+    "REL-015",
     "TEST-003",
     "CPP-001",
     "GHAPI-001",
@@ -391,6 +398,11 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_038(repo_root))
         all_findings.extend(check_rust_040(repo_root))
         all_findings.extend(check_rust_035(repo_root))
+        all_findings.extend(check_rust_036_toolchain_conformance(repo_root))
+        repo_files = tuple(list_repo_files(repo_root))
+        all_findings.extend(check_py_004_timeout(repo_root, repo_files=repo_files))
+        all_findings.extend(check_py_005_regex_slice(repo_root, repo_files=repo_files))
+        all_findings.extend(check_pipe_001(repo_root))
         scan = scan_repo(repo_root)
         all_findings.extend(check_fleet_build_config(repo_root, scan))
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
@@ -406,11 +418,13 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rel_012(repo_root))
         all_findings.extend(check_rel_013(repo_root))
         all_findings.extend(check_rel_014(repo_root, ci.publish.release))
+        all_findings.extend(check_rel_015(repo_root))
         all_findings.extend(check_gen_023(repo_root))
         all_findings.extend(check_gen_030(repo_root))
         all_findings.extend(check_gen_034(repo_root))
         all_findings.extend(check_gen_040(repo_root))
         all_findings.extend(check_gen_043(repo_root))
+        all_findings.extend(check_wf_conc_001(repo_root))
         all_findings.extend(check_gen_044(repo_root))
         all_findings.extend(check_gen_026(repo_root))
         gate_cfg = ci.local.gate

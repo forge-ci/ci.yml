@@ -15,8 +15,10 @@ from ci_lint.precheck import YAML_DEPENDENT_RULES
 from ci_lint.proc import run_captured
 from ci_lint.rules.workflow_gates import (
     RULE,
+    WorkflowJobNode,
     analyze_expression,
     check_gen_043,
+    evaluate_transitive_skip_ancestors,
     extract_expressions,
 )
 from ci_lint.tests.helpers import requires_yaml_tooling
@@ -474,6 +476,107 @@ class RatchetTests(_Repo):
             "    steps: [{run: echo bad}]\n",
         )
         self.assertEqual(cli_main(["workflow-gates", "--repo", str(self.root)]), 1)
+
+
+@requires_yaml_tooling
+class ClauseAExemptionAndClauseETests(_Repo):
+    """GEN-043a canonical 4-op Stage-2 exemption + GEN-043e transitive-skip DAG detector."""
+
+    def test_clause_a_exempts_canonical_4op_stage2_consumers_and_allows_siblings(self) -> None:
+        self.write(
+            ".github/workflows/auto-release.yml",
+            "name: Auto Release\non: workflow_dispatch\njobs:\n"
+            "  prepare:\n"
+            "    if: inputs.channel != 'dev'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo prepare}]\n"
+            "  build:\n"
+            "    needs: [prepare]\n"
+            "    if: needs.prepare.outputs.run_build == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo build}]\n"
+            "  pre_smoke_gate:\n"
+            "    needs: [prepare, build]\n"
+            "    if: ${{ !cancelled() && inputs.channel != 'dev' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - env: {NEEDS_JSON: '${{ toJSON(needs) }}'}\n"
+            "        run: echo gate\n"
+            "  smoke_macos:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: ${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.allow_smoke == 'true' }}\n"
+            "    runs-on: macos-15\n"
+            "    steps: [{run: echo smoke-macos}]\n"
+            "  smoke_windows:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: ${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.allow_smoke == 'true' }}\n"
+            "    runs-on: windows-2025\n"
+            "    steps: [{run: echo smoke-win}]\n"
+            "  verify_ne_false:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: ${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.skip_verify != 'false' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo verify}]\n",
+        )
+        m_true = analyze_expression(
+            "${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.allow_smoke == 'true' }}"
+        )
+        m_false = analyze_expression(
+            "${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.skip_verify != 'false' }}"
+        )
+        self.assertTrue(m_true.is_canonical_stage2_consumer)
+        self.assertTrue(m_false.is_canonical_stage2_consumer)
+        self.assertEqual([], self.findings())
+
+    def test_clause_e_red_flags_auto_release_transitive_skip_consumer(self) -> None:
+        self.write(
+            ".github/workflows/auto-release.yml",
+            "name: Auto Release\non: workflow_dispatch\njobs:\n"
+            "  prepare:\n"
+            "    if: inputs.channel != 'dev'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo prepare}]\n"
+            "  build:\n"
+            "    needs: [prepare]\n"
+            "    if: needs.prepare.outputs.run_build == 'true'\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo build}]\n"
+            "  pre_smoke_gate:\n"
+            "    needs: [prepare, build]\n"
+            "    if: ${{ !cancelled() && inputs.channel != 'dev' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - env: {NEEDS_JSON: '${{ toJSON(needs) }}'}\n"
+            "        run: echo gate\n"
+            "  smoke_macos:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: needs.pre_smoke_gate.outputs.allow_smoke == 'true'\n"
+            "    runs-on: macos-15\n"
+            "    steps: [{run: echo smoke}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(1, len(found), found)
+        self.assertIn("GEN-043e", found[0].message)
+        self.assertIn("smoke_macos", found[0].message)
+        self.assertIn("build", found[0].message)
+
+    def test_pure_dag_evaluator_on_frozen_nodes(self) -> None:
+        nodes = (
+            WorkflowJobNode("prepare", (), has_conditional_if=False, overrides_implicit_success=False),
+            WorkflowJobNode("opt_build", ("prepare",), has_conditional_if=True, overrides_implicit_success=False),
+            WorkflowJobNode(
+                "gate", ("prepare", "opt_build"), has_conditional_if=False, overrides_implicit_success=True
+            ),
+            WorkflowJobNode("consumer", ("gate",), has_conditional_if=True, overrides_implicit_success=False),
+        )
+        self.assertEqual(
+            ("opt_build",),
+            evaluate_transitive_skip_ancestors(nodes, "consumer", frozenset({"gate"}), has_always=False),
+        )
+        self.assertEqual(
+            (),
+            evaluate_transitive_skip_ancestors(nodes, "consumer", frozenset({"gate"}), has_always=True),
+        )
 
 
 class WiringAndLiveSmokeTests(unittest.TestCase):

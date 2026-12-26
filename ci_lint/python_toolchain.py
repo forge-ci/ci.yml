@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ci_lint.soldr_lint_steps import pins_soldr_below
+from ci_lint.toml_cursor import TomlValue
 from ci_lint.yaml_io import YamlValue, load_yaml_file
 
 LEGACY_TOOLS = frozenset({"black", "flake8", "isort", "mypy", "pylint", "pyright"})
@@ -48,7 +49,7 @@ VALUE_OPTIONS = frozenset(
 )
 
 
-def _toml(path: Path) -> dict:
+def _toml(path: Path) -> dict[str, TomlValue]:
     try:
         return tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -65,28 +66,29 @@ def has_basedpyright_config(repo: Path) -> bool:
         return False
 
 
-def _rules(options: dict, first: str, second: str) -> set[str]:
-    return {
-        value
-        for key in (first, second)
-        if isinstance(options.get(key), list)
-        for value in options[key]
-        if isinstance(value, str)
-    }
+def _rules(options: dict[str, TomlValue], first: str, second: str) -> set[str]:
+    out: set[str] = set()
+    for key in (first, second):
+        val = options.get(key)
+        if isinstance(val, list):
+            for value in val:
+                if isinstance(value, str):
+                    out.add(value)
+    return out
 
 
-def selects_imports(options: dict) -> bool:
+def selects_imports(options: dict[str, TomlValue]) -> bool:
     selected = _rules(options, "select", "extend-select")
     ignored = _rules(options, "ignore", "extend-ignore")
     return bool({"I", "ALL"} & selected) and not {"I", "I001"} & ignored
 
 
-def ruff_config(repo: Path) -> dict:
+def ruff_config(repo: Path) -> dict[str, TomlValue]:
     for name in (".ruff.toml", "ruff.toml", "pyproject.toml"):
         path = repo / name
         if path.is_file():
-            config = _toml(path)
-            if name == "pyproject.toml":
+            config: TomlValue = _toml(path)
+            if name == "pyproject.toml" and isinstance(config, dict):
                 tools = config.get("tool", {})
                 config = tools.get("ruff", {}) if isinstance(tools, dict) else {}
             lint = config.get("lint", config) if isinstance(config, dict) else {}
@@ -321,9 +323,9 @@ def commands(path: Path, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[s
     yield from found
 
 
-def ruff_import_check(command: tuple[str, ...], config: dict) -> bool:
-    options = {
-        match.group(1): match.group(2).split(",")
+def ruff_import_check(command: tuple[str, ...], config: dict[str, TomlValue]) -> bool:
+    options: dict[str, TomlValue] = {
+        match.group(1): list(match.group(2).split(","))
         for match in re.finditer(r"--(select|extend-select|ignore|extend-ignore)[ =]([^ ]+)", " ".join(command[2:]))
     }
     return selects_imports({**config, **options})

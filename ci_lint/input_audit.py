@@ -1,12 +1,14 @@
-"""GATE-022: audit a non-Rust lint lane's include-globs against what its checkers read (#532).
+# pyright: strict
+"""GATE-022: audit lint lane input-globs and Rust `include_str!` lane parity (#532, soldr#5468).
 
-prooft keys a lane's proof on `lanes.<id>.inputs` in `ci-attestations.yml`, so a
-file the checker reads but no glob matches can change while the old proof stays
-valid (prooft's retrospective: `ruff format` also checks Python blocks in
+prooft keys a non-Rust lane's proof on `lanes.<id>.inputs` in `ci-attestations.yml`,
+so a file the checker reads but no glob matches can change while the old proof
+stays valid (prooft's retrospective: `ruff format` also checks Python blocks in
 Markdown). This compares the tracked files of each file class the lane's gates
-read with those globs. It is a static audit of known checkers, not a trace of
-reads, and it reports `needs_review`, which never fails a run. Rust gates are
-not audited: `soldr lint` keys its own inputs.
+read with those globs. It also delegates to `ci_lint.rust_attestation` to verify
+that `local-gate.toml` / `ci.toml` Rust lane `exclude` globs never drop tracked
+files embedded via `include_str!`/`include_bytes!` in `crates/`. All findings
+report `needs_review`, which never fails a run.
 """
 
 from __future__ import annotations
@@ -18,6 +20,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.globs import glob_to_regex
 from ci_lint.mini_yaml import MiniYamlError, parse
 from ci_lint.repo_files import list_repo_files
+from ci_lint.rust_attestation import check_rust_include_str_parity
 from ci_lint.yaml_io import YamlValue
 
 RULE = "GATE-022"
@@ -80,7 +83,7 @@ def _strings(value: YamlValue) -> tuple[str, ...]:
     return tuple(x for x in value if isinstance(x, str)) if isinstance(value, list) else ()
 
 
-def check_gate_022(repo_root: Path) -> list[Finding]:
+def _check_attestation_inputs(repo_root: Path) -> list[Finding]:
     try:
         doc = parse((repo_root / DEFINITION).read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError, MiniYamlError):
@@ -123,4 +126,10 @@ def check_gate_022(repo_root: Path) -> list[Finding]:
                     "to the exact tree",
                 )
             )
+    return findings
+
+
+def check_gate_022(repo_root: Path) -> list[Finding]:
+    findings = _check_attestation_inputs(repo_root)
+    findings.extend(check_rust_include_str_parity(repo_root))
     return findings
