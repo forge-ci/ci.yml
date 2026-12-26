@@ -130,6 +130,7 @@ from ci_lint.release_resume import register as register_release_resume
 from ci_lint.remote_only import register as register_remote_only
 from ci_lint.reuse import ReuseResult, compute_reuse, empty_result
 from ci_lint.reuse_cli import register as register_reuse
+from ci_lint.rules.agent_docs import register as register_agent_docs
 from ci_lint.rules.cache_payload import (
     PayloadManifestError,
     check_cache_007_manifest,
@@ -2080,6 +2081,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_env_registry(sub)
     register_lint_entrypoint(sub)
     register_workflow_gates(sub)
+    register_agent_docs(sub)
     register_queue_health(sub)
 
     return parser
