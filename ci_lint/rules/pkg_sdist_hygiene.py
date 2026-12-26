@@ -189,8 +189,14 @@ def _const_str(node: ast.AST, consts: _ConstTable) -> str | None:
 
 def _script_no_binary_hits(script: Path, pkg_norm: str) -> list[_NoBinaryHit]:
     try:
-        tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
-    except (OSError, SyntaxError, UnicodeDecodeError):
+        text = script.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    if "--no-binary" not in text:
+        return []
+    try:
+        tree = ast.parse(text, filename=str(script))
+    except SyntaxError:
         return []
     consts = _module_string_consts(tree)
     hits: list[_NoBinaryHit] = []

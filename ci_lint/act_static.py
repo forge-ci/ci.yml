@@ -50,6 +50,7 @@ FIX_BARE = "run the workflow through bosn's CI engine ('bosn ci run ...'), which
 FIX_FLAG = "drop the flag: act2's content-addressed action cache is the only cache, and bosn passes no cache flags"
 FIX_PIN = "delete the repository's act/act2 pin; bosn is the one place act2 is pinned (version + sha256)"
 _LEGACY_RE = re.compile(r"(?<![\w-])(" + "|".join(re.escape(f) for f in LEGACY_FLAGS) + r")(?![\w-])")
+_ACT_LITERAL_HINT_RE = re.compile(r"""["'/\\]act2?(?:\.exe)?["']""", re.IGNORECASE)
 _PIN_RE = re.compile(r"\bACT2?_VERSION\b\s*[:=]")
 _URL_RE = re.compile(r"github\.com/(nektos/act|zackees/act2)/releases/download", re.IGNORECASE)
 _VAR_RE = re.compile(r"""^["']?\$\{?ACT2?_(BIN|EXE|PATH|CMD)\}?["']?$""")
@@ -135,6 +136,8 @@ def _text_findings(text: str, site: _Site, *, words: bool) -> list[Finding]:
 
 def _python_findings(text: str, path: str) -> list[Finding]:
     out = _text_findings(text, _Site(path, None, "script"), words=False)
+    if _ACT_LITERAL_HINT_RE.search(text) is None:
+        return out
     try:
         tree = ast.parse(text)
     except SyntaxError:

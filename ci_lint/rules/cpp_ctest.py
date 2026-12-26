@@ -320,6 +320,53 @@ def _mentions_parallelism(constants: list[str]) -> bool:
     )
 
 
+def _check_script_ctest(repo_root: Path, rel: str) -> list[Finding]:
+    script = repo_root / rel
+    try:
+        text = script.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return []
+    if "ctest" not in text.lower():
+        return []
+    constants = [c.value for c in script_string_constants(script)]
+    env_mentioned = ENV_VAR in text
+    findings: list[Finding] = []
+    literal = False
+    for call in script_calls(script):
+        args = find_ctest(call.tokens)
+        if args is None:
+            continue
+        literal = True
+        site = CtestSite(
+            args,
+            "set" if env_mentioned else None,
+            rel,
+            call.line,
+            f"line {call.line}",
+            source_line(script, call.line),
+        )
+        finding = _verdict(site, repo_root)
+        if finding is not None:
+            findings.append(finding)
+    if literal or env_mentioned or not any(_is_ctest(c) for c in constants) or _mentions_parallelism(constants):
+        return findings
+    line = next(c.line for c in script_string_constants(script) if _is_ctest(c.value))
+    if allowed(source_line(script, line), RULE):
+        return findings
+    findings.append(
+        Finding(
+            rule=RULE,
+            path=rel,
+            line=line,
+            status=Status.NEEDS_REVIEW,
+            message=f"line {line}: this CI script builds a 'ctest' command dynamically and never "
+            f"mentions -j/--parallel or {ENV_VAR}; cannot confirm the suite runs in parallel",
+            fix=_FIX,
+        )
+    )
+    return findings
+
+
 def check_cpp_001(repo_root: Path, *, extra_scripts: tuple[str, ...] = ()) -> list[Finding]:
     findings: list[Finding] = []
     for site in _run_line_sites(repo_root):
@@ -329,43 +376,5 @@ def check_cpp_001(repo_root: Path, *, extra_scripts: tuple[str, ...] = ()) -> li
 
     scripts = sorted({*referenced_scripts(repo_root), *(s for s in extra_scripts if (repo_root / s).is_file())})
     for rel in scripts:
-        script = repo_root / rel
-        constants = [c.value for c in script_string_constants(script)]
-        try:
-            env_mentioned = ENV_VAR in script.read_text(encoding="utf-8")
-        except (OSError, UnicodeDecodeError):
-            env_mentioned = False
-        literal = False
-        for call in script_calls(script):
-            args = find_ctest(call.tokens)
-            if args is None:
-                continue
-            literal = True
-            site = CtestSite(
-                args,
-                "set" if env_mentioned else None,
-                rel,
-                call.line,
-                f"line {call.line}",
-                source_line(script, call.line),
-            )
-            finding = _verdict(site, repo_root)
-            if finding is not None:
-                findings.append(finding)
-        if literal or env_mentioned or not any(_is_ctest(c) for c in constants) or _mentions_parallelism(constants):
-            continue
-        line = next(c.line for c in script_string_constants(script) if _is_ctest(c.value))
-        if allowed(source_line(script, line), RULE):
-            continue
-        findings.append(
-            Finding(
-                rule=RULE,
-                path=rel,
-                line=line,
-                status=Status.NEEDS_REVIEW,
-                message=f"line {line}: this CI script builds a 'ctest' command dynamically and never "
-                f"mentions -j/--parallel or {ENV_VAR}; cannot confirm the suite runs in parallel",
-                fix=_FIX,
-            )
-        )
+        findings.extend(_check_script_ctest(repo_root, rel))
     return findings
