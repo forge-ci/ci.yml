@@ -207,6 +207,172 @@ class Run006Test(unittest.TestCase):
             self.assertEqual(1, len(run_006))
             self.assertEqual(Status.VIOLATION, run_006[0].status)
 
+    # --- forge-ci/ci.yml#724: required CI summary & indirect quick routing ---
+
+    def test_724_heavy_routed_ci_summary_regression_is_violation(self) -> None:
+        """Exact regression for Soldr's pre-#4545 green-path heavy route."""
+        jobs = (
+            "  route:\n"
+            f'    runs-on: "{KILL_FORK_GUARD}"\n'
+            "    timeout-minutes: 2\n"
+            "    outputs:\n"
+            "      runs-on: ${{ steps.p.outputs.runs-on }}\n"
+            "      quick-runs-on: ${{ steps.p.outputs.quick-runs-on }}\n"
+            "    steps:\n"
+            "      - id: p\n"
+            "        env:\n"
+            "          FORGE_QUICK_LABELS: ${{ vars.FORGE_QUICK_LABELS }}\n"
+            "        run: python3 .github/scripts/forge_route.py\n"
+            "  ci-summary:\n"
+            "    name: CI summary\n"
+            "    needs: [route, lint, test]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && fromJSON(needs.route.outputs.runs-on || '\"ubuntu-24.04\"') || 'ubuntu-24.04' }}\n"
+            "    timeout-minutes: 5\n"
+            "    env:\n"
+            "      CI_NEEDS_JSON: ${{ toJSON(needs) }}\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "      - run: python3 .github/scripts/ci_summary.py --report summary.json\n"
+        )
+        findings = _check(jobs)
+        self.assertEqual(1, len(findings))
+        self.assertEqual("RUN-006", findings[0].rule)
+        self.assertEqual(Status.VIOLATION, findings[0].status)
+        self.assertIn("ci-summary", findings[0].message)
+
+    def test_724_indirect_quick_routed_ci_summary_with_failure_fallback_is_clean(self) -> None:
+        jobs = (
+            "  route:\n"
+            f'    runs-on: "{KILL_FORK_GUARD}"\n'
+            "    timeout-minutes: 2\n"
+            "    outputs:\n"
+            "      quick-runs-on: ${{ steps.p.outputs.quick-runs-on }}\n"
+            "    steps:\n"
+            "      - id: p\n"
+            "        env:\n"
+            "          FORGE_QUICK_LABELS: ${{ vars.FORGE_QUICK_LABELS }}\n"
+            "        run: python3 .github/scripts/forge_route.py\n"
+            "  ci-summary:\n"
+            "    name: CI summary\n"
+            "    needs: [route, lint, test]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: ${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && fromJSON(needs.route.outputs.quick-runs-on || '\"ubuntu-24.04\"') || 'ubuntu-24.04' }}\n"
+            "    timeout-minutes: 5\n"
+            "    env:\n"
+            "      CI_NEEDS_JSON: ${{ toJSON(needs) }}\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1\n"
+            "      - run: python3 .github/scripts/ci_summary.py --report summary.json\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp) / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(
+                f"name: ci\non: [push, pull_request, merge_group]\njobs:\n{jobs}", encoding="utf-8"
+            )
+            self.assertEqual([], check_run_006(Path(tmp)))
+            self.assertEqual([], check_run_004(Path(tmp)))
+
+    def test_724_indirect_quick_summary_still_enforces_run_004_allowlist(self) -> None:
+        jobs = (
+            "  route:\n"
+            f'    runs-on: "{KILL_FORK_GUARD}"\n'
+            "    timeout-minutes: 2\n"
+            "    steps:\n"
+            "      - env:\n"
+            "          FORGE_QUICK_LABELS: ${{ vars.FORGE_QUICK_LABELS }}\n"
+            "        run: echo quick\n"
+            "  ci-summary:\n"
+            "    needs: [route, lint, test]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: ${{ fromJSON(needs.route.outputs.quick-runs-on || '\"ubuntu-24.04\"') }}\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405\n"
+            "      - run: python3 .github/scripts/ci_summary.py\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp) / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(f"name: ci\non: [push]\njobs:\n{jobs}", encoding="utf-8")
+            self.assertEqual([], check_run_006(Path(tmp)))
+            run_004 = check_run_004(Path(tmp))
+            self.assertEqual(1, len(run_004))
+            self.assertEqual(Status.VIOLATION, run_004[0].status)
+            self.assertIn("actions/setup-python", run_004[0].message)
+
+    def test_724_direct_quick_summary_and_private_repo_summary_are_clean(self) -> None:
+        direct_jobs = (
+            "  ci-ok:\n"
+            "    name: CI OK\n"
+            "    needs: [lint, test]\n"
+            "    if: ${{ always() }}\n"
+            f'    runs-on: "{KILL_FORK_GUARD}"\n'
+            "    timeout-minutes: 2\n"
+            "    env:\n"
+            "      NEEDS_JSON: ${{ toJSON(needs) }}\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+        )
+        self.assertEqual([], _check(direct_jobs))
+
+        private_jobs = (
+            "  ci-ok:\n"
+            "    name: CI OK\n"
+            "    needs: [lint, test]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: [self-hosted, forge-quick]\n"
+            "    timeout-minutes: 2\n"
+            "    env:\n"
+            "      NEEDS_JSON: ${{ toJSON(needs) }}\n"
+            "    steps:\n"
+            "      - run: echo ok\n"
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            wf_dir = Path(tmp) / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(f"name: ci\non: [push]\njobs:\n{private_jobs}", encoding="utf-8")
+            self.assertEqual([], check_run_006(Path(tmp), private=True))
+            self.assertEqual([], check_run_004(Path(tmp), private=True))
+
+    def test_724_hosted_or_missing_route_summary_is_violation_but_heavy_build_ignored(self) -> None:
+        hosted_summary = (
+            "  ci-ok:\n"
+            "    name: CI OK\n"
+            "    needs: [lint, test]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    timeout-minutes: 5\n"
+            "    env:\n"
+            "      NEEDS_JSON: ${{ toJSON(needs) }}\n"
+            "    steps:\n"
+            "      - run: echo check\n"
+        )
+        self.assertEqual(1, len(_check(hosted_summary)))
+
+        # Missing quick producer (needs.unknown.outputs.quick-runs-on) -> VIOLATION
+        missing_route = (
+            "  ci-summary:\n"
+            "    needs: [lint, test]\n"
+            "    runs-on: ${{ fromJSON(needs.missing.outputs.quick-runs-on || '\"ubuntu-24.04\"') }}\n"
+            "    timeout-minutes: 5\n"
+            "    steps:\n"
+            "      - run: python3 .github/scripts/ci_summary.py\n"
+        )
+        self.assertEqual(1, len(_check(missing_route)))
+
+        # Heavy build/test job with multiple needs must NEVER be flagged as RUN-006
+        heavy_build = (
+            "  build-and-test:\n"
+            "    needs: [route, lint, prepare]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    timeout-minutes: 30\n"
+            "    steps:\n"
+            "      - run: soldr cargo test --workspace --locked\n"
+        )
+        self.assertEqual([], _check(heavy_build))
+
 
 if __name__ == "__main__":
     unittest.main()

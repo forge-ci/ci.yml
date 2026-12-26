@@ -76,6 +76,51 @@ _RUN_006_KILL_SWITCH = (
 _POOL_SELECT_ACTION = "forge-ci/ci.yml/actions/pool-select"
 _SIGNAL_PROBE_RE = re.compile(r"\bfleet_route\.py\b|signal\.forge-ci\.com/v1/pool", re.IGNORECASE)
 _CANCEL_SUPERSEDED_RE = re.compile(r"cancel_superseded", re.IGNORECASE)
+_SUMMARY_SCRIPT_RE = re.compile(
+    r"\b(?:ci_summary\.py|ci_full_coverage\.py|ci_mode\.py|ci_plan\.py|"
+    r"cache_budget_plan\.py|release_plan\.py)\b"
+    r"|\bci[-_]lint\s+(?:gate|local-gate\s+verify)\b"
+    r"|\bgh\s+run\s+cancel\b",
+    re.IGNORECASE,
+)
+_NEEDS_AGGREGATE_RE = re.compile(r"\btoJSON\(\s*needs\s*\)|needs\.\*\.result", re.IGNORECASE)
+_SUMMARY_JOB_HINT_RE = re.compile(
+    r"(?:^|[-_ ])(?:ci[-_ ]?summary|ci[-_ ]?ok|ci[-_ ]?gate|full[-_ ]?coverage|summary)(?:$|[-_ ])",
+    re.IGNORECASE,
+)
+_HEAVY_WORK_RE = re.compile(
+    r"\b(?:cargo\s+(?:build|test|check|clippy|nextest|doc|bench|install)|"
+    r"soldr\s+(?:build|test|ci-test|lint|cook|wheel|cargo)|"
+    r"rustc\b|pytest\b|maturin\b|docker\b|podman\b|cmake\b|ninja\b|make\b|"
+    r"npm\s+(?:publish|test|run\s+build)|twine\b|gh\s+release\s+(?:create|upload))\b",
+    re.IGNORECASE,
+)
+_HEAVY_ACTION_PREFIXES: tuple[str, ...] = (
+    "zackees/setup-soldr",
+    "forge-ci/setup-soldr",
+    "actions/upload-artifact",
+    "actions/download-artifact",
+    "actions/cache",
+    "dtolnay/rust-toolchain",
+    "pypa/gh-action-pypi-publish",
+)
+_QUICK_OUTPUT_KEYS: frozenset[str] = frozenset(
+    {
+        "quick-runs-on",
+        "quick_runs_on",
+        "forge-quick",
+        "forge_quick",
+        "quick-labels",
+        "quick_labels",
+        "forge-quick-labels",
+        "forge_quick_labels",
+    }
+)
+_NEEDS_OUTPUT_KEY_RE = re.compile(r"needs\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)")
+_POOL_OUTPUT_OR_VAR_RE = re.compile(
+    r"vars\.FORGE_POOL_LABELS|needs\.[A-Za-z0-9_-]+\.outputs\.runs[-_]on\b|\bforge-pool\b",
+    re.IGNORECASE,
+)
 _SHELL_COMMENT_RE = re.compile(r"(^|\s)#.*$")
 
 
@@ -253,7 +298,40 @@ def _uses_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowl
     return findings
 
 
-def _job_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowlist, private: bool) -> list[Finding]:
+def _indirect_quick_route_ok(runs_on: YamlValue, quick_producers: frozenset[str], private: bool = False) -> bool:
+    """True when `runs-on` routes via an approved `needs.<producer>.outputs.quick-*`
+    output from a job that computes quick labels from `FORGE_QUICK_LABELS`, without
+    falling back to heavy `forge-pool` labels (forge-ci/ci.yml#724)."""
+
+    if not isinstance(runs_on, str):
+        return False
+    expr = runs_on.strip()
+    if not (expr.startswith("${{") and expr.endswith("}}")):
+        return False
+    if _POOL_OUTPUT_OR_VAR_RE.search(expr):
+        return False
+    refs = _NEEDS_OUTPUT_KEY_RE.findall(expr)
+    has_quick_ref = any(dep in quick_producers and key.lower() in _QUICK_OUTPUT_KEYS for dep, key in refs)
+    if not has_quick_ref:
+        return False
+    has_hosted_fallback = bool(_HOSTED_FALLBACK_RE.search(expr) or re.search(r"""'"ubuntu-[A-Za-z0-9.-]+"'""", expr))
+    if private:
+        return not has_hosted_fallback and "ubuntu-latest" not in expr.lower()
+    return has_hosted_fallback
+
+
+def _quick_route_ok(runs_on: YamlValue, quick_producers: frozenset[str], private: bool = False) -> bool:
+    return _kill_switch_ok(runs_on, private) or _indirect_quick_route_ok(runs_on, quick_producers, private)
+
+
+def _job_findings(
+    ctx: JobContext,
+    job: dict[str, YamlValue],
+    allowlist: Allowlist,
+    private: bool,
+    *,
+    quick_producers: frozenset[str] = frozenset(),
+) -> list[Finding]:
     findings: list[Finding] = []
     if not _timeout_ok(job.get("timeout-minutes")):
         findings.append(
@@ -273,7 +351,7 @@ def _job_findings(ctx: JobContext, job: dict[str, YamlValue], allowlist: Allowli
                     f"drop `{key}:`; forge-quick runners have no docker, so container work runs elsewhere",
                 )
             )
-    if not _kill_switch_ok(job.get("runs-on"), private):
+    if not _quick_route_ok(job.get("runs-on"), quick_producers, private):
         findings.append(
             _finding(
                 ctx,
@@ -301,7 +379,15 @@ def check_run_004(repo_root: Path, allowlist: Allowlist | None = None, *, privat
             reach = _reach(job, producers)
             ctx = JobContext(wf.path, job_id, _job_line(text, job_id), reach.why)
             if reach.direct:
-                findings.extend(_job_findings(ctx, job, allowed, private))
+                findings.extend(_job_findings(ctx, job, allowed, private, quick_producers=producers))
+            elif _indirect_quick_route_ok(job.get("runs-on"), producers, private):
+                ind_ctx = JobContext(
+                    wf.path,
+                    job_id,
+                    ctx.line,
+                    f"runs-on consumes quick-runs-on from needs.{'/'.join(reach.via_needs)}",
+                )
+                findings.extend(_job_findings(ind_ctx, job, allowed, private, quick_producers=producers))
             elif reach.via_needs:
                 findings.append(
                     Finding(
@@ -384,36 +470,85 @@ def _job_lines(text: str, job_id: str) -> _JobLines:
     )
 
 
-def _step_decision_reason(step: dict[str, YamlValue]) -> str | None:
+def _needs_count(job: dict[str, YamlValue]) -> int:
+    needs = job.get("needs")
+    if isinstance(needs, str):
+        return 1
+    if isinstance(needs, list):
+        return len(needs)
+    return 0
+
+
+def _strip_shell_comments(run: str) -> str:
+    return "\n".join(_SHELL_COMMENT_RE.sub("", line) for line in run.splitlines())
+
+
+def _is_heavy_work_job(job: dict[str, YamlValue]) -> bool:
+    """True when a job runs builds, test suites, containers, or heavy artifact/publish work."""
+    if "container" in job or "services" in job:
+        return True
+    for step in steps_of(job):
+        uses = step.get("uses")
+        if isinstance(uses, str):
+            action = uses.strip().partition("@")[0].lower()
+            if any(action.startswith(prefix) for prefix in _HEAVY_ACTION_PREFIXES):
+                return True
+        run = step.get("run")
+        if isinstance(run, str) and _HEAVY_WORK_RE.search(_strip_shell_comments(run)):
+            return True
+    return False
+
+
+def _step_decision_reason(step: dict[str, YamlValue], *, allow_summary: bool) -> str | None:
     uses = step.get("uses")
     if isinstance(uses, str) and uses.strip().partition("@")[0].lower() == _POOL_SELECT_ACTION:
         return "invokes forge-ci/ci.yml/actions/pool-select"
     run = step.get("run")
     if not isinstance(run, str):
         return None
-    code = "\n".join(_SHELL_COMMENT_RE.sub("", line) for line in run.splitlines())
+    code = _strip_shell_comments(run)
     if _SIGNAL_PROBE_RE.search(code):
         return "probes Signal fleet routing (fleet_route.py / signal.forge-ci.com/v1/pool)"
     if _CANCEL_SUPERSEDED_RE.search(code):
         return "runs cancel-superseded merge-queue cleanup"
+    if allow_summary and _SUMMARY_SCRIPT_RE.search(code):
+        return "runs lightweight CI summary / decision / cancellation script"
     return None
 
 
-def _decision_maker_reason(job: dict[str, YamlValue]) -> str | None:
+def _is_summary_aggregator_job(job_id: str, job: dict[str, YamlValue]) -> bool:
+    if _needs_count(job) < 2:
+        return False
+    blob = _flat({k: v for k, v in job.items() if k in ("if", "env", "steps")})
+    if _NEEDS_AGGREGATE_RE.search(blob):
+        return True
+    name = str(job.get("name", ""))
+    return bool(_SUMMARY_JOB_HINT_RE.search(job_id) or _SUMMARY_JOB_HINT_RE.search(name))
+
+
+def _decision_maker_reason(job: dict[str, YamlValue], job_id: str = "") -> str | None:
     if "uses" in job:
         return None
+    heavy = _is_heavy_work_job(job)
     for step in steps_of(job):
-        reason = _step_decision_reason(step)
+        reason = _step_decision_reason(step, allow_summary=not heavy)
         if reason is not None:
             return reason
+    if not heavy and _is_summary_aggregator_job(job_id, job):
+        return "aggregates required CI check results across multiple upstream jobs"
     return None
 
 
 def _check_run_006_job(
-    wf_path: str, text: str, job_id: str, job: dict[str, YamlValue], private: bool
+    wf_path: str,
+    text: str,
+    job_id: str,
+    job: dict[str, YamlValue],
+    quick_producers: frozenset[str],
+    private: bool,
 ) -> Finding | None:
-    reason = _decision_maker_reason(job)
-    if reason is None or _kill_switch_ok(job.get("runs-on"), private):
+    reason = _decision_maker_reason(job, job_id)
+    if reason is None or _quick_route_ok(job.get("runs-on"), quick_producers, private):
         return None
     loc = _job_lines(text, job_id)
     if allowed(loc.header_raw, RULE_006) or allowed(loc.runs_on_raw, RULE_006):
@@ -426,10 +561,11 @@ def _check_run_006_job(
         status=Status.VIOLATION,
         message=(
             f"decision-maker job '{job_id}' ({reason}) has `runs-on: {runs_on!r}` instead of "
-            f"the `vars.{VAR}` forge-quick kill switch"
+            f"the `vars.{VAR}` forge-quick kill switch or an approved `quick-runs-on` route"
         ),
         fix=(
-            f"route '{job_id}' through `forge-quick` with `runs-on: {_RUN_006_KILL_SWITCH}`, "
+            f"route '{job_id}' through `forge-quick` with `runs-on: {_RUN_006_KILL_SWITCH}` "
+            "(or `needs.route.outputs.quick-runs-on` backed by `FORGE_QUICK_LABELS`), "
             f"`timeout-minutes: {MAX_TIMEOUT_MINUTES}`, and allowlisted action SHAs from "
             "`ci_lint/data/forge_quick_allowlist.toml` (or excuse a deliberate exception with a "
             f"same-line `# ci-lint: allow {RULE_006} <reason>` on the job header or `runs-on:` line)"
@@ -438,8 +574,9 @@ def _check_run_006_job(
 
 
 def check_run_006(repo_root: Path, *, private: bool = False) -> list[Finding]:
-    """RUN-006: pool-routing and fast merge-queue administrative decision-maker
-    jobs must route through the `vars.FORGE_QUICK_LABELS` kill switch."""
+    """RUN-006: pool-routing, fast merge-queue administrative decision-maker,
+    and lightweight required CI summary/aggregator jobs must route through
+    `forge-quick` (`vars.FORGE_QUICK_LABELS` or approved `quick-runs-on`)."""
 
     findings: list[Finding] = []
     for wf in load_workflows(repo_root):
@@ -449,8 +586,9 @@ def check_run_006(repo_root: Path, *, private: bool = False) -> list[Finding]:
             text = (repo_root / wf.path).read_text(encoding="utf-8")
         except OSError:
             text = ""
+        producers = _quick_producers(wf.document)
         for job_id, job in jobs_of(as_dict(wf.document)).items():
-            finding = _check_run_006_job(wf.path, text, job_id, job, private)
+            finding = _check_run_006_job(wf.path, text, job_id, job, producers, private)
             if finding is not None:
                 findings.append(finding)
     return findings

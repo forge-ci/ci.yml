@@ -60,7 +60,7 @@ def legacy_jit_reason(runs_on: YamlValue) -> str | None:
 
 
 def _check_job(wf_path: str, text: str, job_id: str, job: dict[str, YamlValue]) -> Finding | None:
-    if "uses" in job or _decision_maker_reason(job) is not None:
+    if "uses" in job or _decision_maker_reason(job, job_id) is not None:
         return None
     runs_on = job.get("runs-on")
     reason = legacy_jit_reason(runs_on)
