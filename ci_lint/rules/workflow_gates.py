@@ -1,4 +1,5 @@
-"""GEN-043 (forge-ci/soldr#5404, PR forge-ci/soldr#5409): two-stage typed
+# pyright: strict
+"""GEN-043 (forge-ci/soldr#5404, PR forge-ci/soldr#5409, #5468): two-stage typed
 workflow decision gates (docs/policy-general.md#typed-workflow-decision-gates-gen-043).
 
 Complex stringly-typed boolean logic in GitHub Actions YAML `if:` and
@@ -10,14 +11,19 @@ two stages:
   Python planner/gate step ingests raw GitHub context (`github.*`, `vars.*`,
   `inputs.*`, `event.json`, `toJSON(needs)`) once and emits flat outputs.
 - Stage 2 (Thin YAML Consumers): downstream jobs read only pre-computed
-  decisions (for example `needs.plan.outputs.run_lint == 'true'`).
+  decisions (for example `needs.plan.outputs.run_lint == 'true'`, or the
+  canonical 4-op transitive-skip-safe form
+  `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'`).
 
-Four static clauses are enforced with merge-base ratchet semantics
+Five static clauses are enforced with merge-base ratchet semantics
 (`ci_lint.rules.new_since_base`):
 
 - GEN-043a (`complex-gate`): job `if:` or `outputs:` expression exceeds the
   complexity budget (`> 3` ops among `&&`, `||`, `==`, `!=`, `!`, `<`, `>`,
   `<=`, `>=`; mixes `&&` and `||`; or grouping paren nesting depth `> 1`).
+  Exempts canonical 4-op Stage-2 single-gate consumers:
+  `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'` (or
+  `!= 'false'`).
 - GEN-043b (`raw-context-in-gate`): non-planner job `if:` mixes `needs.*`
   with raw GitHub context (`github.*`, `vars.*`, `inputs.*`, `secrets.*`), or
   references `>= 2` distinct raw contexts directly in a consumer gate.
@@ -26,7 +32,12 @@ Four static clauses are enforced with merge-base ratchet semantics
   non-config `needs.<job>.result`.
 - GEN-043d (`duplicated-multi-op-gate`): multi-op (`>= 2` logical boolean ops
   `&&`/`||`) job `if:` expression duplicated verbatim across multiple jobs in
-  the same workflow file.
+  the same workflow file (canonical Stage-2 single-gate consumers are exempt).
+- GEN-043e (`transitive-skip-consumer`): Stage-2 job consuming
+  `needs.<gate>.outputs.<flag>` without `always()` when a transitive ancestor
+  job in `needs:` has a conditional `if:` (could be skipped, causing GitHub
+  Actions implicit `success()` to skip the Stage-2 consumer even when the gate
+  emitted `'true'`).
 
 A violation added since the git merge base is `violation`; one already present
 at the merge base is `needs_review`. A same-line `# ci-lint: allow GEN-043
@@ -41,6 +52,7 @@ import re
 import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
@@ -53,11 +65,33 @@ MAX_OPS = 3
 MAX_PAREN_DEPTH = 1
 MIN_DUP_BOOL_OPS = 2
 
+
+class GateClause(Enum):
+    """Sub-clauses of GEN-043."""
+
+    COMPLEX_GATE = "GEN-043a"
+    RAW_CONTEXT = "GEN-043b"
+    UNGUARDED_ALWAYS = "GEN-043c"
+    DUPLICATED_GATE = "GEN-043d"
+    TRANSITIVE_SKIP = "GEN-043e"
+
+
+class _TokenKind(Enum):
+    STRING = "str"
+    AND = "and"
+    OR = "or"
+    CMP = "cmp"
+    NOT = "not"
+    LPAREN = "lparen"
+    RPAREN = "rparen"
+    IDENT = "ident"
+
+
 _RAW_CONTEXT_ROOTS: frozenset[str] = frozenset({"github", "vars", "inputs", "secrets"})
 _ALLOW_RE = re.compile(rf"ci-lint:\s*allow\s+{RULE}\s+(?P<reason>.*)")
 _EXPR_BLOCK_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 _TOKEN_RE = re.compile(
-    r"'(?:''|[^'])*'"
+    r"(?P<str>'(?:''|[^'])*')"
     r"|(?P<and>&&)"
     r"|(?P<or>\|\|)"
     r"|(?P<cmp>==|!=|<=|>=|<|>)"
@@ -66,6 +100,8 @@ _TOKEN_RE = re.compile(
     r"|(?P<rparen>\))"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_*-]*(?:\.[A-Za-z0-9_*-]+)*)"
 )
+_STATUS_ONLY_RE = re.compile(r"!?\s*\b(?:always|cancelled|failure|success)\s*\(\s*\)")
+_STATUS_OVERRIDE_RE = re.compile(r"\b(?:always|cancelled|failure)\s*\(\s*\)")
 _POOL_SELECT_ACTION = "forge-ci/ci.yml/actions/pool-select"
 _CI_LINT_GATE_RE = re.compile(r"\bci[-_]lint\s+(?:plan|gate|cache\s+janitor)\b")
 
@@ -133,6 +169,11 @@ _FIX_TWO_STAGE = (
     "move decision logic into a Stage-1 Python planner/gate job emitting flat outputs, "
     "and read a single pre-computed output here (or add a same-line `# ci-lint: allow GEN-043 <reason>`)"
 )
+_FIX_TRANSITIVE_SKIP = (
+    "use the canonical transitive-skip-safe Stage-2 gate consumer form "
+    "`always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'` "
+    "(or add a same-line `# ci-lint: allow GEN-043 <reason>`)"
+)
 
 
 @dataclass(frozen=True)
@@ -150,6 +191,8 @@ class ExprMetrics:
     raw_contexts: frozenset[str]
     checked_need_results: frozenset[str]
     normalized: str
+    consumed_need_outputs: frozenset[str] = frozenset()
+    is_canonical_stage2_consumer: bool = False
 
     @property
     def bool_ops(self) -> int:
@@ -165,8 +208,18 @@ class ExprMetrics:
 
 
 @dataclass(frozen=True)
+class WorkflowJobNode:
+    """Typed DAG node for one workflow job, parsed eagerly before evaluating GEN-043e."""
+
+    job_id: str
+    needs: tuple[str, ...]
+    has_conditional_if: bool
+    overrides_implicit_success: bool
+
+
+@dataclass(frozen=True)
 class _Token:
-    kind: str
+    kind: _TokenKind
     value: str
 
 
@@ -192,6 +245,7 @@ class _IdentSummary:
     has_needs: bool
     raw_contexts: frozenset[str]
     checked_need_results: frozenset[str]
+    consumed_need_outputs: frozenset[str]
 
 
 def strip_gha_wrapper(expr: str) -> str:
@@ -210,9 +264,9 @@ def extract_expressions(value: str) -> list[str]:
 def _tokenize(body: str) -> list[_Token]:
     tokens: list[_Token] = []
     for match in _TOKEN_RE.finditer(body):
-        kind = match.lastgroup
-        if kind is not None:
-            tokens.append(_Token(kind, match.group(0)))
+        kind_name = match.lastgroup
+        if kind_name is not None:
+            tokens.append(_Token(_TokenKind(kind_name), match.group(0)))
     return tokens
 
 
@@ -220,15 +274,15 @@ def _max_group_paren_depth(tokens: list[_Token]) -> int:
     stack: list[bool] = []
     depth = 0
     max_depth = 0
-    prev_kind = ""
+    prev_kind: _TokenKind | None = None
     for tok in tokens:
-        if tok.kind == "lparen":
-            is_group = prev_kind != "ident"
+        if tok.kind is _TokenKind.LPAREN:
+            is_group = prev_kind is not _TokenKind.IDENT
             stack.append(is_group)
             if is_group:
                 depth += 1
                 max_depth = max(max_depth, depth)
-        elif tok.kind == "rparen" and stack:
+        elif tok.kind is _TokenKind.RPAREN and stack:
             if stack.pop():
                 depth -= 1
         prev_kind = tok.kind
@@ -236,7 +290,7 @@ def _max_group_paren_depth(tokens: list[_Token]) -> int:
 
 
 def _is_call(tokens: list[_Token], idx: int) -> bool:
-    return idx + 1 < len(tokens) and tokens[idx + 1].kind == "lparen"
+    return idx + 1 < len(tokens) and tokens[idx + 1].kind is _TokenKind.LPAREN
 
 
 def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
@@ -245,15 +299,16 @@ def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
     has_needs = False
     raw_contexts: set[str] = set()
     checked_results: set[str] = set()
+    consumed_outputs: set[str] = set()
 
     for idx, tok in enumerate(tokens):
-        if tok.kind != "ident":
+        if tok.kind is not _TokenKind.IDENT:
             continue
         low = tok.value.lower()
         if _is_call(tokens, idx):
             if low == "always":
                 has_always = True
-            elif low == "cancelled" and idx > 0 and tokens[idx - 1].kind == "not":
+            elif low == "cancelled" and idx > 0 and tokens[idx - 1].kind is _TokenKind.NOT:
                 has_not_cancelled = True
             continue
         parts = tok.value.split(".")
@@ -264,6 +319,8 @@ def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
             has_needs = True
             if len(parts) >= 3 and parts[2].lower() == "result":
                 checked_results.add(parts[1])
+            elif len(parts) >= 4 and parts[2].lower() == "outputs":
+                consumed_outputs.add(parts[1])
 
     return _IdentSummary(
         has_always=has_always,
@@ -271,7 +328,82 @@ def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
         has_needs=has_needs,
         raw_contexts=frozenset(raw_contexts),
         checked_need_results=frozenset(checked_results),
+        consumed_need_outputs=frozenset(consumed_outputs),
     )
+
+
+def _split_and_clauses(tokens: list[_Token]) -> list[list[_Token]]:
+    clauses: list[list[_Token]] = []
+    current: list[_Token] = []
+    for tok in tokens:
+        if tok.kind is _TokenKind.AND:
+            clauses.append(current)
+            current = []
+        else:
+            current.append(tok)
+    clauses.append(current)
+    return clauses
+
+
+def _is_always_clause(clause: list[_Token]) -> bool:
+    return (
+        len(clause) == 3
+        and clause[0].kind is _TokenKind.IDENT
+        and clause[0].value.lower() == "always"
+        and clause[1].kind is _TokenKind.LPAREN
+        and clause[2].kind is _TokenKind.RPAREN
+    )
+
+
+def _is_not_cancelled_clause(clause: list[_Token]) -> bool:
+    return (
+        len(clause) == 4
+        and clause[0].kind is _TokenKind.NOT
+        and clause[1].kind is _TokenKind.IDENT
+        and clause[1].value.lower() == "cancelled"
+        and clause[2].kind is _TokenKind.LPAREN
+        and clause[3].kind is _TokenKind.RPAREN
+    )
+
+
+def _is_single_gate_output_cmp(clause: list[_Token]) -> bool:
+    if len(clause) != 3:
+        return False
+    lhs, op, rhs = clause
+    if lhs.kind is not _TokenKind.IDENT or op.kind is not _TokenKind.CMP or rhs.kind is not _TokenKind.STRING:
+        return False
+    parts = lhs.value.split(".")
+    if len(parts) != 4 or parts[0].lower() != "needs" or parts[2].lower() != "outputs":
+        return False
+    if not parts[1] or not parts[3]:
+        return False
+    literal = rhs.value.lower()
+    return (op.value == "==" and literal == "'true'") or (op.value == "!=" and literal == "'false'")
+
+
+def _is_canonical_stage2_consumer(tokens: list[_Token], max_paren_depth: int) -> bool:
+    """Return True iff `tokens` is the canonical 4-op Stage-2 single-gate form:
+    `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'` (or `!= 'false'`),
+    in any `&&`-conjunct order, with no grouping parens or `||`."""
+
+    if max_paren_depth > 0 or any(tok.kind is _TokenKind.OR for tok in tokens):
+        return False
+    clauses = _split_and_clauses(tokens)
+    if len(clauses) != 3:
+        return False
+    saw_always = False
+    saw_not_cancelled = False
+    saw_output_cmp = False
+    for clause in clauses:
+        if _is_always_clause(clause) and not saw_always:
+            saw_always = True
+        elif _is_not_cancelled_clause(clause) and not saw_not_cancelled:
+            saw_not_cancelled = True
+        elif _is_single_gate_output_cmp(clause) and not saw_output_cmp:
+            saw_output_cmp = True
+        else:
+            return False
+    return saw_always and saw_not_cancelled and saw_output_cmp
 
 
 def analyze_expression(raw: str) -> ExprMetrics:
@@ -279,23 +411,27 @@ def analyze_expression(raw: str) -> ExprMetrics:
 
     body = strip_gha_wrapper(raw)
     tokens = _tokenize(body)
-    and_count = sum(1 for t in tokens if t.kind == "and")
-    or_count = sum(1 for t in tokens if t.kind == "or")
-    cmp_count = sum(1 for t in tokens if t.kind == "cmp")
-    not_count = sum(1 for t in tokens if t.kind == "not")
-    idents = _analyze_idents(tokens)
+    non_str = [t for t in tokens if t.kind is not _TokenKind.STRING]
+    and_count = sum(1 for t in non_str if t.kind is _TokenKind.AND)
+    or_count = sum(1 for t in non_str if t.kind is _TokenKind.OR)
+    cmp_count = sum(1 for t in non_str if t.kind is _TokenKind.CMP)
+    not_count = sum(1 for t in non_str if t.kind is _TokenKind.NOT)
+    max_paren_depth = _max_group_paren_depth(non_str)
+    idents = _analyze_idents(non_str)
     return ExprMetrics(
         and_count=and_count,
         or_count=or_count,
         cmp_count=cmp_count,
         not_count=not_count,
-        max_paren_depth=_max_group_paren_depth(tokens),
+        max_paren_depth=max_paren_depth,
         has_always=idents.has_always,
         has_not_cancelled=idents.has_not_cancelled,
         has_needs=idents.has_needs,
         raw_contexts=idents.raw_contexts,
         checked_need_results=idents.checked_need_results,
         normalized=" ".join(body.split()),
+        consumed_need_outputs=idents.consumed_need_outputs,
+        is_canonical_stage2_consumer=_is_canonical_stage2_consumer(tokens, max_paren_depth),
     )
 
 
@@ -344,6 +480,79 @@ def _needs_list(job: dict[str, YamlValue]) -> list[str]:
     if isinstance(needs, list):
         return [str(item) for item in needs if isinstance(item, str)]
     return []
+
+
+def _has_conditional_if(condition: YamlValue) -> bool:
+    if condition is False:
+        return True
+    if not isinstance(condition, str):
+        return False
+    expr = strip_gha_wrapper(condition)
+    if not expr or expr.lower() == "true":
+        return False
+    reduced = _STATUS_ONLY_RE.sub("", expr)
+    reduced = re.sub(r"[\s()&|]+", "", reduced)
+    return bool(reduced)
+
+
+def _overrides_implicit_success(condition: YamlValue) -> bool:
+    return isinstance(condition, str) and _STATUS_OVERRIDE_RE.search(condition) is not None
+
+
+def _build_dag_nodes(doc: YamlValue) -> tuple[WorkflowJobNode, ...]:
+    return tuple(
+        WorkflowJobNode(
+            job_id=jid,
+            needs=tuple(_needs_list(job)),
+            has_conditional_if=_has_conditional_if(job.get("if")),
+            overrides_implicit_success=_overrides_implicit_success(job.get("if")),
+        )
+        for jid, job in jobs_of(as_dict(doc)).items()
+    )
+
+
+def evaluate_transitive_skip_ancestors(
+    nodes: tuple[WorkflowJobNode, ...],
+    consumer_id: str,
+    consumed_gates: frozenset[str],
+    *,
+    has_always: bool,
+) -> tuple[str, ...]:
+    """Pure DAG decision function for GEN-043e: return sorted conditional
+    transitive ancestors that can cause GitHub Actions implicit `success()` to
+    skip `consumer_id` even when its Stage-1 gate emits `'true'`."""
+
+    if has_always or not consumed_gates:
+        return ()
+    by_id = {node.job_id: node for node in nodes}
+    consumer = by_id.get(consumer_id)
+    if consumer is None:
+        return ()
+
+    seed_ancestors: list[str] = []
+    for dep in consumer.needs:
+        dep_node = by_id.get(dep)
+        if dep_node is None:
+            continue
+        if dep in consumed_gates or dep_node.overrides_implicit_success:
+            seed_ancestors.extend(dep_node.needs)
+
+    visited: set[str] = set()
+    conditional: set[str] = set()
+    stack = list(seed_ancestors)
+    while stack:
+        cur = stack.pop()
+        if cur in visited or cur == consumer_id:
+            continue
+        visited.add(cur)
+        node = by_id.get(cur)
+        if node is None:
+            continue
+        if node.has_conditional_if:
+            conditional.add(cur)
+        stack.extend(node.needs)
+
+    return tuple(sorted(conditional))
 
 
 def _allowed(raw: str) -> bool:
@@ -434,13 +643,18 @@ def _complexity_reasons(metrics: ExprMetrics) -> list[str]:
 
 
 def _check_clause_a_if(wf_path: str, job_id: str, loc: _JobLoc, metrics: ExprMetrics) -> list[Hit]:
+    if metrics.is_canonical_stage2_consumer:
+        return []
     reasons = _complexity_reasons(metrics)
     if not reasons:
         return []
-    msg = f"GEN-043a (complex-gate): job '{job_id}' `if:` exceeds complexity budget ({', '.join(reasons)})"
+    msg = (
+        f"{GateClause.COMPLEX_GATE.value} (complex-gate): job '{job_id}' `if:` exceeds complexity budget "
+        f"({', '.join(reasons)})"
+    )
     return [
         Hit(
-            kind=f"GEN-043a:{job_id}:if",
+            kind=f"{GateClause.COMPLEX_GATE.value}:{job_id}:if",
             finding=Finding(RULE, msg, _FIX_TWO_STAGE, path=wf_path, line=loc.if_line or loc.header_line),
         )
     ]
@@ -459,12 +673,12 @@ def _check_clause_a_outputs(wf_path: str, lines: list[str], job_id: str, job: di
             if not reasons:
                 continue
             msg = (
-                f"GEN-043a (complex-gate): job '{job_id}' `outputs.{out_key}` exceeds complexity budget "
-                f"({', '.join(reasons)})"
+                f"{GateClause.COMPLEX_GATE.value} (complex-gate): job '{job_id}' `outputs.{out_key}` "
+                f"exceeds complexity budget ({', '.join(reasons)})"
             )
             hits.append(
                 Hit(
-                    kind=f"GEN-043a:{job_id}:outputs.{out_key}",
+                    kind=f"{GateClause.COMPLEX_GATE.value}:{job_id}:outputs.{out_key}",
                     finding=Finding(RULE, msg, _FIX_TWO_STAGE, path=wf_path, line=oloc.if_line or oloc.header_line),
                 )
             )
@@ -484,10 +698,10 @@ def _check_clause_b(
         detail = f"references {len(raw_list)} raw contexts directly ({', '.join(raw_list)})"
     else:
         return []
-    msg = f"GEN-043b (raw-context-in-gate): consumer job '{job_id}' `if:` {detail}"
+    msg = f"{GateClause.RAW_CONTEXT.value} (raw-context-in-gate): consumer job '{job_id}' `if:` {detail}"
     return [
         Hit(
-            kind=f"GEN-043b:{job_id}",
+            kind=f"{GateClause.RAW_CONTEXT.value}:{job_id}",
             finding=Finding(RULE, msg, _FIX_TWO_STAGE, path=wf_path, line=loc.if_line or loc.header_line),
         )
     ]
@@ -508,8 +722,8 @@ def _check_clause_c(
     if not missing:
         return []
     msg = (
-        f"GEN-043c (unguarded-always): job '{job_id}' uses `always()` with {len(needs)} `needs:` "
-        f"without checking {', '.join(missing)}"
+        f"{GateClause.UNGUARDED_ALWAYS.value} (unguarded-always): job '{job_id}' uses `always()` with "
+        f"{len(needs)} `needs:` without checking {', '.join(missing)}"
     )
     fix = (
         "replace `always()` with a Stage-1 gate job that inspects `toJSON(needs)` and emits a single "
@@ -518,7 +732,7 @@ def _check_clause_c(
     )
     return [
         Hit(
-            kind=f"GEN-043c:{job_id}",
+            kind=f"{GateClause.UNGUARDED_ALWAYS.value}:{job_id}",
             finding=Finding(RULE, msg, fix, path=wf_path, line=loc.if_line or loc.header_line),
         )
     ]
@@ -535,24 +749,56 @@ def _check_clause_d(wf_path: str, dup_sites: list[_DupSite]) -> list[Hit]:
         first = sites[0].job_id
         for dup in sites[1:]:
             msg = (
-                f"GEN-043d (duplicated-multi-op-gate): job '{dup.job_id}' duplicates multi-op `if:` "
-                f"from job '{first}' ({len(sites)} jobs in {wf_path})"
+                f"{GateClause.DUPLICATED_GATE.value} (duplicated-multi-op-gate): job '{dup.job_id}' duplicates "
+                f"multi-op `if:` from job '{first}' ({len(sites)} jobs in {wf_path})"
             )
             hits.append(
                 Hit(
-                    kind=f"GEN-043d:{expr}",
+                    kind=f"{GateClause.DUPLICATED_GATE.value}:{expr}",
                     finding=Finding(RULE, msg, _FIX_TWO_STAGE, path=wf_path, line=dup.line),
                 )
             )
     return hits
 
 
+def _check_clause_e(
+    wf_path: str,
+    job_id: str,
+    loc: _JobLoc,
+    metrics: ExprMetrics,
+    nodes: tuple[WorkflowJobNode, ...],
+) -> list[Hit]:
+    conditional = evaluate_transitive_skip_ancestors(
+        nodes,
+        job_id,
+        metrics.consumed_need_outputs,
+        has_always=metrics.has_always,
+    )
+    if not conditional:
+        return []
+    preview = ", ".join(conditional[:4]) + (f", ... (+{len(conditional) - 4} more)" if len(conditional) > 4 else "")
+    gates = ", ".join(sorted(metrics.consumed_need_outputs))
+    msg = (
+        f"{GateClause.TRANSITIVE_SKIP.value} (transitive-skip-consumer): Stage-2 job '{job_id}' consumes "
+        f"`needs.<{gates}>.outputs.*` without `always()`, while conditional transitive ancestor(s) "
+        f"[{preview}] can be skipped and cause GitHub Actions implicit `success()` to skip '{job_id}'"
+    )
+    return [
+        Hit(
+            kind=f"{GateClause.TRANSITIVE_SKIP.value}:{job_id}",
+            finding=Finding(RULE, msg, _FIX_TRANSITIVE_SKIP, path=wf_path, line=loc.if_line or loc.header_line),
+        )
+    ]
+
+
 def _scan_workflow_doc(wf_path: str, doc: YamlValue, text: str) -> list[Hit]:
     lines = text.splitlines()
     hits: list[Hit] = []
     dup_candidates: list[_DupSite] = []
+    all_jobs = jobs_of(as_dict(doc))
+    dag_nodes = _build_dag_nodes(doc)
 
-    for job_id, job in jobs_of(as_dict(doc)).items():
+    for job_id, job in all_jobs.items():
         hits.extend(_check_clause_a_outputs(wf_path, lines, job_id, job))
         cond = job.get("if")
         if not isinstance(cond, str):
@@ -564,7 +810,8 @@ def _scan_workflow_doc(wf_path: str, doc: YamlValue, text: str) -> list[Hit]:
         hits.extend(_check_clause_a_if(wf_path, job_id, loc, metrics))
         hits.extend(_check_clause_b(wf_path, job_id, job, loc, metrics))
         hits.extend(_check_clause_c(wf_path, job_id, job, loc, metrics))
-        if metrics.bool_ops >= MIN_DUP_BOOL_OPS:
+        hits.extend(_check_clause_e(wf_path, job_id, loc, metrics, dag_nodes))
+        if metrics.bool_ops >= MIN_DUP_BOOL_OPS and not metrics.is_canonical_stage2_consumer:
             dup_candidates.append(_DupSite(job_id, loc.if_line or loc.header_line, metrics.normalized))
 
     hits.extend(_check_clause_d(wf_path, dup_candidates))
@@ -623,7 +870,7 @@ def _cmd_workflow_gates(args: argparse.Namespace) -> int:
     return 1 if new else 0
 
 
-def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
+def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     parser = sub.add_parser("workflow-gates", help="GEN-043: two-stage typed workflow decision gates")
     parser.add_argument("--repo", default=".", help="repository root (default: .)")
     parser.add_argument("--base-ref", default=Base().ref, help="ref whose merge base counts as existing")

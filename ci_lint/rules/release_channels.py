@@ -108,7 +108,7 @@ def _local_callee(uses: YamlValue) -> str | None:
     return None
 
 
-def _release_scope(workflows: list[ParsedYamlFile]) -> list[ParsedYamlFile]:
+def release_scope(workflows: list[ParsedYamlFile]) -> list[ParsedYamlFile]:
     by_path = {wf.path: wf for wf in workflows}
     pending = [wf for wf in workflows if is_release_workflow(wf.document)]
     seen: dict[str, ParsedYamlFile] = {}
@@ -122,6 +122,9 @@ def _release_scope(workflows: list[ParsedYamlFile]) -> list[ParsedYamlFile]:
             if callee in by_path and reachable_from_release(job.get("if")):
                 pending.append(by_path[callee])
     return list(seen.values())
+
+
+_release_scope = release_scope
 
 
 def check_rel_010(repo_root: Path) -> list[Finding]:

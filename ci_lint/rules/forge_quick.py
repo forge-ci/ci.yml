@@ -1,3 +1,4 @@
+# pyright: strict
 """RUN-004 and RUN-006: the `forge-quick` runner class policy.
 
 RUN-004: a job that can run on the `forge-quick` runner class is small,
@@ -51,6 +52,7 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.test_invocations import allowed
+from ci_lint.toml_cursor import TomlValue
 from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
 
@@ -78,26 +80,30 @@ _SIGNAL_PROBE_RE = re.compile(r"\bfleet_route\.py\b|signal\.forge-ci\.com/v1/poo
 _CANCEL_SUPERSEDED_RE = re.compile(r"cancel_superseded", re.IGNORECASE)
 _SUMMARY_SCRIPT_RE = re.compile(
     r"\b(?:ci_summary\.py|ci_full_coverage\.py|ci_mode\.py|ci_plan\.py|"
-    r"cache_budget_plan\.py|release_plan\.py)\b"
+    r"cache_budget_plan\.py|release_plan\.py|release_detect\.py|"
+    r"release_full_ci_gate\.py|release_promotion_gate\.py|release_completeness\.py)\b"
     r"|\bci[-_]lint\s+(?:gate|local-gate\s+verify)\b"
     r"|\bgh\s+run\s+cancel\b",
     re.IGNORECASE,
 )
 _NEEDS_AGGREGATE_RE = re.compile(r"\btoJSON\(\s*needs\s*\)|needs\.\*\.result", re.IGNORECASE)
 _SUMMARY_JOB_HINT_RE = re.compile(
-    r"(?:^|[-_ ])(?:ci[-_ ]?summary|ci[-_ ]?ok|ci[-_ ]?gate|full[-_ ]?coverage|summary)(?:$|[-_ ])",
+    r"(?:^|[-_ ])(?:ci[-_ ]?summary|ci[-_ ]?ok|ci[-_ ]?gate|full[-_ ]?coverage|summary|"
+    r"full[-_ ]?ci[-_ ]?gate|pre[-_ ]?(?:smoke|publish)[-_ ]?gate|"
+    r"post[-_ ]?(?:github|verify|pypi|publish)[-_ ]?gate|release[-_ ]?completeness)(?:$|[-_ ])",
     re.IGNORECASE,
 )
 _HEAVY_WORK_RE = re.compile(
     r"\b(?:cargo\s+(?:build|test|check|clippy|nextest|doc|bench|install)|"
     r"soldr\s+(?:build|test|ci-test|lint|cook|wheel|cargo)|"
     r"rustc\b|pytest\b|maturin\b|docker\b|podman\b|cmake\b|ninja\b|make\b|"
-    r"npm\s+(?:publish|test|run\s+build)|twine\b|gh\s+release\s+(?:create|upload))\b",
+    r"npm\s+(?:publish|pack|test|run\s+build)|twine\b|gh\s+release\s+(?:create|upload))\b",
     re.IGNORECASE,
 )
 _HEAVY_ACTION_PREFIXES: tuple[str, ...] = (
     "zackees/setup-soldr",
     "forge-ci/setup-soldr",
+    "forge-ci/ci.yml/actions/npm-publish",
     "actions/upload-artifact",
     "actions/download-artifact",
     "actions/cache",
@@ -157,7 +163,7 @@ class Allowlist:
 def parse_allowlist(text: str) -> Allowlist:
     """Parse allowlist TOML (schema 1); raise ValueError on any malformed entry."""
 
-    doc = tomllib.loads(text)
+    doc: dict[str, TomlValue] = tomllib.loads(text)
     if doc.get("schema") != 1:
         raise ValueError("forge-quick allowlist: schema must be 1")
     entries = doc.get("action")

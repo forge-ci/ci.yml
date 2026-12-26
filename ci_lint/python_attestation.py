@@ -1,5 +1,9 @@
-"""GATE-020: exact-tree Python lint evidence for prooft pushes."""
+# pyright: strict
+"""GATE-020: exact-tree Python lint evidence and local-to-CI parity for prooft pushes."""
 
+from __future__ import annotations
+
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ci_lint.attestations import VERSION, Definition, GateDef, load_definition, verify_commit
@@ -24,6 +28,7 @@ from ci_lint.soldr_lint_steps import (
     active_checks,
     surface_command,
 )
+from ci_lint.toml_cursor import TomlValue
 
 RULE = "GATE-020"
 SOLDR_FIX = (
@@ -33,21 +38,32 @@ SOLDR_FIX = (
 PYTHON_LINT = tuple(
     GateDef(f"python/all/{check}", "py-static") for check in ("basedpyright", "ruff-check", "ruff-format")
 )
-SOLDR_CHECKS = {
+SOLDR_CHECKS: dict[str, str] = {
     BASEDPYRIGHT: "basedpyright",
     RUFF_CHECK: "Ruff check with I",
     RUFF_FORMAT: "Ruff format --check",
 }
 PYTHON_UNCHANGED = GateDef("python/all/unchanged", "py-static")
-CONFIG_NAMES = frozenset(
+CONFIG_NAMES: frozenset[str] = frozenset(
     {
         "pyproject.toml",
         "pyrightconfig.json",
         "ruff.toml",
         ".ruff.toml",
         "py-lint-baseline.json",
+        "python-stringly-baseline.json",
     }
 )
+
+
+@dataclass(frozen=True)
+class PythonParitySurface:
+    """Eagerly parsed Python local-to-CI attestation parity signals."""
+
+    has_py_lint_baseline: bool
+    py_lint_wired: bool
+    has_stringly_baseline: bool
+    stringly_wired: bool
 
 
 def python_input(path: str) -> bool:
@@ -81,7 +97,7 @@ def require_python_attestation(repo: Path, base: str, head: str) -> str | None:
     )
 
 
-def _soldr_checks(repo: Path, surface: list[str], ruff_options: dict) -> set[str]:
+def _soldr_checks(repo: Path, surface: list[str], ruff_options: dict[str, TomlValue]) -> set[str]:
     """The primary checks `soldr lint` runs itself (GEN-039's only lint entry point)."""
     checks = {
         SOLDR_CHECKS[label]
@@ -94,7 +110,7 @@ def _soldr_checks(repo: Path, surface: list[str], ruff_options: dict) -> set[str
 
 
 def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
-    findings = []
+    findings: list[Finding] = []
     if not has_basedpyright_config(repo):
         findings.append(
             Finding(
@@ -137,30 +153,38 @@ def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
     return findings
 
 
-def _py_lint_ratchet_wired(repo: Path, paths: list[str]) -> bool:
-    """True when `ci-lint py lint` (PY-002/PY-003) is wired into a local Python lint/push surface."""
+def _local_lint_texts(repo: Path, paths: list[str]) -> tuple[str, ...]:
     local_surfaces = [
         p for p in paths if p in ("lint", "push", "ci/local_gate.py", "Cargo.toml") or p.startswith("ci/push_")
     ]
+    texts: list[str] = []
     for rel in local_surfaces:
         try:
-            text = (repo / rel).read_text(encoding="utf-8")
+            texts.append((repo / rel).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError):
             continue
-        if "py-lint-baseline.json" in text and ("ci-lint" in text or "ci_lint" in text):
-            return True
-    return False
+    return tuple(texts)
 
 
-def check_gate_020(repo: Path) -> list[Finding]:
-    tracked = run_captured(["git", "ls-files", "-z"], cwd=repo)
-    if not tracked.ok:
-        return []
-    paths = tracked.stdout.strip("\0").split("\0")
-    if not any(PurePosixPath(path).suffix in {".py", ".pyi"} for path in paths):
-        return []
-    findings = _toolchain_findings(repo, paths)
-    if "ci/py-lint-baseline.json" in paths and not _py_lint_ratchet_wired(repo, paths):
+def _scan_parity_surface(repo: Path, paths: list[str]) -> PythonParitySurface:
+    texts = _local_lint_texts(repo, paths)
+    has_py_lint = "ci/py-lint-baseline.json" in paths
+    py_lint_wired = any("py-lint-baseline.json" in t and ("ci-lint" in t or "ci_lint" in t) for t in texts)
+    has_stringly = "ci/python-stringly-baseline.json" in paths
+    stringly_wired = any("lint_stringly" in t or "python-stringly-baseline.json" in t for t in texts)
+    return PythonParitySurface(
+        has_py_lint_baseline=has_py_lint,
+        py_lint_wired=py_lint_wired,
+        has_stringly_baseline=has_stringly,
+        stringly_wired=stringly_wired,
+    )
+
+
+def evaluate_python_parity(surface: PythonParitySurface) -> tuple[Finding, ...]:
+    """Pure decision logic for local-to-CI Python ratchet parity (soldr#5431/#5432)."""
+
+    findings: list[Finding] = []
+    if surface.has_py_lint_baseline and not surface.py_lint_wired:
         findings.append(
             Finding(
                 rule=RULE,
@@ -176,6 +200,33 @@ def check_gate_020(repo: Path) -> list[Finding]:
                 ),
             )
         )
+    if surface.has_stringly_baseline and not surface.stringly_wired:
+        findings.append(
+            Finding(
+                rule=RULE,
+                path="ci/python-stringly-baseline.json",
+                message=(
+                    "repository tracks ci/python-stringly-baseline.json without wiring "
+                    "`lint_stringly.py` into its local Python lint / `./push` attestation surface"
+                ),
+                fix=(
+                    "wire `lint_stringly.py` into the local Python lint (`py-static`) / `./push` "
+                    "preflight so stringly-typed Python regressions fail locally before CI (soldr#5432)"
+                ),
+            )
+        )
+    return tuple(findings)
+
+
+def check_gate_020(repo: Path) -> list[Finding]:
+    tracked = run_captured(["git", "ls-files", "-z"], cwd=repo)
+    if not tracked.ok:
+        return []
+    paths = tracked.stdout.strip("\0").split("\0")
+    if not any(PurePosixPath(path).suffix in {".py", ".pyi"} for path in paths):
+        return []
+    findings = _toolchain_findings(repo, paths)
+    findings.extend(evaluate_python_parity(_scan_parity_surface(repo, paths)))
     loaded = load_definition(repo)
     if loaded is None:
         return findings
