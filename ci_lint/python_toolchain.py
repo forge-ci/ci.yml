@@ -6,6 +6,7 @@ import re
 import shlex
 import tomllib
 from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
 from ci_lint.soldr_lint_steps import pins_soldr_below
@@ -133,6 +134,8 @@ def _split_shell_tokens(text: str) -> Iterator[list[str]]:
 
 
 def shell_commands(text: str, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[str, ...]]:
+    if not any(tool in text for tool in tools):
+        return
     for segment in _split_shell_tokens(text):
         command = lint_command(segment, tools)
         if command:
@@ -199,7 +202,28 @@ def _literal_words(items: list[ast.expr]) -> list[str]:
     return [item.value if isinstance(item, ast.Constant) and isinstance(item.value, str) else "" for item in items]
 
 
+@dataclass(frozen=True)
+class _CommandsCacheKey:
+    path: str
+    mtime_ns: int
+    size: int
+    tools: frozenset[str]
+
+
+_COMMANDS_CACHE_MAX = 1024
+_COMMANDS_CACHE: dict[_CommandsCacheKey, tuple[tuple[str, ...], ...]] = {}
+
+
+def _may_contain_tool_literal(text: str, tools: frozenset[str]) -> bool:
+    for tool in tools:
+        if f'"{tool}"' in text or f"'{tool}'" in text or f"/{tool}" in text:
+            return True
+    return False
+
+
 def _python(text: str, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
+    if not _may_contain_tool_literal(text, tools):
+        return
     try:
         tree = ast.parse(text)
     except SyntaxError:
@@ -263,25 +287,38 @@ def _cargo_commands(path: Path, tools: frozenset[str]) -> Iterator[tuple[str, ..
             yield command
 
 
+def _commands_uncached(path: Path, tools: frozenset[str]) -> list[tuple[str, ...]]:
+    if path.suffix in {".yml", ".yaml"}:
+        return list(_structured(load_yaml_file(path).document, tools))
+    if path.name == "local-gate.toml":
+        return list(_structured(_toml(path), tools))
+    if path.name == "Cargo.toml":
+        return list(_cargo_commands(path, tools))
+    text = path.read_text(encoding="utf-8", errors="replace")
+    if path.name == "package.json":
+        return list(_package_json_commands(text, tools))
+    if path.suffix == ".py" or text.startswith("#!") and "python" in text.splitlines()[0]:
+        return list(_python(text, tools))
+    return list(shell_commands(text, tools))
+
+
 def commands(path: Path, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[str, ...]]:
     if not path.is_file() or path.is_symlink():
         return
-    if path.suffix in {".yml", ".yaml"}:
-        yield from _structured(load_yaml_file(path).document, tools)
+    try:
+        st = path.stat()
+    except OSError:
         return
-    if path.name == "local-gate.toml":
-        yield from _structured(_toml(path), tools)
+    key = _CommandsCacheKey(str(path.resolve()), st.st_mtime_ns, st.st_size, tools)
+    cached = _COMMANDS_CACHE.get(key)
+    if cached is not None:
+        yield from cached
         return
-    if path.name == "Cargo.toml":
-        yield from _cargo_commands(path, tools)
-        return
-    text = path.read_text(encoding="utf-8", errors="replace")
-    if path.name == "package.json":
-        yield from _package_json_commands(text, tools)
-    elif path.suffix == ".py" or text.startswith("#!") and "python" in text.splitlines()[0]:
-        yield from _python(text, tools)
-    else:
-        yield from shell_commands(text, tools)
+    found = tuple(_commands_uncached(path, tools))
+    if len(_COMMANDS_CACHE) >= _COMMANDS_CACHE_MAX:
+        _COMMANDS_CACHE.clear()
+    _COMMANDS_CACHE[key] = found
+    yield from found
 
 
 def ruff_import_check(command: tuple[str, ...], config: dict) -> bool:

@@ -572,18 +572,16 @@ def _scan_workflow_doc(wf_path: str, doc: YamlValue, text: str) -> list[Hit]:
 
 
 def _parse_yaml_text(text: str) -> YamlValue | None:
-    try:
-        import yaml  # type: ignore[import-untyped]
-    except ImportError:
-        with tempfile.TemporaryDirectory(prefix="ci-gen043-") as scratch:
-            staged = Path(scratch) / "workflow.yml"
-            staged.write_text(text, encoding="utf-8")
-            loaded = load_yaml_file(staged)
-            return loaded.document if loaded.status == LoadStatus.OK else None
-    try:
-        return yaml.safe_load(text)
-    except Exception:  # noqa: BLE001 - unparseable base text returns None
-        return None
+    from ci_lint.yaml_io import load_yaml_text
+
+    loaded = load_yaml_text(text)
+    if loaded is not None:
+        return loaded.document if loaded.status == LoadStatus.OK else None
+    with tempfile.TemporaryDirectory(prefix="ci-gen043-") as scratch:
+        staged = Path(scratch) / "workflow.yml"
+        staged.write_text(text, encoding="utf-8")
+        file_loaded = load_yaml_file(staged)
+        return file_loaded.document if file_loaded.status == LoadStatus.OK else None
 
 
 def _kinds_in_text(rel: str, text: str) -> list[str]:

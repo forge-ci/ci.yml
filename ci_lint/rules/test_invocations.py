@@ -16,8 +16,10 @@ a repository-level exception goes in ci.toml's `[[exceptions]]` as usual.
 from __future__ import annotations
 
 import ast
+import functools
 import re
 import shlex
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -121,11 +123,14 @@ def normalize_expr(text: str) -> str:
     return _EXPR_RE.sub(lambda m: "${{" + m.group(1).replace(" ", "") + "}}", text)
 
 
-def split_commands_with_env(line: str) -> list[ShellCommand]:
-    """Tokenize one logical shell line into (leading env assignments,
-    command tokens) pairs, splitting on unquoted `;`/`&&`/`||`/`|`/`&` only
-    (a quoted nextest filter like `'test(a) | test(b)'` stays one token)."""
+@dataclass(frozen=True)
+class _CachedShellCommand:
+    env: MappingProxyType[str, str]
+    tokens: tuple[str, ...]
 
+
+@functools.lru_cache(maxsize=4096)
+def _split_commands_with_env_cached(line: str) -> tuple[_CachedShellCommand, ...]:
     lexer = shlex.shlex(normalize_expr(_strip_comment(line)), posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
@@ -136,8 +141,8 @@ def split_commands_with_env(line: str) -> list[ShellCommand]:
             else:
                 commands[-1].append(tok)
     except ValueError:
-        return []
-    out: list[ShellCommand] = []
+        return ()
+    out: list[_CachedShellCommand] = []
     for tokens in commands:
         env: dict[str, str] = {}
         i = 0
@@ -146,8 +151,16 @@ def split_commands_with_env(line: str) -> list[ShellCommand]:
             env[key] = value
             i += 1
         if i < len(tokens):
-            out.append(ShellCommand(MappingProxyType(env), tokens[i:]))
-    return out
+            out.append(_CachedShellCommand(MappingProxyType(env), tuple(tokens[i:])))
+    return tuple(out)
+
+
+def split_commands_with_env(line: str) -> list[ShellCommand]:
+    """Tokenize one logical shell line into (leading env assignments,
+    command tokens) pairs, splitting on unquoted `;`/`&&`/`||`/`|`/`&` only
+    (a quoted nextest filter like `'test(a) | test(b)'` stays one token)."""
+
+    return [ShellCommand(cmd.env, list(cmd.tokens)) for cmd in _split_commands_with_env_cached(line)]
 
 
 def split_commands(line: str) -> list[list[str]]:
@@ -192,10 +205,41 @@ class ScriptCall:
     has_cwd: bool  # any `cwd=` keyword at all (literal or not)
 
 
+@dataclass(frozen=True)
+class _FileStatKey:
+    path: str
+    mtime_ns: int
+    size: int
+
+
+@dataclass(frozen=True)
+class _CommentIndex:
+    by_body: MappingProxyType[str, str]
+
+
+_FILE_CACHE_MAX = 512
+_SCRIPT_CALLS_CACHE: dict[_FileStatKey, tuple[ScriptCall, ...]] = {}
+_SCRIPT_STRINGS_CACHE: dict[_FileStatKey, tuple[StringConstant, ...]] = {}
+_RAW_LINES_CACHE: dict[_FileStatKey, "_IndexedRawLines"] = {}
+
+
+def _stat_key(path: Path) -> _FileStatKey | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return _FileStatKey(str(path.resolve()), st.st_mtime_ns, st.st_size)
+
+
 def script_calls(path: Path) -> list[ScriptCall]:  # noqa: C901
     """Literal subprocess argv in a Python script (GEN-004's extractor, plus
     the call's `cwd=` keyword)."""
 
+    key = _stat_key(path)
+    if key is not None:
+        cached = _SCRIPT_CALLS_CACHE.get(key)
+        if cached is not None:
+            return list(cached)
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (SyntaxError, UnicodeDecodeError, OSError):
@@ -237,34 +281,84 @@ def script_calls(path: Path) -> list[ScriptCall]:  # noqa: C901
             i += 1
         if i < len(tokens):
             out.append(ScriptCall(tuple(tokens[i:]), node.lineno, cwd_literal, has_cwd))
+    if key is not None:
+        if len(_SCRIPT_CALLS_CACHE) >= _FILE_CACHE_MAX:
+            _SCRIPT_CALLS_CACHE.clear()
+        _SCRIPT_CALLS_CACHE[key] = tuple(out)
     return out
 
 
 def script_string_constants(path: Path) -> list[StringConstant]:
+    key = _stat_key(path)
+    if key is not None:
+        cached = _SCRIPT_STRINGS_CACHE.get(key)
+        if cached is not None:
+            return list(cached)
     try:
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
     except (SyntaxError, UnicodeDecodeError, OSError):
         return []
-    return [
+    out = [
         StringConstant(n.value, n.lineno)
         for n in ast.walk(tree)
         if isinstance(n, ast.Constant) and isinstance(n.value, str)
     ]
+    if key is not None:
+        if len(_SCRIPT_STRINGS_CACHE) >= _FILE_CACHE_MAX:
+            _SCRIPT_STRINGS_CACHE.clear()
+        _SCRIPT_STRINGS_CACHE[key] = tuple(out)
+    return out
 
 
 def source_line(path: Path, line: int) -> str:
-    try:
-        lines = path.read_text(encoding="utf-8").splitlines()
-    except (UnicodeDecodeError, OSError):
-        return ""
+    lines = raw_lines_of(path)
     return lines[line - 1] if 0 < line <= len(lines) else ""
 
 
+class _IndexedRawLines(list[str]):
+    """A `list[str]` of raw YAML lines with a lazily built comment index."""
+
+    def __init__(self, lines: Sequence[str]) -> None:
+        super().__init__(lines)
+        self._comment_index: _CommentIndex | None = None
+
+    def comment_index(self) -> _CommentIndex:
+        if self._comment_index is None:
+            self._comment_index = _build_comment_index(self)
+        return self._comment_index
+
+
+def _build_comment_index(raw_lines: Sequence[str]) -> _CommentIndex:
+    index: dict[str, str] = {}
+    for raw in raw_lines:
+        if "#" not in raw:
+            continue
+        body = _YAML_RUN_PREFIX_RE.sub("", raw.strip(), count=1)
+        pos = body.find("#")
+        while pos != -1:
+            if pos > 0 and body[pos - 1].isspace():
+                key = body[:pos].rstrip()
+                if key and key not in index:
+                    index[key] = body[pos:]
+            pos = body.find("#", pos + 1)
+    return _CommentIndex(MappingProxyType(index))
+
+
 def raw_lines_of(path: Path) -> list[str]:
+    key = _stat_key(path)
+    if key is not None:
+        cached = _RAW_LINES_CACHE.get(key)
+        if cached is not None:
+            return cached
     try:
-        return path.read_text(encoding="utf-8").splitlines()
+        lines = _IndexedRawLines(path.read_text(encoding="utf-8").splitlines())
     except (UnicodeDecodeError, OSError):
         return []
+    if key is not None:
+        if len(_RAW_LINES_CACHE) >= _FILE_CACHE_MAX:
+            _RAW_LINES_CACHE.clear()
+        _RAW_LINES_CACHE[key] = lines
+    return lines
 
 
 def with_yaml_comment(line: str, raw_lines: list[str]) -> str:
@@ -274,7 +368,12 @@ def with_yaml_comment(line: str, raw_lines: list[str]) -> str:
     needle = line.strip()
     if not needle:
         return line
+    if isinstance(raw_lines, _IndexedRawLines):
+        comment = raw_lines.comment_index().by_body.get(needle)
+        return f"{line.rstrip()}  {comment}" if comment is not None else line
     for raw in raw_lines:
+        if "#" not in raw:
+            continue
         comment = _trailing_comment(raw, needle)
         if comment is not None:
             return f"{line.rstrip()}  {comment}"
@@ -331,11 +430,9 @@ def iter_run_lines(repo_root: Path) -> list[RunLine]:  # noqa: C901
     return out
 
 
-def referenced_scripts(repo_root: Path) -> list[str]:
-    """Repo-relative `ci/*.py` scripts named by any run: line, sorted, unique."""
-
+def _referenced_scripts_from_runs(repo_root: Path, runs: Sequence[RunLine]) -> list[str]:
     seen: set[str] = set()
-    for run in iter_run_lines(repo_root):
+    for run in runs:
         for tokens in split_commands(run.line):
             for i, tok in enumerate(tokens):
                 if CI_SCRIPT_RE.match(tok) and (repo_root / tok).is_file():
@@ -345,6 +442,12 @@ def referenced_scripts(repo_root: Path) -> list[str]:
                     if rel is not None and (repo_root / rel).is_file():
                         seen.add(rel)
     return sorted(seen)
+
+
+def referenced_scripts(repo_root: Path) -> list[str]:
+    """Repo-relative `ci/*.py` scripts named by any run: line, sorted, unique."""
+
+    return _referenced_scripts_from_runs(repo_root, iter_run_lines(repo_root))
 
 
 _CI_MODULE_RE = re.compile(r"^ci(?:\.[A-Za-z_][A-Za-z0-9_]*)+$")
@@ -364,10 +467,11 @@ def iter_command_sites(repo_root: Path) -> list[CommandSite]:
     """Every run: line command, plus one level into referenced ci/*.py scripts."""
 
     out: list[CommandSite] = []
-    for run in iter_run_lines(repo_root):
+    runs = iter_run_lines(repo_root)
+    for run in runs:
         for tokens in split_commands(run.line):
             out.append(CommandSite(tuple(tokens), run.path, None, run.loc, run.line))
-    for rel in referenced_scripts(repo_root):
+    for rel in _referenced_scripts_from_runs(repo_root, runs):
         script = repo_root / rel
         for call in script_calls(script):
             out.append(CommandSite(call.tokens, rel, call.line, f"line {call.line}", source_line(script, call.line)))
