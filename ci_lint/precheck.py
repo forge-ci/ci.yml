@@ -82,6 +82,7 @@ from ci_lint.rules.rust_fs_sqlite_hygiene import check_rust_036
 from ci_lint.rules.rust_nocapture import check_rust_017
 from ci_lint.rules.rust_system_packages import check_rust_028
 from ci_lint.rules.rust_test_selectors import check_rust_015
+from ci_lint.rules.rust_toolchain import check_rust_035
 from ci_lint.rules.rust_units import check_group7
 from ci_lint.rules.sanitizer_lanes import check_test_005
 from ci_lint.rules.script_tests import check_gate_018
@@ -389,6 +390,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_037(repo_root))
         all_findings.extend(check_rust_038(repo_root))
         all_findings.extend(check_rust_040(repo_root))
+        all_findings.extend(check_rust_035(repo_root))
         scan = scan_repo(repo_root)
         all_findings.extend(check_fleet_build_config(repo_root, scan))
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs

@@ -39,6 +39,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
+from ci_lint.rules.rust_toolchain import parse_soldr_toolchain_policy
 from ci_lint.rules.test_invocations import (
     allowed,
     is_cargo_token,
@@ -413,7 +414,14 @@ def _clause_b(repo_root: Path, job_id: str, job: dict, invs: list[Invocation]) -
     if not any(_MSRV_RE.search(t) for t in (job_id, name if isinstance(name, str) else "") if t):
         return []
     checks = [c for c in invs if c.kind == "check" and not allowed(c.raw, RULE)]
-    channel = pinned_channel(repo_root)
+    policy = parse_soldr_toolchain_policy(repo_root)
+    if policy is not None and policy.is_floating:
+        # Floating `[workspace.metadata.soldr.toolchain]` advances CI lanes above the
+        # `rust-toolchain.toml` MSRV floor, so an MSRV check on `rust-version` is not redundant.
+        return []
+    channel = (
+        policy.effective_pin if policy is not None and policy.effective_pin is not None else pinned_channel(repo_root)
+    )
     msrv = rust_version(repo_root)
     if not checks or channel is None or msrv is None or not _VERSION_RE.match(channel.strip()):
         return []
