@@ -199,6 +199,7 @@ Lanes that the repository marks `exempt-jobs` in `[reuse.default-branch]` always
 - Python sources in the quick path run `basedpyright`, `ruff check` (including import sorting, `I` rules), and `ruff format --check` (`GATE-020`) with the repository's source paths and configuration. `soldr lint` runs them itself when `[workspace.metadata.soldr.lint]` declares the Python step ([GATE-020](#python-lint-and-push-attestation-gate-020)); it runs in the `fast` job or in a plan-required lint job (`dylint` when `[lint.dylint]` is declared, or `ci.toml`'s `[lint] job`). Lint runs on the host/runner via `soldr lint`, never under bosn (`GATE-016`). Legacy Python primary linters/formatters (Pylint, mypy, Black, isort, Flake8, upstream Pyright) are banned (`GATE-020`).
 - Model Python benchmark inputs, results, and reports with dataclasses internally; do not pass raw dictionaries between benchmark code. JSON and Protocol Buffers are valid wire formats. At the serialization boundary, type dictionaries with declared, concrete value types; `dict[str, Any]`, untyped `dict`, and equivalent `Any`-valued aliases are not permitted. A list of record dictionaries must be typed at least as `list[dict[str, TypedData]]`, where `TypedData` stands for a declared concrete value type or union. Convert and validate decoded wire data into dataclasses before using it, and serialize dataclasses only when crossing the boundary.
 - **Records are typed dataclasses, not tuples or dictionaries (`PY-002`; owner directive 2026-10-01).** A function that returns several values, or a structure with named parts, returns a frozen `@dataclass` -- never a positional tuple such as `-> tuple[int, list[str], int]` (a policy violation) and never a `dict[str, X]` record. Homogeneous immutable sequences (`tuple[str, ...]`) are fine; dictionaries are allowed only at JSON/YAML/TOML serialization boundaries, typed with the declared wire value (`JsonValue`, `YamlValue`, `TomlValue`). **Parameters and annotated variables follow the same rule for complex types (owner directive 2026-10-02):** a nested map (`jobs: dict[str, dict[str, dict[str, YamlValue]]]`), an untyped map (`dict[str, object]`, `Mapping[str, Any]`), or a positional tuple (`list[tuple[str, str]]`) is a record and must be a dataclass. Still allowed: a scalar-valued map (an environment such as `os.environ`, a counter); an index of dataclasses (`dict[str, Entry]`, `dict[str, list[Entry]]`); and a single-level parsed document at its boundary (`dict[str, TomlValue]`). `Mapping`, `MutableMapping`, `defaultdict` and `OrderedDict` count as dicts.
+- **Decode workflow YAML eagerly (`PY-005`, [#727](https://github.com/forge-ci/ci.yml/issues/727)).** Python consumers, including tests, validate workflow data into frozen dataclasses at the wire boundary. Keep [decoding and policy checks](#eager-workflow-decoding-py-005) separate.
 - **No capture-then-wait subprocess output (`PY-003`; owner directive 2026-10-01).** Banned: `subprocess.run`/`call`/`check_call` with `capture_output=True` or `stdout=`/`stderr=`/`stdin=PIPE`, and `check_output`/`getoutput`/`getstatusoutput` -- they collect output in a pipe and read it only after the child exits, so a full pipe (~64 KiB) blocks the child and a daemon or grandchild that inherits the pipe keeps the caller waiting for an EOF that never comes. **Not banned: iterating a pipe while the child runs** (`Popen(..., stdout=PIPE)` consumed with `for line in proc.stdout:`, or an asyncio subprocess stream) -- that is streaming. **Strongly encouraged: the `running-process` package** ([zackees/running-process](https://github.com/zackees/running-process); `from running_process import RunningProcess, subprocess_run`): Rust-backed concurrent stdout/stderr capture, bounded waits, typed exits and process-tree containment, the process boundary soldr itself is built on. Standard-library-only code (like `ci_lint`) captures through temporary files (`ci_lint.proc.run_captured`) and forwards what it captured on failure; `DEVNULL` discards the evidence and some repositories ban it (soldr#3389), so it is a last resort. A genuine exception takes a same-line `# ci-lint: allow PY-003 <reason>`. `ci-lint py lint` enforces it in any repository with a ratchet baseline (`--baseline`, `--write-baseline`): existing sites may only go down, new files start at zero.
 - **Function complexity is a ratchet (`RUST-018`, `PY-004`; zackees/ci.yml#229).** Every function stays under the linter's default ceiling -- clippy's `cognitive_complexity` (25) and `too_many_lines` (100), ruff's `C901` (10) -- and the functions already over it are excused one at a time, with `#[expect(clippy::<lint>, reason = "...")]` or a line-level `# noqa: C901`, never with `allow`, a raised threshold, a per-file ignore or a whole-file waiver. A suppression that no longer suppresses anything fails the lint (an unfulfilled `expect` under `-D warnings`; `RUF100` for a stale `noqa`), so the debt can only shrink. It costs nothing new: it rides the clippy and ruff runs every Rust and Python repository already has. A CRAP score (complexity × untested fraction, [unclebob/crapper](https://github.com/unclebob/crapper)) was evaluated and not adopted -- its coverage half needs an instrumented build and host test runs on every PR, and on zackees/soldr and zackees/clud complexity was only a weak predictor of fix churn. `ci-lint complexity --repo .` checks it without a `ci.toml`.
 - To audit Python lint coverage beyond a repository’s normal path list, run `python3 -m ci_lint complexity --repo . --python-runtime` in an environment with Ruff installed. It supplies every tracked Python file explicitly, including discovery-excluded installer and benchmark paths, and extends the configured rule selection with `C901` and `RUF100`. This opt-in audit also checks tracked fixture Python files; configuration-only precheck does not establish runtime path coverage. A missing Ruff installation or failed invocation fails the command rather than reporting a pass.
@@ -1160,6 +1161,10 @@ The **Status** column below reflects what `ci_lint` actually checks today, verif
 | `PY-002` | A heterogeneous `tuple[A, B, ...]` or a non-wire-boundary `dict[...]`/`Mapping[...]` annotation on a function return or a dataclass field; on a parameter or annotated variable, a heterogeneous tuple or a nested/untyped map (`ci_lint.typed_records`, also `ci-lint py lint`). | Enforced by ci-lint for its own source (selftest ratchet, `ci_lint/tests/typed_records_baseline.json`: counts only go down, new modules start at 0; burn-down #193); fleet repositories: `ci-lint py lint --baseline` ratchet |
 | `PY-003` | Capture-then-wait subprocess output: `run`/`call`/`check_call` with `capture_output=True` or `stdout`/`stderr`/`stdin=PIPE`; `check_output`, `getoutput`, `getstatusoutput` (`ci_lint.subprocess_capture`). Iterating a `Popen`/asyncio pipe while the child runs is allowed; `running-process` is strongly encouraged. | Enforced by ci-lint: zero in `ci_lint` itself (selftest); any repository via `ci-lint py lint --rules PY-003 [--baseline F]` (ratchet). soldr runs it in its local gate's guards lane |
 | `PY-004` | Python function complexity is unbounded or excused wholesale: ruff does not select `C901` and `RUF100` (prefixes such as `C90`/`RUF`/`ALL` count), ignores either repo-wide, waives `C901` in `per-file-ignores`, sets `mccabe.max-complexity` above 10 (ruff's default), or a file-level `# ruff: noqa`/`# flake8: noqa` (blanket, or naming `C901`) silences a whole file; a repository with Python files and no ruff configuration at all is a violation. A function already over the ceiling carries a line-level `# noqa: C901`, and `RUF100` flags one that no longer suppresses anything -- the ratchet ([zackees/ci.yml#229](https://github.com/zackees/ci.yml/issues/229)). | Enforced by ci-lint (static precheck, group 19; also `ci-lint complexity --repo .` without a `ci.toml`) -- `ci_lint.rules.complexity`; ci.yml holds itself to it (`[tool.ruff.lint]` in pyproject.toml, checked by the selftest) |
+| `PY-006` | Runtime mutation of Python module search paths, including in hooks and tests. | Enforced by ci-lint (static `ci-lint py lint`, `ci_lint.python_launch`). |
+| `PY-007` | Direct first-party Python script launches instead of `uv run`. | Enforced by ci-lint (static `ci-lint py lint`, literal script invocations and shebangs; dynamic launchers require review). |
+| `PY-008` | Python files or Python entrypoints under `.github/`, including local actions and nested helpers. | Enforced by ci-lint (static `ci-lint py lint`, tracked paths and detected shebangs). |
+| `PY-005` | Raw workflow YAML access outside the decoder, raw or unchecked data retained for later parsing, or policy comparisons during decoding. | Enforced by ci-lint (static `ci-lint py lint`, default and `--rules PY-005`, `ci_lint.workflow_decode`). [Scope and limits](#eager-workflow-decoding-py-005). |
 | `SEC-001` | `secrets.<X>` other than `secrets.GITHUB_TOKEN` or a name declared in `[allow].secrets` (declared, not hidden: the live `SEC-005` audit still reports every stored secret), or `secrets: inherit`. | Enforced by ci-lint (static precheck) |
 | `SEC-002` | Permissions wider than `contents: read` + `actions: read` at the top level, or per job without a matching `[allow].permissions` grant. Top-level `id-token: write` is always banned. Per-job `id-token: write` (requiring `[allow].permissions` opt-in) is allowed on: the `publish` job with `environment:` set to `[publish].pypi.environment` (default `pypi`), a crates.io trusted-publishing job running `rust-lang/crates-io-auth-action` under an `environment:` (ci.yml#134), an npm trusted-publishing job (REL-013) under an `environment:` (ci.yml#666), or a declared first-party OIDC Sigstore CI attestation job invoking `prooft` or `actions/attest*` (`prooft#29`, `forge-ci/ci.yml#597`, #609; no release environment required), or a lease-only pool-select selector job (`forge-ci/ci.yml#634`): every step is `forge-ci/ci.yml/actions/pool-select` at a 40-hex SHA with a literal `source: lease`, and the job has no `run:` step, other action, job/step `env:`, `container:`, `services:`, or workflow-level `BASH_ENV`. | Enforced by ci-lint (static precheck, `ci_lint.rules.secrets_rules`) |
 | `SEC-003` | `pull_request_target` or `workflow_run` declared anywhere. | Enforced by ci-lint (static precheck) |
@@ -1386,6 +1391,62 @@ Every repository in the fleet therefore decentralizes agent documentation into a
 5. **Subtree instruction docs (`GEN-044e`):** Subsystem-local `AGENTS.md` / `CLAUDE.md` files must stay within `<= 8,192 B` and `<= 150` lines.
 
 **Merge-base ratchet:** For already-oversized root or subtree docs, holding steady or shrinking stays `needs_review` so incremental decentralization PRs are never blocked; newly crossing the ceiling or growing an already-oversized doc is a hard `violation`.
+
+## Python launch and placement (PY-006, PY-007, PY-008)
+
+- Keep GitHub Actions YAML and metadata in `.github/`. Put **all CI Python in `ci/`**, covered by strict basedpyright and import tests. Do not leave Python entrypoints, wrappers or copies under `.github/`, including local actions. No inline Python as a substitute. Move existing callers, sparse checkout paths, fixtures, exports and packaging together.
+- Modules must import without running their CLI or mutating global interpreter state. No `sys.path.insert`, `.append`, `.extend`, index/slice mutation, alias writes or replacement. Use package-relative imports, declared packages and project configuration. A type-checker search path is not a runtime installation.
+- Invoke every first-party Python script with `uv run` locally, in hooks, CI, reusable workflows and script-to-script calls. Prefer `uv run python -m package.module`. Supply uv and the interpreter before the first invocation. For no-install runners use a preseeded interpreter and offline/no-sync configuration; do not install in CI Pre. Continue routing Rust operations through Soldr. Probes of interpreter identity are not script invocations.
+- `ci-lint py lint` runs these checks by default. Static analysis catches direct mutation and simple aliases, literal Python script launches in supported Python, shell and workflow forms, and tracked `.github/**/*.py`/`.pyw` paths even when sparse checkout omitted their content. It also checks Python/uv script shebangs for recognized launcher paths. This does not prove dynamic shell behavior, importability or type-check coverage. Verify those at runtime. No finding-count baseline or blanket first-party exclusions. Explicitly excluded third-party vendor trees retain independent policy ownership.
+
+## Eager workflow decoding (PY-005)
+
+Decode once when reading a workflow. Validate required keys, types, allowed
+shapes and defaults, including nested jobs, steps, needs, action inputs
+(`with`) and environment fields. Report malformed input in the decoder with
+the file and field path. A checker takes typed values and reports a policy
+mismatch at the relevant job or step. A missing required field must fail
+even when a later check would skip that step.
+
+For example, a decoder can construct a frozen `Step` with
+`environment=StepEnvironment(require_live=...)` and `condition=...` from
+validated fields. The checker reads `step.environment.require_live` and
+compares `step.condition` with the expected gate. Computing `checks_python`
+from `raw.get("if") == Gate.CHECK_PYTHON.value` in the decoder mixes the
+two responsibilities. A cast, a wrapper around a mapping or a property
+that parses fields on demand still leaves parsing unfinished. Represent a
+GitHub expression as a validated expression variant when its value depends
+on runner context. Only evaluation waits for that context.
+
+Test the decoder directly with malformed input and assert its error path.
+Use typed fixtures or decoded objects for policy tests. Indexing typed jobs
+by dynamic ID and looking up unrelated environment or application maps are
+ordinary operations.
+
+`ci-lint py lint` scans tracked Python files including tests. Run
+`ci-lint py lint --rules PY-005` to isolate this check. The PY-002/PY-003
+baseline and `--exclude` cannot waive it. A failed PY-005 check prevents
+baseline generation. This command is separate from `precheck`.
+
+The standard-library AST check follows PyYAML imports, loader aliases and
+simple local assignments. It combines evidence from loaders, annotations,
+workflow parameters and literal keys in subscripts and `.get()` calls.
+A local named `job` or `workflow` alone establishes no YAML provenance.
+GitHub API job results and ordinary comparisons on typed records are
+outside this rule.
+
+The check recognizes direct returns of locally declared frozen dataclasses,
+raising type guards, field validators and nested decoders. For example,
+checking whether a key exists or choosing a decoder by action type can be
+part of validation. Storing the result of a policy comparison in the record
+is a finding even when the decoder first validated the scalar's type.
+The check reports representative sites per scope.
+
+This is a heuristic. Other YAML documents can share workflow keys.
+Computed keys, indirect calls, shadowing, complex control flow and cross-module types can obscure
+provenance. Review validator semantics, expression structure, completeness
+and error messages separately. The scanner cannot prove those properties
+or analyze files it cannot read or parse.
 
 ## Python lint and push attestation (GATE-020)
 
