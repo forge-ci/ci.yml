@@ -142,6 +142,7 @@ from ci_lint.rules.contract import extract_bracket_tokens
 from ci_lint.rules.env_registry import register as register_env_registry
 from ci_lint.rules.lint_entrypoint import register as register_lint_entrypoint
 from ci_lint.rules.version_published import Sources, check_rel_014_published
+from ci_lint.rules.workflow_gates import register as register_workflow_gates
 from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage
 from ci_lint.runtime.dylint import render_text as render_dylint_coverage_text
 from ci_lint.runtime.dylint import to_json_dict as dylint_coverage_to_json_dict
@@ -2078,6 +2079,7 @@ def build_parser() -> argparse.ArgumentParser:
     register_complexity(sub)
     register_env_registry(sub)
     register_lint_entrypoint(sub)
+    register_workflow_gates(sub)
     register_queue_health(sub)
 
     return parser
