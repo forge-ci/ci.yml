@@ -25,6 +25,7 @@ from ci_lint.gate_push_prooft import check_push_prooft
 from ci_lint.local_gate import GATE_FILE, check_gate_static
 from ci_lint.remote_only import check_gate_012
 from ci_lint.rules.acceptance_evidence import check_rel_008
+from ci_lint.rules.agent_docs import check_gen_044
 from ci_lint.rules.bin_artifacts import check_group_bin
 from ci_lint.rules.build_parallelism import check_gen_012
 from ci_lint.rules.cache_paging import check_cache_033
@@ -408,6 +409,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_gen_034(repo_root))
         all_findings.extend(check_gen_040(repo_root))
         all_findings.extend(check_gen_043(repo_root))
+        all_findings.extend(check_gen_044(repo_root))
         all_findings.extend(check_gen_026(repo_root))
         gate_cfg = ci.local.gate
         gate_runs = () if gate_cfg is None else (gate_cfg.run, *(lane.run for lane in gate_cfg.lanes))
