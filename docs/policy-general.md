@@ -1393,6 +1393,12 @@ same Python lint toolchain across CI workflows, lint scripts, and `Cargo.toml`
 - Run **Ruff check** with the `I` import-sorting rule family enabled in
   Ruff configuration or on the command line.
 - Run **Ruff format --check** for Black-compatible formatting.
+- When the repository tracks `ci/py-lint-baseline.json` (`PY-002`/`PY-003`
+  ratchet), run **`ci-lint py lint --root . --baseline ci/py-lint-baseline.json`**
+  inside the local `py-static` / `./push` Python attestation preflight (not
+  solely in remote CI), and keep the local attestation `basedpyright` version
+  identical to CI (`1.40.0` where `.github/`/`.claude/` files are checked). See
+  [case study](case-studies/push-python-attestation-py002-gap.md).
 
 `soldr lint` is the only lint entry point (`GEN-039`) and runs all three itself
 ([soldr#5337](https://github.com/forge-ci/soldr/issues/5337)), so `GEN-004` and

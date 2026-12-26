@@ -45,6 +45,7 @@ CONFIG_NAMES = frozenset(
         "pyrightconfig.json",
         "ruff.toml",
         ".ruff.toml",
+        "py-lint-baseline.json",
     }
 )
 
@@ -136,6 +137,21 @@ def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
     return findings
 
 
+def _py_lint_ratchet_wired(repo: Path, paths: list[str]) -> bool:
+    """True when `ci-lint py lint` (PY-002/PY-003) is wired into a local Python lint/push surface."""
+    local_surfaces = [
+        p for p in paths if p in ("lint", "push", "ci/local_gate.py", "Cargo.toml") or p.startswith("ci/push_")
+    ]
+    for rel in local_surfaces:
+        try:
+            text = (repo / rel).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            continue
+        if "py-lint-baseline.json" in text and ("ci-lint" in text or "ci_lint" in text):
+            return True
+    return False
+
+
 def check_gate_020(repo: Path) -> list[Finding]:
     tracked = run_captured(["git", "ls-files", "-z"], cwd=repo)
     if not tracked.ok:
@@ -144,6 +160,22 @@ def check_gate_020(repo: Path) -> list[Finding]:
     if not any(PurePosixPath(path).suffix in {".py", ".pyi"} for path in paths):
         return []
     findings = _toolchain_findings(repo, paths)
+    if "ci/py-lint-baseline.json" in paths and not _py_lint_ratchet_wired(repo, paths):
+        findings.append(
+            Finding(
+                rule=RULE,
+                path="ci/py-lint-baseline.json",
+                message=(
+                    "repository tracks ci/py-lint-baseline.json (PY-002/PY-003) without wiring "
+                    "`ci-lint py lint` into its local Python lint / `./push` attestation surface"
+                ),
+                fix=(
+                    "run `ci-lint py lint --root . --baseline ci/py-lint-baseline.json` in the local "
+                    "Python lint (`py-static`) / `./push` preflight so PY-002/PY-003 fail locally "
+                    "before pushing to CI (see docs/case-studies/push-python-attestation-py002-gap.md)"
+                ),
+            )
+        )
     loaded = load_definition(repo)
     if loaded is None:
         return findings

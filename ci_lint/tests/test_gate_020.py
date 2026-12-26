@@ -120,3 +120,20 @@ class PythonAttestationTests(TestCase):
         messages = " ".join(f.message for f in check_gate_020(self.root))
         self.assertIn("Ruff check with I", messages)
         self.assertIn("Ruff format --check", messages)
+
+    def test_py_lint_baseline_requires_local_push_or_lint_wiring(self) -> None:
+        (self.root / "ci").mkdir(exist_ok=True)
+        self.commit("pyproject.toml", "[tool.basedpyright]\n[tool.ruff.lint]\nselect = ['I']\n")
+        self.commit("lint", "basedpyright\nruff check .\nruff format --check .\n")
+        baseline = self.commit("ci/py-lint-baseline.json", '{"files": {}}\n')
+        # Editing py-lint-baseline.json counts as a Python input change.
+        self.assertTrue(python_changed(self.root, self.base, baseline))
+        # Missing local `ci-lint py lint` wiring -> GATE-020 violation.
+        findings = check_gate_020(self.root)
+        self.assertTrue(any("ci/py-lint-baseline.json" in f.message for f in findings), findings)
+        # Wiring `ci-lint py lint` into local lint clears the finding.
+        self.commit(
+            "lint",
+            "basedpyright\nruff check .\nruff format --check .\nci-lint py lint --root . --baseline ci/py-lint-baseline.json\n",
+        )
+        self.assertEqual(check_gate_020(self.root), [])
