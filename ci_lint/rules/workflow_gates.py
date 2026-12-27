@@ -21,9 +21,12 @@ Five static clauses are enforced with merge-base ratchet semantics
 - GEN-043a (`complex-gate`): job `if:` or `outputs:` expression exceeds the
   complexity budget (`> 3` ops among `&&`, `||`, `==`, `!=`, `!`, `<`, `>`,
   `<=`, `>=`; mixes `&&` and `||`; or grouping paren nesting depth `> 1`).
-  Exempts canonical 4-op Stage-2 single-gate consumers:
-  `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'` (or
-  `!= 'false'`).
+  Exempts canonical Stage-2 single-gate consumers:
+  - typed JSON unbridged: `fromJSON(needs.<job>.outputs.plan).<field>`
+  - typed JSON bridged (`GEN-043e`):
+    `always() && !cancelled() && needs.<gate>.result == 'success' && fromJSON(needs.<gate>.outputs.plan).<field>`
+    (or `|| '{}'` fallback form)
+  - legacy flat 4-op: `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'`.
 - GEN-043b (`raw-context-in-gate`): non-planner job `if:` mixes `needs.*`
   with raw GitHub context (`github.*`, `vars.*`, `inputs.*`, `secrets.*`), or
   references `>= 2` distinct raw contexts directly in a consumer gate.
@@ -39,6 +42,12 @@ Five static clauses are enforced with merge-base ratchet semantics
   conditional `if:` bridged by a status-overriding job `B` (`A -> ... -> B ->
   ... -> C`), causing implicit `success()` on `C` to be silently poisoned by
   `A`'s skip even after `B` runs and succeeds.
+- GEN-043f (`typed-plan-contract`, `ci_lint.rules.typed_plan`): bans fail-open
+  `needs.<job>.outputs.<k> != 'false'`, bans unguarded `fromJSON(needs.<job>.outputs.<k>)`
+  on bridged `always()`/`!cancelled()` jobs, verifies missing `needs:` and
+  `# ci-plan: <script.py>::<DataclassName>` frozen `@dataclass` field/type/Enum
+  contracts via static Python `ast`, and flags orphaned outputs plus `>= 3`
+  flat `== 'true'` migration notices as `needs_review`.
 
 A violation added since the git merge base is `violation`; one already present
 at the merge base is `needs_review`. A same-line `# ci-lint: allow GEN-043
@@ -59,6 +68,7 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.new_since_base import Base, Hit, mark_new
+from ci_lint.rules.typed_plan import check_typed_plan_contract
 from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 
@@ -76,6 +86,7 @@ class GateClause(Enum):
     UNGUARDED_ALWAYS = "GEN-043c"
     DUPLICATED_GATE = "GEN-043d"
     TRANSITIVE_SKIP = "GEN-043e"
+    TYPED_PLAN_CONTRACT = "GEN-043f"
 
 
 class TransitiveSkipKind(Enum):
@@ -95,6 +106,7 @@ class _TokenKind(Enum):
     LPAREN = "lparen"
     RPAREN = "rparen"
     IDENT = "ident"
+    DOT = "dot"
 
 
 _RAW_CONTEXT_ROOTS: frozenset[str] = frozenset({"github", "vars", "inputs", "secrets"})
@@ -109,6 +121,7 @@ _TOKEN_RE = re.compile(
     r"|(?P<lparen>\()"
     r"|(?P<rparen>\))"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_*-]*(?:\.[A-Za-z0-9_*-]+)*)"
+    r"|(?P<dot>\.)"
 )
 _NON_SKIPPING_STATUS_RE = re.compile(r"\b(?:always|success)\s*\(\s*\)|!\s*\bcancelled\s*\(\s*\)")
 _POOL_SELECT_ACTION = "forge-ci/ci.yml/actions/pool-select"
@@ -389,14 +402,31 @@ def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
 def _split_and_clauses(tokens: list[_Token]) -> list[list[_Token]]:
     clauses: list[list[_Token]] = []
     current: list[_Token] = []
+    depth = 0
     for tok in tokens:
-        if tok.kind is _TokenKind.AND:
+        if tok.kind is _TokenKind.LPAREN:
+            depth += 1
+        elif tok.kind is _TokenKind.RPAREN and depth > 0:
+            depth -= 1
+        if tok.kind is _TokenKind.AND and depth == 0:
             clauses.append(current)
             current = []
         else:
             current.append(tok)
     clauses.append(current)
     return clauses
+
+
+def _has_top_level_or(tokens: list[_Token]) -> bool:
+    depth = 0
+    for tok in tokens:
+        if tok.kind is _TokenKind.LPAREN:
+            depth += 1
+        elif tok.kind is _TokenKind.RPAREN and depth > 0:
+            depth -= 1
+        elif tok.kind is _TokenKind.OR and depth == 0:
+            return True
+    return False
 
 
 def _is_always_clause(clause: list[_Token]) -> bool:
@@ -431,18 +461,80 @@ def _is_single_gate_output_cmp(clause: list[_Token]) -> bool:
         return False
     if not parts[1] or not parts[3]:
         return False
-    literal = rhs.value.lower()
-    return (op.value == "==" and literal == "'true'") or (op.value == "!=" and literal == "'false'")
+    return op.value == "==" and rhs.value.lower() == "'true'"
 
 
-def _is_canonical_stage2_consumer(tokens: list[_Token], max_paren_depth: int) -> bool:
-    """Return True iff `tokens` is the canonical 4-op Stage-2 single-gate form:
-    `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'` (or `!= 'false'`),
-    in any `&&`-conjunct order, with no grouping parens or `||`."""
+def _result_success_gate(clause: list[_Token]) -> str | None:
+    if len(clause) != 3:
+        return None
+    lhs, op, rhs = clause
+    if lhs.kind is not _TokenKind.IDENT or op.kind is not _TokenKind.CMP or rhs.kind is not _TokenKind.STRING:
+        return None
+    parts = lhs.value.split(".")
+    if len(parts) != 3 or parts[0].lower() != "needs" or parts[2].lower() != "result":
+        return None
+    if op.value == "==" and rhs.value.lower() == "'success'" and parts[1]:
+        return parts[1]
+    return None
 
-    if max_paren_depth > 0 or any(tok.kind is _TokenKind.OR for tok in tokens):
-        return False
-    clauses = _split_and_clauses(tokens)
+
+@dataclass(frozen=True)
+class _TypedPlanClause:
+    gate_job: str
+    has_fallback: bool
+
+
+def _needs_output_job(token: _Token) -> str | None:
+    if token.kind is not _TokenKind.IDENT:
+        return None
+    parts = token.value.split(".")
+    if len(parts) == 4 and parts[0].lower() == "needs" and parts[2].lower() == "outputs" and parts[1] and parts[3]:
+        return parts[1]
+    return None
+
+
+def _is_optional_literal_cmp(rest: list[_Token]) -> bool:
+    if not rest:
+        return True
+    return (
+        len(rest) == 2
+        and rest[0].kind is _TokenKind.CMP
+        and rest[0].value in {"==", "!="}
+        and rest[1].kind is _TokenKind.STRING
+    )
+
+
+def _parse_typed_plan_clause(clause: list[_Token]) -> _TypedPlanClause | None:
+    """Match `[!]fromJSON(needs.<job>.outputs.<key> [|| '{}']).<field> [(==|!=) '<lit>']`."""
+
+    idx = 1 if clause and clause[0].kind is _TokenKind.NOT else 0
+    if idx + 5 >= len(clause):
+        return None
+    if clause[idx].kind is not _TokenKind.IDENT or clause[idx].value.lower() != "fromjson":
+        return None
+    if clause[idx + 1].kind is not _TokenKind.LPAREN:
+        return None
+    gate_job = _needs_output_job(clause[idx + 2])
+    if gate_job is None:
+        return None
+    pos = idx + 3
+    has_fallback = (
+        pos + 1 < len(clause) and clause[pos].kind is _TokenKind.OR and clause[pos + 1].kind is _TokenKind.STRING
+    )
+    if has_fallback:
+        pos += 2
+    if pos + 2 >= len(clause):
+        return None
+    if (
+        clause[pos].kind is not _TokenKind.RPAREN
+        or clause[pos + 1].kind is not _TokenKind.DOT
+        or clause[pos + 2].kind is not _TokenKind.IDENT
+    ):
+        return None
+    return _TypedPlanClause(gate_job, has_fallback) if _is_optional_literal_cmp(clause[pos + 3 :]) else None
+
+
+def _is_canonical_flat_stage2(clauses: list[list[_Token]]) -> bool:
     if len(clauses) != 3:
         return False
     saw_always = False
@@ -458,6 +550,45 @@ def _is_canonical_stage2_consumer(tokens: list[_Token], max_paren_depth: int) ->
         else:
             return False
     return saw_always and saw_not_cancelled and saw_output_cmp
+
+
+def _is_canonical_typed_plan_stage2(clauses: list[list[_Token]]) -> bool:
+    if len(clauses) == 1:
+        return _parse_typed_plan_clause(clauses[0]) is not None
+    saw_always = False
+    saw_not_cancelled = False
+    result_gate: str | None = None
+    plan_clause: _TypedPlanClause | None = None
+    for clause in clauses:
+        if _is_always_clause(clause) and not saw_always:
+            saw_always = True
+        elif _is_not_cancelled_clause(clause) and not saw_not_cancelled:
+            saw_not_cancelled = True
+        elif (gate := _result_success_gate(clause)) is not None and result_gate is None:
+            result_gate = gate
+        elif (parsed := _parse_typed_plan_clause(clause)) is not None and plan_clause is None:
+            plan_clause = parsed
+        else:
+            return False
+    if plan_clause is None or not saw_not_cancelled:
+        return False
+    if result_gate is not None:
+        return result_gate == plan_clause.gate_job
+    return plan_clause.has_fallback
+
+
+def _is_canonical_stage2_consumer(tokens: list[_Token], max_paren_depth: int) -> bool:
+    """Return True iff `tokens` is a canonical Stage-2 single-gate consumer:
+    - typed JSON unbridged: `fromJSON(needs.<job>.outputs.plan).<field>`
+    - typed JSON bridged (`GEN-043e`):
+      `always() && !cancelled() && needs.<gate>.result == 'success' && fromJSON(needs.<gate>.outputs.plan).<field>`
+      (or `|| '{}'` guarded form)
+    - legacy flat 4-op: `always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'`."""
+
+    if max_paren_depth > 0 or _has_top_level_or(tokens):
+        return False
+    clauses = _split_and_clauses(tokens)
+    return _is_canonical_flat_stage2(clauses) or _is_canonical_typed_plan_stage2(clauses)
 
 
 def analyze_expression(raw: str) -> ExprMetrics:
@@ -1016,9 +1147,11 @@ def check_gen_043(
     base: Base | None = None,
     env: Mapping[str, str] | None = None,
 ) -> list[Finding]:
-    """GEN-043: enforce two-stage typed workflow decision gates with merge-base ratchet."""
+    """GEN-043: enforce two-stage typed workflow decision gates (a..e with merge-base
+    ratchet, plus GEN-043f static typed-plan contract verification)."""
 
     hits: list[Hit] = []
+    contract_findings: list[Finding] = []
     for wf in load_workflows(repo_root):
         if wf.status != LoadStatus.OK or wf.document is None:
             continue
@@ -1027,7 +1160,8 @@ def check_gen_043(
         except OSError:
             text = ""
         hits.extend(_scan_workflow_doc(wf.path, wf.document, text))
-    return mark_new(repo_root, hits, _kinds_in_text, base, env)
+        contract_findings.extend(check_typed_plan_contract(repo_root, wf.path, wf.document, text))
+    return [*mark_new(repo_root, hits, _kinds_in_text, base, env), *contract_findings]
 
 
 # --- `ci-lint workflow-gates` -------------------------------------------------
