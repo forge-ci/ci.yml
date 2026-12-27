@@ -54,9 +54,12 @@ from ci_lint.proof_v3 import (
     _embedded_rust_paths_at,
     _ls_tree,
     _parse_cat_file_batch,
+    _promisor_remote,
     _run_captured_bytes,
+    clear_proof_v3_caches,
     compute_domain_digest,
     compute_policy_digests,
+    domain_changed,
     make_proof,
     parse_proof_trailers,
     resolve_proofs,
@@ -904,6 +907,33 @@ class TestExternalPrOidcReceipts(_ProofRepoCase):
         self.assertEqual(decision.reason, "surface-changed")
 
 
+def _git_subcmd(argv: Sequence[str]) -> str:
+    """Extract the git subcommand from `argv`, skipping global options (`-C`, `-c`, `--no-lazy-fetch`)."""
+    idx = 1
+    while idx < len(argv):
+        tok = argv[idx]
+        if tok in ("-C", "-c"):
+            idx += 2
+            continue
+        if tok.startswith("-"):
+            idx += 1
+            continue
+        return tok
+    return ""
+
+
+def _git_config_pairs(argv: Sequence[str]) -> tuple[str, ...]:
+    pairs: list[str] = []
+    idx = 1
+    while idx < len(argv) - 1:
+        if argv[idx] == "-c":
+            pairs.append(argv[idx + 1])
+            idx += 2
+            continue
+        idx += 1
+    return tuple(pairs)
+
+
 class TestEmbeddedRustBatchScan(_ProofRepoCase):
     def test_embedded_scan_handles_spaces_unicode_multibyte_and_duplicate_blobs(self) -> None:
         shared_rs = '// multi-byte UTF-8 comment: café → 🚀 — naïve\npub const D: &[u8] = include_bytes!("data.bin");\n'
@@ -973,9 +1003,16 @@ class TestEmbeddedRustBatchScan(_ProofRepoCase):
         ):
             entries = _ls_tree(self.repo, no_match_sha)
             self.assertEqual(_embedded_rust_paths_at(self.repo, no_match_sha, entries), frozenset())
-        self.assertEqual([c[3] for c in calls], ["ls-tree", "grep"])
+        self.assertEqual([_git_subcmd(c) for c in calls], ["ls-tree", "config", "grep"])
+        grep_calls = [c for c in calls if _git_subcmd(c) == "grep"]
+        self.assertEqual(len(grep_calls), 1)
+        grep_cfg = _git_config_pairs(grep_calls[0])
+        self.assertIn("gc.auto=0", grep_cfg)
+        self.assertIn("maintenance.auto=false", grep_cfg)
+        self.assertIn("grep.threads=1", grep_cfg)
 
-        # Commit adding 5 macro-bearing .rs files across 35 total .rs files: bounded to 3 git calls, 0 `git show`.
+        # Commit adding 5 macro-bearing .rs files on top of the 31 cached plain files:
+        # incremental path skips git grep entirely and reads only the 5 new blobs.
         macro_files: dict[str, str] = {}
         for idx in range(5):
             macro_files[f"crates/app/src/emb_{idx}.rs"] = f'pub const F_{idx}: &str = include_str!("emb_{idx}.txt");\n'
@@ -987,11 +1024,201 @@ class TestEmbeddedRustBatchScan(_ProofRepoCase):
             mock.patch("ci_lint.proof_v3.run_captured", side_effect=_spy_text),
             mock.patch("ci_lint.proof_v3._run_captured_bytes", side_effect=_spy_bytes),
         ):
-            digest = compute_domain_digest(self.repo, multi_sha, rust_dom)
-        self.assertEqual(len(digest), 32)
-        subcmds = [c[3] for c in calls]
-        self.assertNotIn("show", subcmds)
-        self.assertEqual(subcmds, ["ls-tree", "grep", "cat-file"])
+            warm_digest = compute_domain_digest(self.repo, multi_sha, rust_dom)
+        self.assertEqual(len(warm_digest), 32)
+        warm_subcmds = [_git_subcmd(c) for c in calls]
+        self.assertNotIn("show", warm_subcmds)
+        self.assertNotIn("grep", warm_subcmds)
+        self.assertEqual(warm_subcmds, ["ls-tree", "config", "cat-file"])
+
+        # Cold scan on the same commit produces the exact same digest with bounded calls.
+        clear_proof_v3_caches()
+        calls.clear()
+        with (
+            mock.patch("ci_lint.proof_v3.run_captured", side_effect=_spy_text),
+            mock.patch("ci_lint.proof_v3._run_captured_bytes", side_effect=_spy_bytes),
+        ):
+            cold_digest = compute_domain_digest(self.repo, multi_sha, rust_dom)
+        self.assertEqual(cold_digest, warm_digest)
+        cold_subcmds = [_git_subcmd(c) for c in calls]
+        self.assertNotIn("show", cold_subcmds)
+        self.assertEqual(cold_subcmds, ["ls-tree", "config", "grep", "cat-file"])
+
+    def test_memoization_and_unchanged_rust_short_circuit_prevent_duplicate_grep(self) -> None:
+        _defn, policy = self._policy()
+        rust_dom = policy.domain("rust")
+        assert rust_dom is not None
+
+        # Base commit is anchored; head commit only edits docs (zero .rs changes).
+        docs_sha = self._commit("docs only", {"docs/guide.md": "# memoized docs edit\n"})
+        anchor = BaseAnchor(sha=self.base, kind=AnchorKind.GREEN_MAIN_CI, verified_at=int(self.now), detail="green")
+
+        calls: list[tuple[str, ...]] = []
+
+        def _spy_text(argv: Sequence[str], **kwargs: object) -> object:
+            calls.append(tuple(argv))
+            return run_captured(argv, **kwargs)  # type: ignore[arg-type]
+
+        def _spy_bytes(argv: Sequence[str], *, input_bytes: bytes | None = None) -> object:
+            calls.append(tuple(argv))
+            return _run_captured_bytes(argv, input_bytes=input_bytes)
+
+        with (
+            mock.patch("ci_lint.proof_v3.run_captured", side_effect=_spy_text),
+            mock.patch("ci_lint.proof_v3._run_captured_bytes", side_effect=_spy_bytes),
+        ):
+            res = resolve_proofs(self.repo, self.base, docs_sha, policy, base_anchor=anchor, now=self.now)
+            # Repeat queries for the same revs hit memoization with zero extra git grep calls.
+            d_head_1 = compute_domain_digest(self.repo, docs_sha, rust_dom)
+            d_head_2 = compute_domain_digest(self.repo, docs_sha, rust_dom)
+            d_base = compute_domain_digest(self.repo, self.base, rust_dom)
+            self.assertFalse(domain_changed(self.repo, self.base, docs_sha, rust_dom))
+
+        self.assertTrue(res.domain_satisfied("rust"))
+        self.assertEqual(d_head_1, d_head_2)
+        self.assertEqual(d_head_1, d_base)
+        grep_calls = [c for c in calls if _git_subcmd(c) == "grep"]
+        self.assertEqual(len(grep_calls), 1, f"expected at most 1 git grep across resolve_proofs, got {grep_calls}")
+
+        # Editing an include_str!-embedded non-.rs file STILL invalidates rust_workspace!
+        emb_sha = self._commit("edit embedded env.py", {"src/soldr/_env.py": "FLAG = 2\n"})
+        self.assertTrue(domain_changed(self.repo, docs_sha, emb_sha, rust_dom))
+        self.assertNotEqual(compute_domain_digest(self.repo, emb_sha, rust_dom), d_head_1)
+
+        # Mutable ref 'HEAD' must not return stale memoized results after advancing HEAD.
+        self.assertEqual(
+            _embedded_rust_paths_at(self.repo, "HEAD", _ls_tree(self.repo, "HEAD")),
+            frozenset({"src/soldr/_env.py"}),
+        )
+        self._commit(
+            "add second include on HEAD",
+            {
+                "crates/app/src/extra.rs": 'pub const EXTRA: &str = include_str!("extra.txt");\n',
+                "crates/app/src/extra.txt": "v1\n",
+            },
+        )
+        self.assertEqual(
+            _embedded_rust_paths_at(self.repo, "HEAD", _ls_tree(self.repo, "HEAD")),
+            frozenset({"src/soldr/_env.py", "crates/app/src/extra.txt"}),
+        )
+
+    def test_blobless_partial_clone_batch_prefetches_missing_rust_blobs_once(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        origin_bare = root / "origin.git"
+        seed = root / "seed"
+        partial = root / "partial"
+        origin_bare.mkdir()
+        seed.mkdir()
+        partial.mkdir()
+
+        def _run_git(repo: Path, *args: str) -> str:
+            res = run_captured(["git", "-C", str(repo), *args])
+            self.assertTrue(res.ok, f"git {' '.join(args)} failed: {res.stderr}")
+            return res.stdout.strip()
+
+        _run_git(origin_bare, "init", "--bare")
+        _run_git(origin_bare, "config", "uploadpack.allowfilter", "true")
+        _run_git(origin_bare, "config", "uploadpack.allowanysha1inwant", "true")
+
+        _run_git(seed, "init")
+        _run_git(seed, "config", "user.name", "Test")
+        _run_git(seed, "config", "user.email", "test@example.test")
+        for idx in range(10):
+            p = seed / f"crates/app/src/mod_{idx:02d}.rs"
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"pub fn f_{idx}() -> u32 {{ {idx} }}\n", encoding="utf-8")
+        (seed / "crates/app/src/lib.rs").write_text(
+            'pub const A: &str = include_str!("data.txt");\npub const B: &[u8] = include_bytes!("blob.bin");\n',
+            encoding="utf-8",
+        )
+        (seed / "crates/app/src/data.txt").write_text("v1\n", encoding="utf-8")
+        (seed / "crates/app/src/blob.bin").write_bytes(b"\x00\x01\x02")
+        (seed / "README.md").write_text("# demo\n", encoding="utf-8")
+        _run_git(seed, "add", ".")
+        _run_git(seed, "commit", "-m", "base")
+        base_sha = _run_git(seed, "rev-parse", "HEAD")
+
+        (seed / "README.md").write_text("# demo updated\n", encoding="utf-8")
+        _run_git(seed, "add", ".")
+        _run_git(seed, "commit", "-m", "docs only")
+        head_sha = _run_git(seed, "rev-parse", "HEAD")
+        _run_git(seed, "push", str(origin_bare), "HEAD:refs/heads/main")
+        _run_git(origin_bare, "symbolic-ref", "HEAD", "refs/heads/main")
+
+        # Create a real blob:none partial clone (no working-tree checkout so all .rs blobs are missing).
+        _run_git(partial, "init")
+        _run_git(partial, "remote", "add", "origin", origin_bare.as_uri())
+        _run_git(partial, "fetch", "--filter=blob:none", "origin", "main")
+        self.assertEqual(_promisor_remote(partial), "origin")
+
+        rust_dom = DomainDef(name="rust", include_mandatory=DomainClassifier.RUST_WORKSPACE)
+        expected_digest = compute_domain_digest(seed, head_sha, rust_dom)
+        expected_embedded = frozenset({"crates/app/src/data.txt", "crates/app/src/blob.bin"})
+
+        # Verify all .rs blobs at head_sha are missing locally before our call.
+        partial_entries = _ls_tree(partial, head_sha)
+        rs_oids = tuple(sorted({e.blob_sha for e in partial_entries if e.path.endswith(".rs")}))
+        check_before = _run_captured_bytes(
+            ["git", "-C", str(partial), "--no-lazy-fetch", "cat-file", "--batch-check"],
+            input_bytes=("\n".join(rs_oids) + "\n").encode("ascii"),
+        )
+        self.assertEqual(check_before.returncode, 0)
+        self.assertTrue(all(line.endswith(" missing") for line in check_before.stdout.decode().splitlines()))
+
+        calls: list[tuple[str, ...]] = []
+        fetch_stdin_payloads: list[bytes] = []
+
+        def _spy_text(argv: Sequence[str], **kwargs: object) -> object:
+            calls.append(tuple(argv))
+            return run_captured(argv, **kwargs)  # type: ignore[arg-type]
+
+        def _spy_bytes(argv: Sequence[str], *, input_bytes: bytes | None = None) -> object:
+            calls.append(tuple(argv))
+            if _git_subcmd(argv) == "fetch" and input_bytes is not None:
+                fetch_stdin_payloads.append(input_bytes)
+            return _run_captured_bytes(argv, input_bytes=input_bytes)
+
+        with (
+            mock.patch("ci_lint.proof_v3.run_captured", side_effect=_spy_text),
+            mock.patch("ci_lint.proof_v3._run_captured_bytes", side_effect=_spy_bytes),
+        ):
+            embedded_head = _embedded_rust_paths_at(partial, head_sha, partial_entries)
+            actual_digest = compute_domain_digest(partial, head_sha, rust_dom)
+            self.assertFalse(domain_changed(partial, base_sha, head_sha, rust_dom))
+
+        self.assertEqual(embedded_head, expected_embedded)
+        self.assertEqual(actual_digest, expected_digest)
+
+        subcmds = [_git_subcmd(c) for c in calls]
+        fetch_indices = [idx for idx, cmd in enumerate(subcmds) if cmd == "fetch"]
+        grep_indices = [idx for idx, cmd in enumerate(subcmds) if cmd == "grep"]
+        self.assertEqual(len(fetch_indices), 1, f"expected 1 batch fetch, got {calls}")
+        self.assertEqual(len(grep_indices), 1, f"expected 1 git grep, got {calls}")
+        self.assertLess(fetch_indices[0], grep_indices[0], "batch prefetch must happen before git grep")
+
+        fetch_argv = calls[fetch_indices[0]]
+        fetch_cfg = _git_config_pairs(fetch_argv)
+        self.assertIn("core.packedGitWindowSize=1m", fetch_cfg)
+        self.assertIn("core.packedGitLimit=4m", fetch_cfg)
+        self.assertIn("gc.auto=0", fetch_cfg)
+        self.assertIn("maintenance.auto=false", fetch_cfg)
+        self.assertIn("fetch.negotiationAlgorithm=noop", fetch_cfg)
+        self.assertIn("--filter=blob:none", fetch_argv)
+        self.assertIn("--stdin", fetch_argv)
+        self.assertEqual(len(fetch_stdin_payloads), 1)
+        self.assertEqual(tuple(fetch_stdin_payloads[0].decode("ascii").splitlines()), rs_oids)
+
+        grep_cfg = _git_config_pairs(calls[grep_indices[0]])
+        self.assertIn("gc.auto=0", grep_cfg)
+        self.assertIn("maintenance.auto=false", grep_cfg)
+        self.assertIn("grep.threads=1", grep_cfg)
+
+        # Also verify extensions.partialClone detection with a non-origin remote name.
+        _run_git(partial, "config", "--unset", "remote.origin.promisor")
+        _run_git(partial, "config", "extensions.partialClone", "upstream")
+        self.assertEqual(_promisor_remote(partial), "upstream")
 
     def test_grep_error_and_malformed_cat_file_batch_fail_closed(self) -> None:
         entries = _ls_tree(self.repo, self.base)

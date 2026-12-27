@@ -462,6 +462,61 @@ class _PolicyParseResult:
     problems: tuple[str, ...]
 
 
+@dataclass(frozen=True)
+class _RepoRevKey:
+    repo: Path
+    rev: str
+
+
+@dataclass(frozen=True)
+class _EmbeddedCacheKey:
+    repo: Path
+    rev: str
+    tree_digest: str
+
+
+@dataclass(frozen=True)
+class _RepoBlobKey:
+    repo: Path
+    blob_sha: str
+
+
+@dataclass(frozen=True)
+class _PathBlobKey:
+    repo: Path
+    path: str
+    blob_sha: str
+
+
+class _RustScanCaches:
+    """Process-local bounded caches for git tree listings and Rust `include_str!` scans."""
+
+    def __init__(self) -> None:
+        self.ls_tree: dict[_RepoRevKey, tuple[_TreeBlob, ...]] = {}
+        self.embedded_by_rev: dict[_EmbeddedCacheKey, frozenset[str]] = {}
+        self.no_include_blobs: set[_RepoBlobKey] = set()
+        self.path_blob_includes: dict[_PathBlobKey, tuple[str, ...]] = {}
+
+    def clear(self) -> None:
+        self.ls_tree.clear()
+        self.embedded_by_rev.clear()
+        self.no_include_blobs.clear()
+        self.path_blob_includes.clear()
+
+
+_MAX_SCAN_CACHE_ENTRIES = 4096
+_MAX_BLOB_CACHE_ENTRIES = 65536
+_INCREMENTAL_CAT_LIMIT = 64
+_PROMISOR_CONFIG_REGEX = r"^(extensions\.partialclone|remote\.[^.]+\.promisor)$"
+_PROMISOR_TRUTHY: frozenset[str] = frozenset({"true", "1", "yes", "on"})
+_SCAN_CACHES = _RustScanCaches()
+
+
+def clear_proof_v3_caches() -> None:
+    """Clear process-local git tree and Rust embedded-include caches."""
+    _SCAN_CACHES.clear()
+
+
 OidcVerifierFn = Callable[[str, str, str, str, tuple[DomainDigest, ...]], OidcBundleCheck]
 Ed25519VerifierFn = Callable[[CiProof, str], bool]
 
@@ -833,10 +888,14 @@ def _run_captured_bytes(argv: Sequence[str], *, input_bytes: bytes | None = None
         return _CapturedBytes(returncode=proc.returncode, stdout=out.read(), stderr=err.read())
 
 
-def _ls_tree(repo: Path, rev: str) -> tuple[_TreeBlob, ...]:
-    raw = _git(repo, "ls-tree", "-r", "-z", rev)
-    if raw is None:
-        return ()
+def _entries_fingerprint(entries: tuple[_TreeBlob, ...]) -> str:
+    hasher = hashlib.sha256()
+    for entry in entries:
+        hasher.update(f"{entry.blob_sha} {entry.path}\0".encode("utf-8"))
+    return hasher.hexdigest()[:DIGEST_HEX]
+
+
+def _parse_ls_tree_records(raw: str) -> tuple[_TreeBlob, ...]:
     entries: list[_TreeBlob] = []
     for record in raw.split("\0"):
         if "\t" not in record:
@@ -849,6 +908,127 @@ def _ls_tree(repo: Path, rev: str) -> tuple[_TreeBlob, ...]:
     return tuple(sorted(entries, key=lambda e: e.path))
 
 
+def _ls_tree(repo: Path, rev: str) -> tuple[_TreeBlob, ...]:
+    repo_key = repo.resolve()
+    cache_key = _RepoRevKey(repo_key, rev)
+    is_sha = _SHA40.fullmatch(rev) is not None
+    if is_sha:
+        cached = _SCAN_CACHES.ls_tree.get(cache_key)
+        if cached is not None:
+            return cached
+    raw = _git(repo, "ls-tree", "-r", "-z", rev)
+    if raw is None:
+        return ()
+    result = _parse_ls_tree_records(raw)
+    if is_sha:
+        if len(_SCAN_CACHES.ls_tree) >= _MAX_SCAN_CACHE_ENTRIES:
+            _SCAN_CACHES.ls_tree.clear()
+        _SCAN_CACHES.ls_tree[cache_key] = result
+    return result
+
+
+def _parse_promisor_config(stdout: str) -> str | None:
+    partial_clone_remote: str | None = None
+    promisor_remotes: list[str] = []
+    for line in stdout.splitlines():
+        parts = line.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        raw_key, val = parts[0], parts[1].strip()
+        low_key = raw_key.lower()
+        if low_key == "extensions.partialclone" and val:
+            partial_clone_remote = val
+        elif low_key.startswith("remote.") and low_key.endswith(".promisor") and val.lower() in _PROMISOR_TRUTHY:
+            remote_name = raw_key[len("remote.") : -len(".promisor")]
+            if remote_name:
+                promisor_remotes.append(remote_name)
+    if partial_clone_remote is not None:
+        return partial_clone_remote
+    if "origin" in promisor_remotes:
+        return "origin"
+    return promisor_remotes[0] if promisor_remotes else None
+
+
+def _promisor_remote(repo: Path) -> str | None:
+    """Return the partial-clone promisor remote name (e.g. 'origin'), or None on a full clone."""
+    out = run_captured(["git", "-C", str(repo), "config", "--get-regexp", _PROMISOR_CONFIG_REGEX])
+    if out.returncode == 1:
+        return None
+    if out.returncode != 0:
+        raise RuntimeError(f"git config promisor check failed (exit {out.returncode}): {out.stderr.strip()}")
+    return _parse_promisor_config(out.stdout)
+
+
+def _parse_missing_batch_check(stdout: bytes, expected_shas: tuple[str, ...]) -> tuple[str, ...]:
+    lines = stdout.decode("utf-8", errors="replace").splitlines()
+    if len(lines) != len(expected_shas):
+        raise RuntimeError(f"unexpected git cat-file --batch-check line count ({len(lines)} != {len(expected_shas)})")
+    missing: list[str] = []
+    for expected_sha, line in zip(expected_shas, lines):
+        parts = line.split()
+        if len(parts) < 2 or parts[0] != expected_sha:
+            raise RuntimeError(f"unexpected git cat-file --batch-check line for {expected_sha}: {line!r}")
+        if parts[1] == "missing":
+            missing.append(expected_sha)
+    return tuple(missing)
+
+
+def _find_missing_blob_oids(repo: Path, blob_shas: tuple[str, ...]) -> tuple[str, ...]:
+    """Return subset of `blob_shas` not present locally without triggering lazy promisor fetches."""
+    if not blob_shas:
+        return ()
+    stdin_payload = ("\n".join(blob_shas) + "\n").encode("ascii")
+    out = _run_captured_bytes(
+        ["git", "-C", str(repo), "--no-lazy-fetch", "cat-file", "--batch-check"],
+        input_bytes=stdin_payload,
+    )
+    if out.returncode != 0:
+        err = out.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git cat-file --batch-check failed (exit {out.returncode}): {err}")
+    return _parse_missing_batch_check(out.stdout, blob_shas)
+
+
+def _prefetch_missing_blobs(repo: Path, blob_shas: tuple[str, ...]) -> int:
+    """On partial clones, batch-prefetch any missing `blob_shas` in one `git fetch --stdin` call."""
+    if not blob_shas:
+        return 0
+    remote = _promisor_remote(repo)
+    if remote is None:
+        return 0
+    missing = _find_missing_blob_oids(repo, blob_shas)
+    if not missing:
+        return 0
+    stdin_payload = ("\n".join(missing) + "\n").encode("ascii")
+    out = _run_captured_bytes(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "-c",
+            "core.packedGitWindowSize=1m",
+            "-c",
+            "core.packedGitLimit=4m",
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "fetch.negotiationAlgorithm=noop",
+            "fetch",
+            "--no-tags",
+            "--no-write-fetch-head",
+            remote,
+            "--filter=blob:none",
+            "--stdin",
+        ],
+        input_bytes=stdin_payload,
+    )
+    if out.returncode != 0:
+        err = out.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git fetch promisor prefetch failed for {remote!r} (exit {out.returncode}): {err}")
+    return len(missing)
+
+
 def _grep_rust_include_paths(repo: Path, rev: str) -> frozenset[str]:
     """Return tracked `.rs` paths at `rev` containing `include_str!` or `include_bytes!` (fail-closed)."""
     out = run_captured(
@@ -856,6 +1036,12 @@ def _grep_rust_include_paths(repo: Path, rev: str) -> frozenset[str]:
             "git",
             "-C",
             str(repo),
+            "-c",
+            "gc.auto=0",
+            "-c",
+            "maintenance.auto=false",
+            "-c",
+            "grep.threads=1",
             "grep",
             "-a",
             "-l",
@@ -926,30 +1112,110 @@ def _cat_file_batch_blobs(repo: Path, blob_shas: tuple[str, ...]) -> tuple[_Batc
     return _parse_cat_file_batch(out.stdout, blob_shas)
 
 
-def _embedded_rust_paths_at(repo: Path, rev: str, entries: tuple[_TreeBlob, ...]) -> frozenset[str]:
-    """Scan tracked Rust sources at `rev` for compile-time `include_str!`/`include_bytes!` targets (GATE-022)."""
+def _bound_blob_caches() -> None:
+    if len(_SCAN_CACHES.no_include_blobs) >= _MAX_BLOB_CACHE_ENTRIES:
+        _SCAN_CACHES.no_include_blobs.clear()
+    if len(_SCAN_CACHES.path_blob_includes) >= _MAX_BLOB_CACHE_ENTRIES:
+        _SCAN_CACHES.path_blob_includes.clear()
+
+
+def _scan_blobs_directly(repo: Path, repo_key: Path, entries: tuple[_TreeBlob, ...]) -> None:
+    """Batch-read `entries` via `git cat-file --batch` and populate per-blob include caches."""
     from ci_lint.rust_attestation import extract_embedded_includes  # noqa: PLC0415
 
+    unique_shas = tuple(sorted({e.blob_sha for e in entries}))
+    _prefetch_missing_blobs(repo, unique_shas)
+    blobs = _cat_file_batch_blobs(repo, unique_shas)
+    content_by_sha: dict[str, bytes] = {blob.sha: blob.content for blob in blobs}
+    _bound_blob_caches()
+    for entry in entries:
+        raw = content_by_sha[entry.blob_sha]
+        if b"include_str!" not in raw and b"include_bytes!" not in raw:
+            _SCAN_CACHES.no_include_blobs.add(_RepoBlobKey(repo_key, entry.blob_sha))
+            continue
+        text = raw.decode("utf-8", errors="replace")
+        resolved = tuple(inc.resolved_path for inc in extract_embedded_includes(entry.path, text))
+        _SCAN_CACHES.path_blob_includes[_PathBlobKey(repo_key, entry.path, entry.blob_sha)] = resolved
+
+
+def _scan_rust_entries_with_grep(
+    repo: Path,
+    repo_key: Path,
+    rev: str,
+    rust_entries: tuple[_TreeBlob, ...],
+    unknown_entries: tuple[_TreeBlob, ...],
+) -> None:
+    """Batch-prefetch missing `.rs` blobs (partial clone), run `git grep`, and cache matched blobs."""
+    from ci_lint.rust_attestation import extract_embedded_includes  # noqa: PLC0415
+
+    unique_prefetch = tuple(sorted({e.blob_sha for e in unknown_entries}))
+    _prefetch_missing_blobs(repo, unique_prefetch)
+    matched_paths = _grep_rust_include_paths(repo, rev)
+    matched_shas = frozenset(e.blob_sha for e in rust_entries if e.path in matched_paths)
+    _bound_blob_caches()
+    for entry in rust_entries:
+        if entry.blob_sha not in matched_shas:
+            _SCAN_CACHES.no_include_blobs.add(_RepoBlobKey(repo_key, entry.blob_sha))
+    candidates = tuple(
+        e
+        for e in rust_entries
+        if e.path in matched_paths and _PathBlobKey(repo_key, e.path, e.blob_sha) not in _SCAN_CACHES.path_blob_includes
+    )
+    if not candidates:
+        return
+    unique_shas = tuple(sorted({e.blob_sha for e in candidates}))
+    blobs = _cat_file_batch_blobs(repo, unique_shas)
+    content_by_sha: dict[str, bytes] = {blob.sha: blob.content for blob in blobs}
+    for entry in candidates:
+        text = content_by_sha[entry.blob_sha].decode("utf-8", errors="replace")
+        resolved = tuple(inc.resolved_path for inc in extract_embedded_includes(entry.path, text))
+        _SCAN_CACHES.path_blob_includes[_PathBlobKey(repo_key, entry.path, entry.blob_sha)] = resolved
+
+
+def _collect_cached_embedded(
+    repo_key: Path,
+    rust_entries: tuple[_TreeBlob, ...],
+    tracked: frozenset[str],
+) -> frozenset[str]:
+    embedded: set[str] = set()
+    for entry in rust_entries:
+        if _RepoBlobKey(repo_key, entry.blob_sha) in _SCAN_CACHES.no_include_blobs:
+            continue
+        for resolved in _SCAN_CACHES.path_blob_includes.get(_PathBlobKey(repo_key, entry.path, entry.blob_sha), ()):
+            if resolved in tracked:
+                embedded.add(resolved)
+    return frozenset(embedded)
+
+
+def _embedded_rust_paths_at(repo: Path, rev: str, entries: tuple[_TreeBlob, ...]) -> frozenset[str]:
+    """Scan tracked Rust sources at `rev` for compile-time `include_str!`/`include_bytes!` targets (GATE-022)."""
     rust_entries = tuple(e for e in entries if e.path.endswith(".rs"))
     if not rust_entries:
         return frozenset()
-    matched_paths = _grep_rust_include_paths(repo, rev)
-    if not matched_paths:
-        return frozenset()
-    candidates = tuple(e for e in rust_entries if e.path in matched_paths)
-    if not candidates:
-        return frozenset()
-    unique_shas = tuple(sorted({e.blob_sha for e in candidates}))
-    blobs = _cat_file_batch_blobs(repo, unique_shas)
-    content_by_sha: dict[str, _BatchBlob] = {blob.sha: blob for blob in blobs}
-    tracked = frozenset(e.path for e in entries)
-    embedded: set[str] = set()
-    for entry in candidates:
-        text = content_by_sha[entry.blob_sha].content.decode("utf-8", errors="replace")
-        for inc in extract_embedded_includes(entry.path, text):
-            if inc.resolved_path in tracked:
-                embedded.add(inc.resolved_path)
-    return frozenset(embedded)
+    repo_key = repo.resolve()
+    cache_key = _EmbeddedCacheKey(repo_key, rev, _entries_fingerprint(entries))
+    cached = _SCAN_CACHES.embedded_by_rev.get(cache_key)
+    if cached is not None:
+        return cached
+    rev_validated = bool(_SHA40.fullmatch(rev) and _SCAN_CACHES.ls_tree.get(_RepoRevKey(repo_key, rev)) == entries)
+    unknown = tuple(
+        e
+        for e in rust_entries
+        if _RepoBlobKey(repo_key, e.blob_sha) not in _SCAN_CACHES.no_include_blobs
+        and _PathBlobKey(repo_key, e.path, e.blob_sha) not in _SCAN_CACHES.path_blob_includes
+    )
+    if not rev_validated:
+        _scan_rust_entries_with_grep(repo, repo_key, rev, rust_entries, unknown or rust_entries)
+    elif unknown:
+        if len(unknown) < len(rust_entries) and len(unknown) <= _INCREMENTAL_CAT_LIMIT:
+            _scan_blobs_directly(repo, repo_key, unknown)
+        else:
+            _scan_rust_entries_with_grep(repo, repo_key, rev, rust_entries, unknown)
+    result = _collect_cached_embedded(repo_key, rust_entries, frozenset(e.path for e in entries))
+    if len(_SCAN_CACHES.embedded_by_rev) >= _MAX_SCAN_CACHE_ENTRIES:
+        _SCAN_CACHES.embedded_by_rev.clear()
+    _SCAN_CACHES.embedded_by_rev[cache_key] = result
+    return result
 
 
 def _matches_rust_workspace(path: str, embedded: frozenset[str]) -> bool:
@@ -1042,6 +1308,10 @@ def domain_changed(repo: Path, rev_a: str, rev_b: str, domain_def: DomainDef) ->
     if raw_diff is None:
         return True
     changed = [p for p in raw_diff.split("\0") if p]
+    if not changed:
+        return False
+    if any(path_in_domain(path, domain_def) for path in changed):
+        return True
     entries_a = _ls_tree(repo, rev_a)
     entries_b = _ls_tree(repo, rev_b)
     embedded_a: frozenset[str]
