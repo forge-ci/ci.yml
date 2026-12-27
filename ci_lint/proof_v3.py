@@ -13,9 +13,11 @@ import hashlib
 import json
 import platform
 import re
+import subprocess
+import tempfile
 import time
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path, PurePosixPath
@@ -436,6 +438,19 @@ class _TreeBlob:
 
 
 @dataclass(frozen=True)
+class _CapturedBytes:
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+
+
+@dataclass(frozen=True)
+class _BatchBlob:
+    sha: str
+    content: bytes
+
+
+@dataclass(frozen=True)
 class _QueueNode:
     sha: str
     depth: int
@@ -800,15 +815,33 @@ def _git(repo: Path, *args: str) -> str | None:
     return out.stdout if out.ok else None
 
 
+def _run_captured_bytes(argv: Sequence[str], *, input_bytes: bytes | None = None) -> _CapturedBytes:
+    """Run `argv` capturing raw stdout/stderr bytes through temporary files (PY-003 compliant)."""
+    with (
+        tempfile.TemporaryFile() as out,
+        tempfile.TemporaryFile() as err,
+        tempfile.TemporaryFile() as stdin_file,
+    ):
+        if input_bytes is not None:
+            stdin_file.write(input_bytes)
+            stdin_file.seek(0)
+            proc = subprocess.run(list(argv), stdin=stdin_file, stdout=out, stderr=err, check=False)
+        else:
+            proc = subprocess.run(list(argv), stdin=subprocess.DEVNULL, stdout=out, stderr=err, check=False)
+        out.seek(0)
+        err.seek(0)
+        return _CapturedBytes(returncode=proc.returncode, stdout=out.read(), stderr=err.read())
+
+
 def _ls_tree(repo: Path, rev: str) -> tuple[_TreeBlob, ...]:
-    raw = _git(repo, "ls-tree", "-r", rev)
+    raw = _git(repo, "ls-tree", "-r", "-z", rev)
     if raw is None:
         return ()
     entries: list[_TreeBlob] = []
-    for line in raw.splitlines():
-        if "\t" not in line:
+    for record in raw.split("\0"):
+        if "\t" not in record:
             continue
-        meta, path = line.split("\t", 1)
+        meta, path = record.split("\t", 1)
         parts = meta.split()
         if len(parts) < 3:
             continue
@@ -816,18 +849,103 @@ def _ls_tree(repo: Path, rev: str) -> tuple[_TreeBlob, ...]:
     return tuple(sorted(entries, key=lambda e: e.path))
 
 
+def _grep_rust_include_paths(repo: Path, rev: str) -> frozenset[str]:
+    """Return tracked `.rs` paths at `rev` containing `include_str!` or `include_bytes!` (fail-closed)."""
+    out = run_captured(
+        [
+            "git",
+            "-C",
+            str(repo),
+            "grep",
+            "-a",
+            "-l",
+            "-z",
+            "-E",
+            r"include_str!|include_bytes!",
+            rev,
+            "--",
+            "*.rs",
+        ]
+    )
+    if out.returncode == 1:
+        return frozenset()
+    if out.returncode != 0:
+        raise RuntimeError(f"git grep failed for {rev} (exit {out.returncode}): {out.stderr.strip()}")
+    prefix = f"{rev}:"
+    paths: set[str] = set()
+    for record in out.stdout.split("\0"):
+        if not record:
+            continue
+        if not record.startswith(prefix):
+            raise RuntimeError(f"unexpected git grep -l -z record for {rev}: {record!r}")
+        paths.add(record[len(prefix) :])
+    return frozenset(paths)
+
+
+def _parse_cat_file_header(header_bytes: bytes, expected_sha: str) -> int:
+    header = header_bytes.decode("utf-8", errors="replace")
+    parts = header.split()
+    if len(parts) != 3 or parts[0] != expected_sha or parts[1] != "blob":
+        raise RuntimeError(f"unexpected git cat-file --batch header for {expected_sha}: {header!r}")
+    size_str = parts[2]
+    if not (size_str.isascii() and size_str.isdigit()):
+        raise RuntimeError(f"invalid blob size in git cat-file --batch header for {expected_sha}: {header!r}")
+    return int(size_str)
+
+
+def _parse_cat_file_batch(raw: bytes, expected_shas: tuple[str, ...]) -> tuple[_BatchBlob, ...]:
+    """Parse exact-length blob records from `git cat-file --batch` stdout bytes (fail-closed)."""
+    blobs: list[_BatchBlob] = []
+    pos = 0
+    total = len(raw)
+    for expected_sha in expected_shas:
+        nl = raw.find(b"\n", pos)
+        if nl < 0:
+            raise RuntimeError(f"truncated git cat-file --batch header for {expected_sha}")
+        size = _parse_cat_file_header(raw[pos:nl], expected_sha)
+        body_start = nl + 1
+        body_end = body_start + size
+        if body_end >= total or raw[body_end : body_end + 1] != b"\n":
+            raise RuntimeError(f"truncated git cat-file --batch payload for {expected_sha}")
+        blobs.append(_BatchBlob(sha=expected_sha, content=raw[body_start:body_end]))
+        pos = body_end + 1
+    if pos != total:
+        raise RuntimeError(f"unexpected trailing bytes ({total - pos}) in git cat-file --batch output")
+    return tuple(blobs)
+
+
+def _cat_file_batch_blobs(repo: Path, blob_shas: tuple[str, ...]) -> tuple[_BatchBlob, ...]:
+    """Fetch all requested git blobs in a single `git cat-file --batch` subprocess (fail-closed)."""
+    if not blob_shas:
+        return ()
+    stdin_payload = ("\n".join(blob_shas) + "\n").encode("ascii")
+    out = _run_captured_bytes(["git", "-C", str(repo), "cat-file", "--batch"], input_bytes=stdin_payload)
+    if out.returncode != 0:
+        err = out.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git cat-file --batch failed (exit {out.returncode}): {err}")
+    return _parse_cat_file_batch(out.stdout, blob_shas)
+
+
 def _embedded_rust_paths_at(repo: Path, rev: str, entries: tuple[_TreeBlob, ...]) -> frozenset[str]:
     """Scan tracked Rust sources at `rev` for compile-time `include_str!`/`include_bytes!` targets (GATE-022)."""
     from ci_lint.rust_attestation import extract_embedded_includes  # noqa: PLC0415
 
+    rust_entries = tuple(e for e in entries if e.path.endswith(".rs"))
+    if not rust_entries:
+        return frozenset()
+    matched_paths = _grep_rust_include_paths(repo, rev)
+    if not matched_paths:
+        return frozenset()
+    candidates = tuple(e for e in rust_entries if e.path in matched_paths)
+    if not candidates:
+        return frozenset()
+    unique_shas = tuple(sorted({e.blob_sha for e in candidates}))
+    blobs = _cat_file_batch_blobs(repo, unique_shas)
+    content_by_sha: dict[str, _BatchBlob] = {blob.sha: blob for blob in blobs}
     tracked = frozenset(e.path for e in entries)
     embedded: set[str] = set()
-    for entry in entries:
-        if not entry.path.endswith(".rs"):
-            continue
-        text = _git(repo, "show", f"{rev}:{entry.path}")
-        if not text or ("include_str!" not in text and "include_bytes!" not in text):
-            continue
+    for entry in candidates:
+        text = content_by_sha[entry.blob_sha].content.decode("utf-8", errors="replace")
         for inc in extract_embedded_includes(entry.path, text):
             if inc.resolved_path in tracked:
                 embedded.add(inc.resolved_path)
@@ -879,14 +997,7 @@ def path_in_domain(path: str, domain_def: DomainDef, *, embedded_rust: frozenset
     return any(path == pat or glob_to_regex(pat).match(path) is not None for pat in domain_def.inputs)
 
 
-def compute_domain_digest(repo: Path, rev: str, domain_def: DomainDef) -> str:
-    """Compute canonical 32-hex SHA-256 digest of all inputs of `domain_def` at `rev`."""
-    entries = _ls_tree(repo, rev)
-    embedded: frozenset[str] = (
-        _embedded_rust_paths_at(repo, rev, entries)
-        if domain_def.include_mandatory is DomainClassifier.RUST_WORKSPACE
-        else frozenset()
-    )
+def _digest_domain_entries(entries: tuple[_TreeBlob, ...], domain_def: DomainDef, embedded: frozenset[str]) -> str:
     hasher = hashlib.sha256()
     hasher.update(f"ci-proof-domain-v3\n{domain_def.name}\n".encode("utf-8"))
     for entry in entries:
@@ -895,30 +1006,58 @@ def compute_domain_digest(repo: Path, rev: str, domain_def: DomainDef) -> str:
     return hasher.hexdigest()[:DIGEST_HEX]
 
 
+def compute_domain_digest(repo: Path, rev: str, domain_def: DomainDef) -> str:
+    """Compute canonical 32-hex SHA-256 digest of all inputs of `domain_def` at `rev`."""
+    entries = _ls_tree(repo, rev)
+    embedded: frozenset[str] = (
+        _embedded_rust_paths_at(repo, rev, entries)
+        if domain_def.include_mandatory is DomainClassifier.RUST_WORKSPACE
+        else frozenset()
+    )
+    return _digest_domain_entries(entries, domain_def, embedded)
+
+
 def compute_policy_digests(repo: Path, rev: str, policy: ProofPolicy) -> tuple[DomainDigest, ...]:
     """Compute canonical 32-hex digests for every domain declared in `policy` at `rev`."""
+    entries = _ls_tree(repo, rev)
+    needs_embedded = any(d.include_mandatory is DomainClassifier.RUST_WORKSPACE for d in policy.domains)
+    embedded: frozenset[str] = _embedded_rust_paths_at(repo, rev, entries) if needs_embedded else frozenset()
+    empty: frozenset[str] = frozenset()
     return tuple(
-        DomainDigest(domain=dom.name, digest=compute_domain_digest(repo, rev, dom))
+        DomainDigest(
+            domain=dom.name,
+            digest=_digest_domain_entries(
+                entries,
+                dom,
+                embedded if dom.include_mandatory is DomainClassifier.RUST_WORKSPACE else empty,
+            ),
+        )
         for dom in sorted(policy.domains, key=lambda d: d.name)
     )
 
 
 def domain_changed(repo: Path, rev_a: str, rev_b: str, domain_def: DomainDef) -> bool:
     """Return True if ANY input of `domain_def` differs between `rev_a` and `rev_b` (fail-closed)."""
-    raw_diff = _git(repo, "diff", "--name-only", "--no-renames", rev_a, rev_b)
+    raw_diff = _git(repo, "diff", "--name-only", "-z", "--no-renames", rev_a, rev_b)
     if raw_diff is None:
         return True
-    changed = [p for p in raw_diff.splitlines() if p]
-    embedded: frozenset[str]
+    changed = [p for p in raw_diff.split("\0") if p]
+    entries_a = _ls_tree(repo, rev_a)
+    entries_b = _ls_tree(repo, rev_b)
+    embedded_a: frozenset[str]
+    embedded_b: frozenset[str]
     if domain_def.include_mandatory is DomainClassifier.RUST_WORKSPACE:
-        embedded = _embedded_rust_paths_at(repo, rev_a, _ls_tree(repo, rev_a)) | _embedded_rust_paths_at(
-            repo, rev_b, _ls_tree(repo, rev_b)
-        )
+        embedded_a = _embedded_rust_paths_at(repo, rev_a, entries_a)
+        embedded_b = _embedded_rust_paths_at(repo, rev_b, entries_b)
     else:
-        embedded = frozenset()
+        embedded_a = frozenset()
+        embedded_b = frozenset()
+    embedded = embedded_a | embedded_b
     if any(path_in_domain(path, domain_def, embedded_rust=embedded) for path in changed):
         return True
-    return compute_domain_digest(repo, rev_a, domain_def) != compute_domain_digest(repo, rev_b, domain_def)
+    return _digest_domain_entries(entries_a, domain_def, embedded_a) != _digest_domain_entries(
+        entries_b, domain_def, embedded_b
+    )
 
 
 # ── Single-commit `Ci-Proof:` v3 verification ────────────────────────────────
