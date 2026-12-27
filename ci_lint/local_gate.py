@@ -48,44 +48,23 @@ import tempfile
 import time
 import tomllib
 from collections.abc import Callable
-from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import BinaryIO
+from typing import TYPE_CHECKING, BinaryIO
 
 from ci_lint import repo_identity
-from ci_lint.attestations import MISSING, VALID, unreadable_records
-from ci_lint.attestations import load_definition as load_attestation_definition
-from ci_lint.attestations import make as make_attestation
-from ci_lint.attestations import parse_trailers as parse_attestation_trailers
-from ci_lint.attestations import strip_trailers as strip_attestation_trailers
-from ci_lint.attestations import verify_commit as verify_gate_attestations
 from ci_lint.finding import Finding, Status
-from ci_lint.full_run_receipt import FullRunConfig, load_receipt, parse_full_run, validate_evidence
-from ci_lint.gate_isolation import IsolationConfig, check_isolation, parse_isolation
-from ci_lint.gate_run_lock import hold as hold_gate_run_lock
-from ci_lint.gate_trust import TrustConfig, WorkflowFacts, WorkflowJob, check_trust_static, parse_trust
-from ci_lint.lane_cache import (
-    NOT_APPLICABLE_EXIT,
-    LaneConfig,
-    ToolVersions,
-    check_lanes_static,
-    lane_key,
-    lane_log_dir,
-    lookup,
-    parse_lanes,
-    record,
-    run_lock_path,
-    tree_entries,
-    tree_file,
-)
-from ci_lint.lane_log_retention import KEEP_RUNS, new_run_log_dir, prune_run_log_dirs
 from ci_lint.proc import run_captured
 from ci_lint.toml_cursor import Cursor, TomlValue
-from ci_lint.workflow_replay_config import ReplayConfig, parse_replay
-from ci_lint.workflow_replay_runtime import CheckedCommand, bind_execution_pins, run_checked_command
-from ci_lint.workflow_replay_static import check_replay_static
-from ci_lint.yaml_io import YamlValue
+
+if TYPE_CHECKING:
+    from ci_lint.full_run_receipt import FullRunConfig
+    from ci_lint.gate_isolation import IsolationConfig
+    from ci_lint.gate_trust import TrustConfig
+    from ci_lint.lane_cache import LaneConfig
+    from ci_lint.workflow_replay_config import ReplayConfig
+    from ci_lint.workflow_replay_runtime import CheckedCommand
+    from ci_lint.yaml_io import YamlValue
 
 GATE_FILE = "local-gate.toml"
 TRAILER_KEY = "Local-Gate"
@@ -183,6 +162,54 @@ def _valid_replay_lanes(
     return False
 
 
+@dataclass(frozen=True)
+class _GateSubtables:
+    replay: ReplayConfig | None
+    trust: TrustConfig | None
+    lanes: tuple[LaneConfig, ...]
+    full_run: FullRunConfig | None
+    isolation: IsolationConfig | None
+
+
+def _parse_gate_subtables(
+    *,
+    replay_raw: dict[str, TomlValue] | None,
+    trust_raw: dict[str, TomlValue] | None,
+    lanes_raw: dict[str, TomlValue] | None,
+    full_run_raw: dict[str, TomlValue] | None,
+    isolation_raw: dict[str, TomlValue] | None,
+    path: str,
+    source: str,
+    findings: list[Finding],
+) -> _GateSubtables:
+    replay: ReplayConfig | None = None
+    if replay_raw is not None:
+        from ci_lint.workflow_replay_config import parse_replay  # noqa: PLC0415
+
+        replay = parse_replay(replay_raw, source=source, path=f"{path}.replay", findings=findings)
+    trust: TrustConfig | None = None
+    if trust_raw is not None:
+        from ci_lint.gate_trust import parse_trust  # noqa: PLC0415
+
+        trust = parse_trust(trust_raw, path=f"{path}.trust", source=source, findings=findings)
+    lanes: tuple[LaneConfig, ...] = ()
+    if lanes_raw is not None:
+        from ci_lint.lane_cache import parse_lanes  # noqa: PLC0415
+
+        lanes = parse_lanes(lanes_raw, path=f"{path}.lanes", source=source, findings=findings)
+    full_run: FullRunConfig | None = None
+    if full_run_raw is not None:
+        from ci_lint.full_run_receipt import parse_full_run  # noqa: PLC0415
+
+        full_run = parse_full_run(full_run_raw, path=f"{path}.full-run", source=source, findings=findings)
+    isolation: IsolationConfig | None = None
+    if isolation_raw is not None:
+        from ci_lint.gate_isolation import parse_isolation  # noqa: PLC0415
+
+        isolation = parse_isolation(isolation_raw, path=f"{path}.isolation", source=source, findings=findings)
+    return _GateSubtables(replay=replay, trust=trust, lanes=lanes, full_run=full_run, isolation=isolation)
+
+
 def parse_gate_table(
     raw: dict[str, TomlValue], *, path: str, source: str, findings: list[Finding]
 ) -> GateConfig | None:
@@ -205,33 +232,27 @@ def parse_gate_table(
     trust_raw = sub.table_("trust", required=False)
     replay_raw = sub.table_("replay", required=False)
     sub.finish()
-    replay = (
-        parse_replay(replay_raw, source=source, path=f"{path}.replay", findings=findings)
-        if replay_raw is not None
-        else None
+    subtables = _parse_gate_subtables(
+        replay_raw=replay_raw,
+        trust_raw=trust_raw,
+        lanes_raw=lanes_raw,
+        full_run_raw=full_run_raw,
+        isolation_raw=isolation_raw,
+        path=path,
+        source=source,
+        findings=findings,
     )
-    trust = (
-        parse_trust(trust_raw, path=f"{path}.trust", source=source, findings=findings)
-        if trust_raw is not None
-        else None
-    )
-    lanes = (
-        parse_lanes(lanes_raw, path=f"{path}.lanes", source=source, findings=findings) if lanes_raw is not None else ()
+    replay, trust, lanes, full_run, isolation = (
+        subtables.replay,
+        subtables.trust,
+        subtables.lanes,
+        subtables.full_run,
+        subtables.isolation,
     )
     if ("replay" in raw and replay is None) or not _valid_replay_lanes(
         replay, tuple(lane.id for lane in lanes), source, findings
     ):
         return None
-    full_run = (
-        parse_full_run(full_run_raw, path=f"{path}.full-run", source=source, findings=findings)
-        if full_run_raw is not None
-        else None
-    )
-    isolation = (
-        parse_isolation(isolation_raw, path=f"{path}.isolation", source=source, findings=findings)
-        if isolation_raw is not None
-        else None
-    )
 
     def bad(message: str, fix: str) -> None:
         findings.append(Finding(rule="GATE-001", path=source, message=f"{path}: {message}", fix=fix))
@@ -455,6 +476,8 @@ class CommitCheck:
 
 
 def check_commit(repo: Path, sha: str, *, _depth: int = 0) -> CommitCheck:
+    from ci_lint.attestations import unreadable_records  # noqa: PLC0415
+
     try:
         message = _git(repo, "log", "-1", "--format=%B", sha)
         tree = tree_of(repo, sha)
@@ -622,6 +645,8 @@ def stamp_head(
         moved = head_moved(repo, expected)
         if moved is not None:
             raise HeadMoved(moved)
+    from ci_lint.attestations import strip_trailers as strip_attestation_trailers  # noqa: PLC0415
+
     message = strip_attestation_trailers(_git(repo, "log", "-1", "--format=%B", "HEAD"))
     args = ["interpret-trailers", "--if-exists", "replace", "--trailer", attestation.trailer()]
     for trailer in gate_trailers:
@@ -636,6 +661,10 @@ def gate_attestation_trailers(
 ) -> tuple[str, ...]:
     """One `Ci-Attestation:` trailer per declared gate whose lane passed
     (GATE-010). Omitted gates were not run; no definition, no trailers."""
+
+    from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
+    from ci_lint.attestations import make as make_attestation  # noqa: PLC0415
+    from ci_lint.lane_cache import lookup  # noqa: PLC0415
 
     loaded = load_attestation_definition(repo, lanes=tuple(lane.id for lane in config.lanes))
     if loaded is None or loaded.definition is None:
@@ -730,6 +759,8 @@ def _gate_command(
     env: dict[str, str] | None = None,
     stdout: BinaryIO | None = None,
 ) -> CheckedCommand:
+    from ci_lint.workflow_replay_runtime import CheckedCommand, run_checked_command  # noqa: PLC0415
+
     if config.replay is not None and (lane is None or any(lane in job.lanes for job in config.replay.jobs)):
         return run_checked_command(repo, argv, config.replay, head=head, tree=tree, lane=lane, env=env, stdout=stdout)
     process = subprocess.run(
@@ -804,6 +835,8 @@ def _serial_heavy_chains(
 
 
 def _not_applicable(outcome: LaneOutcome) -> bool:
+    from ci_lint.lane_cache import NOT_APPLICABLE_EXIT  # noqa: PLC0415
+
     return outcome.lane.optional and outcome.exit_code == NOT_APPLICABLE_EXIT
 
 
@@ -842,6 +875,8 @@ def _run_full_lanes(
 
 def _execution_changed(repo: Path, head: str, config: GateConfig) -> str | None:
     if config.replay is not None:
+        from ci_lint.workflow_replay_runtime import bind_execution_pins  # noqa: PLC0415
+
         try:
             bind_execution_pins(repo, config.replay)
         except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
@@ -879,6 +914,9 @@ def _execute_full_lanes(
         print(f"local-gate: full run FAILED after {secs}s (exit {proc.returncode}); full log: {log}", file=sys.stderr)
         print("\n".join(lines[-150:]), file=sys.stderr, flush=True)
         return LaneRun(proc.returncode or 1, [], secs)
+    from ci_lint.full_run_receipt import load_receipt, validate_evidence  # noqa: PLC0415
+    from ci_lint.lane_cache import record  # noqa: PLC0415
+
     expected_lanes = tuple(lane.id for lane in config.lanes)
     optional_lanes = tuple(lane.id for lane in config.lanes if lane.optional)
     loaded = (
@@ -930,10 +968,27 @@ def run_lanes(  # noqa: C901
     that passed is recorded if the tree is still untouched -- even when
     another lane failed, so fixing that one does not rerun these."""
 
+    from concurrent.futures import ThreadPoolExecutor, as_completed  # noqa: PLC0415
+
+    from ci_lint.lane_cache import (  # noqa: PLC0415
+        ToolVersions,
+        lane_key,
+        lane_log_dir,
+        lookup,
+        record,
+        tree_entries,
+        tree_file,
+    )
+    from ci_lint.lane_log_retention import new_run_log_dir  # noqa: PLC0415
+
     entries = tree_entries(repo, tree)
     ci_toml = tree_file(repo, tree, "ci.toml")  # #401: semantic pin hashing per lane
     versions = ToolVersions()
-    replay = bind_execution_pins(repo, config.replay) if config.replay is not None else None
+    replay = None
+    if config.replay is not None:
+        from ci_lint.workflow_replay_runtime import bind_execution_pins  # noqa: PLC0415
+
+        replay = bind_execution_pins(repo, config.replay)
     config = replace(config, replay=replay)
     log_dir = new_run_log_dir(lane_log_dir(repo))
     reused: dict[str, str] = {}
@@ -1016,6 +1071,8 @@ def run_lanes(  # noqa: C901
 def _replay_coverage_problem(config: GateConfig, repo: Path) -> str | None:
     if config.replay is None:
         return None
+    from ci_lint.workflow_replay_static import check_replay_static  # noqa: PLC0415
+
     findings = check_replay_static(config.replay, repo)
     if not findings:
         return None
@@ -1025,6 +1082,8 @@ def _replay_coverage_problem(config: GateConfig, repo: Path) -> str | None:
 def _retain_lane_logs(repo: Path) -> None:
     """GEN-030: the run is over and the per-worktree run lock is still held,
     so no gate run of this worktree is active; keep the newest KEEP_RUNS."""
+    from ci_lint.lane_cache import lane_log_dir  # noqa: PLC0415
+    from ci_lint.lane_log_retention import KEEP_RUNS, prune_run_log_dirs  # noqa: PLC0415
 
     try:
         report = prune_run_log_dirs(lane_log_dir(repo), keep=KEEP_RUNS)
@@ -1047,6 +1106,9 @@ def run_gate(
     use_cache: bool = True,
     serial_heavy: bool = False,
 ) -> RunOutcome:
+    from ci_lint.gate_run_lock import hold as hold_gate_run_lock  # noqa: PLC0415
+    from ci_lint.lane_cache import run_lock_path  # noqa: PLC0415
+
     try:
         with hold_gate_run_lock(run_lock_path(repo)):
             try:
@@ -1083,6 +1145,8 @@ def _run_gate(  # noqa: C901
     if replay_problem:
         return RunOutcome(1, replay_problem)
     if config.replay is not None:
+        from ci_lint.workflow_replay_runtime import bind_execution_pins  # noqa: PLC0415
+
         config = replace(config, replay=bind_execution_pins(repo, config.replay))
     already_attested = check_commit(repo, head).state == "attested"
     if (
@@ -1199,6 +1263,8 @@ def tampered_attestation_problems(repo: Path, sha: str) -> tuple[str, ...]:
     unreadable or its stamp does not match (ci.yml#597, ci.yml#701, soldr#5579).
     """
 
+    from ci_lint.attestations import parse_trailers as parse_attestation_trailers  # noqa: PLC0415
+    from ci_lint.attestations import unreadable_records  # noqa: PLC0415
     from ci_lint.proof_v3 import tampered_proof_problems  # noqa: PLC0415
 
     try:
@@ -1221,6 +1287,10 @@ def _publication_problems(repo: Path, sha: str, config: GateConfig) -> tuple[str
         return ()
     if not config.lanes:
         return ("enrolled publication requires declared gate lanes",)
+    from ci_lint.attestations import MISSING, VALID  # noqa: PLC0415
+    from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
+    from ci_lint.attestations import verify_commit as verify_gate_attestations  # noqa: PLC0415
+
     definition = load_attestation_definition(repo, rev=sha, lanes=tuple(lane.id for lane in config.lanes))
     if definition is None or definition.definition is None:
         return ("enrolled publication requires ci-attestations.yml in the outgoing commit",)
@@ -1542,6 +1612,9 @@ class VerifyOutcome:
 
 
 def _valid_ci_attestation_gates(repo: Path, sha: str, *, base: str | None, config: GateConfig) -> tuple[str, ...]:
+    from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
+    from ci_lint.attestations import verify_commit as verify_gate_attestations  # noqa: PLC0415
+
     att_loaded = load_attestation_definition(repo, rev=base, lanes=None)
     if att_loaded is None or att_loaded.definition is None or att_loaded.findings:
         return ()
@@ -1697,12 +1770,16 @@ def _load_workflows(repo_root: Path) -> _Workflows:
 
 
 def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # noqa: C901
+    from ci_lint.gate_isolation import check_isolation  # noqa: PLC0415
+    from ci_lint.lane_cache import check_lanes_static  # noqa: PLC0415
     from ci_lint.workflow_scan import jobs_of, steps_of  # noqa: PLC0415
 
     findings: list[Finding] = check_isolation(
         config.isolation, config.run, repo_root, config.source, replay=config.replay, lanes=config.lanes
     )
     if config.replay is not None:
+        from ci_lint.workflow_replay_static import check_replay_static  # noqa: PLC0415
+
         findings.extend(check_replay_static(config.replay, repo_root))
     findings.extend(_check_attestation_definition(config, repo_root))
     findings.extend(check_lanes_static(config.lanes, config.run, config.source, repo_root))
@@ -1964,6 +2041,7 @@ def _check_attestation_definition(config: GateConfig, repo_root: Path) -> list[F
     """GATE-010 static half: a present ci-attestations.yml parses as
     restricted YAML, names declared lanes, and maps every trusted skip job
     (an unmapped one can never skip)."""
+    from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
 
     loaded = load_attestation_definition(repo_root, lanes=tuple(lane.id for lane in config.lanes))
     if loaded is None:
@@ -2011,6 +2089,7 @@ def _push_triggered(wfs: _Workflows) -> frozenset[str]:
 
 
 def _check_trust(config: GateConfig, wfs: _Workflows) -> list[Finding]:
+    from ci_lint.gate_trust import WorkflowFacts, WorkflowJob, check_trust_static  # noqa: PLC0415
     from ci_lint.workflow_scan import jobs_of  # noqa: PLC0415
 
     if config.trust is None:

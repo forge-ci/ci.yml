@@ -25,13 +25,13 @@ from typing import TYPE_CHECKING
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.freshness import DEFAULT_MAX_AGE_HOURS, fresh
-from ci_lint.github_api import FetchStatusFn, GitHubApiError
 from ci_lint.globs import glob_to_regex
 from ci_lint.proc import run_captured
 from ci_lint.yaml_io import YamlValue
 
 if TYPE_CHECKING:
     from ci_lint.attestations import Definition
+    from ci_lint.github_api import FetchStatusFn
 
 PROOF_TRAILER_KEY = "Ci-Proof"
 PROOF_VERSION = 3
@@ -1731,6 +1731,8 @@ def resolve_proofs(  # noqa: C901
 
 
 def _api_get_dict(fetch: FetchStatusFn, token: str, path: str) -> dict[str, JsonValue] | None:
+    from ci_lint.github_api import GitHubApiError
+
     try:
         status, body = fetch(f"{_API}{path}", token)
     except GitHubApiError:
