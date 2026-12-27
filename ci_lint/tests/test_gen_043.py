@@ -167,7 +167,12 @@ class ClauseATests(_Repo):
             "    runs-on: ubuntu-24.04\n"
             "    steps: [{run: echo done}]\n",
         )
-        self.assertEqual([], self.findings())
+        # GEN-043a..e allow thin Stage-2 consumers; GEN-043f emits a single needs_review
+        # migration notice because this workflow has 3 flat `== 'true'` string-boolean gates.
+        found = self.findings()
+        self.assertEqual([], [f for f in found if "GEN-043f" not in f.message], found)
+        self.assertEqual(1, len(found), found)
+        self.assertEqual(Status.NEEDS_REVIEW, found[0].status)
 
 
 @requires_yaml_tooling
@@ -514,11 +519,16 @@ class ClauseAExemptionAndClauseETests(_Repo):
             "    if: ${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.allow_smoke == 'true' }}\n"
             "    runs-on: windows-2025\n"
             "    steps: [{run: echo smoke-win}]\n"
-            "  verify_ne_false:\n"
+            "  verify_typed_plan:\n"
             "    needs: [prepare, pre_smoke_gate]\n"
-            "    if: ${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.skip_verify != 'false' }}\n"
+            "    if: ${{ always() && !cancelled() && needs.pre_smoke_gate.result == 'success' && fromJSON(needs.pre_smoke_gate.outputs.plan).allow_verify }}\n"
             "    runs-on: ubuntu-24.04\n"
-            "    steps: [{run: echo verify}]\n",
+            "    steps: [{run: echo verify}]\n"
+            "  verify_typed_fallback:\n"
+            "    needs: [prepare, pre_smoke_gate]\n"
+            "    if: ${{ always() && !cancelled() && fromJSON(needs.pre_smoke_gate.outputs.plan || '{}').allow_verify }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo verify-fb}]\n",
         )
         m_true = analyze_expression(
             "${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.allow_smoke == 'true' }}"
@@ -526,9 +536,22 @@ class ClauseAExemptionAndClauseETests(_Repo):
         m_false = analyze_expression(
             "${{ always() && !cancelled() && needs.pre_smoke_gate.outputs.skip_verify != 'false' }}"
         )
+        m_typed_unbridged = analyze_expression("${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}")
+        m_typed_bridged = analyze_expression(
+            "${{ always() && !cancelled() && needs.pre_smoke_gate.result == 'success' && fromJSON(needs.pre_smoke_gate.outputs.plan).allow_verify }}"
+        )
+        m_typed_fallback = analyze_expression(
+            "${{ always() && !cancelled() && fromJSON(needs.pre_smoke_gate.outputs.plan || '{}').allow_verify }}"
+        )
         self.assertTrue(m_true.is_canonical_stage2_consumer)
-        self.assertTrue(m_false.is_canonical_stage2_consumer)
-        self.assertEqual([], self.findings())
+        self.assertFalse(m_false.is_canonical_stage2_consumer)
+        self.assertTrue(m_typed_unbridged.is_canonical_stage2_consumer)
+        self.assertTrue(m_typed_bridged.is_canonical_stage2_consumer)
+        self.assertTrue(m_typed_fallback.is_canonical_stage2_consumer)
+        # Only the 3-flat `== 'true'` migration needs_review notice fires; zero violations and zero GEN-043a..e.
+        found = self.findings()
+        self.assertEqual([], [f for f in found if f.status == Status.VIOLATION], found)
+        self.assertEqual([], [f for f in found if "GEN-043f" not in f.message], found)
 
     def test_clause_e_red_flags_auto_release_transitive_skip_consumer(self) -> None:
         self.write(
@@ -829,6 +852,259 @@ class ClauseAExemptionAndClauseETests(_Repo):
         self.assertEqual(2, len(violations), found)
         self.assertTrue(all("GEN-043e" in f.message for f in violations), violations)
         self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
+
+
+_SAMPLE_PLAN_SCRIPT = """\
+from dataclasses import dataclass
+from enum import Enum
+
+
+class PlanMode(Enum):
+    QUICK = "quick"
+    FULL = "full"
+
+
+@dataclass(frozen=True)
+class NestedOpts:
+    run_extra: bool
+
+
+@dataclass(frozen=True)
+class WorkflowPlan:
+    run_ci_pre: bool
+    run_janitor: bool
+    mode: PlanMode
+    timeout_mins: int
+    label: str
+    nested: NestedOpts
+    reason: str
+    summary: str
+"""
+
+_REUSABLE_CI_PRE = """\
+name: CI Pre
+on:
+  workflow_call:
+    inputs:
+      run-janitor:
+        type: boolean
+        required: false
+      max-mins:
+        type: number
+        required: false
+jobs:
+  noop:
+    runs-on: ubuntu-24.04
+    steps: [{run: echo ok}]
+"""
+
+
+@requires_yaml_tooling
+class ClauseFTypedPlanContractTests(_Repo):
+    """GEN-043f (`typed-plan-contract`): RED -> GREEN unit tests for all four rules."""
+
+    def test_rule1_red_bans_fail_open_not_equal_false(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      run_lint: ${{ steps.p.outputs.run_lint }}\n"
+            "    steps: [{id: p, run: echo plan}]\n"
+            "  lint:\n"
+            "    needs: plan\n"
+            "    if: ${{ needs.plan.outputs.run_lint != 'false' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo lint}]\n",
+        )
+        found = [f for f in self.findings() if "GEN-043f" in f.message]
+        self.assertEqual(1, len(found), found)
+        self.assertEqual(Status.VIOLATION, found[0].status)
+        self.assertIn("!= 'false'", found[0].message)
+
+    def test_rule2_red_bans_unguarded_fromjson_on_bridged_always_and_green_guarded(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  gate:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.g.outputs.plan }}\n"
+            "    steps: [{id: g, run: echo gate}]\n"
+            "  bad_unguarded:\n"
+            "    needs: [gate]\n"
+            "    if: ${{ always() && !cancelled() && fromJSON(needs.gate.outputs.plan).allow }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo bad}]\n"
+            "  bad_wrong_order:\n"
+            "    needs: [gate]\n"
+            "    if: ${{ always() && !cancelled() && fromJSON(needs.gate.outputs.plan).allow && needs.gate.result == 'success' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo bad-order}]\n"
+            "  good_result_guarded:\n"
+            "    needs: [gate]\n"
+            "    if: ${{ always() && !cancelled() && needs.gate.result == 'success' && fromJSON(needs.gate.outputs.plan).allow }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo good}]\n"
+            "  good_fallback_guarded:\n"
+            "    needs: [gate]\n"
+            "    if: ${{ always() && !cancelled() && fromJSON(needs.gate.outputs.plan || '{}').allow }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo good-fb}]\n",
+        )
+        violations = [f for f in self.findings() if f.status == Status.VIOLATION and "GEN-043f" in f.message]
+        self.assertEqual(2, len(violations), violations)
+        self.assertTrue(any("'bad_unguarded'" in f.message for f in violations), violations)
+        self.assertTrue(any("'bad_wrong_order'" in f.message for f in violations), violations)
+
+    def test_rule3_red_typo_field_non_bool_if_invalid_enum_timeout_with_and_missing_needs(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(".github/workflows/ci-pre.yml", _REUSABLE_CI_PRE)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.decide.outputs.plan }}\n"
+            "    steps: [{id: decide, run: echo plan}]\n"
+            "  typo_job:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pr }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo typo}]\n"
+            "  non_bool_if_job:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).label }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo str-in-if}]\n"
+            "  bad_enum_job:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).mode == 'turbo' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo bad-enum}]\n"
+            "  bad_timeout_job:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    timeout-minutes: ${{ fromJSON(needs.plan.outputs.plan).label }}\n"
+            "    steps: [{run: echo bad-timeout}]\n"
+            "  bad_with_bool_job:\n"
+            "    needs: plan\n"
+            "    uses: ./.github/workflows/ci-pre.yml\n"
+            "    with:\n"
+            "      run-janitor: ${{ fromJSON(needs.plan.outputs.plan).label }}\n"
+            "      max-mins: ${{ fromJSON(needs.plan.outputs.plan).run_janitor }}\n"
+            "  missing_needs_job:\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo no-needs}]\n",
+        )
+        violations = [f for f in self.findings() if f.status == Status.VIOLATION and "GEN-043f" in f.message]
+        msgs = [f.message for f in violations]
+        self.assertTrue(any("unknown field `run_ci_pr`" in m for m in msgs), msgs)
+        self.assertTrue(any("non-bool field `WorkflowPlan.label`" in m and "bare `if:`" in m for m in msgs), msgs)
+        self.assertTrue(any("invalid member literal 'turbo'" in m for m in msgs), msgs)
+        self.assertTrue(any("non-int field `WorkflowPlan.label`" in m and "timeout-minutes:" in m for m in msgs), msgs)
+        self.assertTrue(any("workflow_call` boolean input 'run-janitor'" in m for m in msgs), msgs)
+        self.assertTrue(any("workflow_call` number input 'max-mins'" in m for m in msgs), msgs)
+        self.assertTrue(any("does not list 'plan' in `needs:`" in m for m in msgs), msgs)
+
+    def test_rule3_red_non_frozen_dataclass_and_missing_script(self) -> None:
+        self.write(
+            ".github/scripts/mutable_plan.py",
+            "from dataclasses import dataclass\n@dataclass\nclass BadPlan:\n    ok: bool\n",
+        )
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/mutable_plan.py::BadPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  # ci-plan: .github/scripts/missing.py::Ghost\n"
+            "  plan2:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  worker:\n"
+            "    needs: [plan, plan2]\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).ok }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo w}]\n",
+        )
+        violations = [f for f in self.findings() if f.status == Status.VIOLATION and "GEN-043f" in f.message]
+        msgs = [f.message for f in violations]
+        self.assertTrue(any("must be declared `@dataclass(frozen=True)`" in m for m in msgs), msgs)
+        self.assertTrue(any("does not exist" in m for m in msgs), msgs)
+
+    def test_rule4_orphaned_outputs_and_flat_migration_notice_are_needs_review(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.decide.outputs.plan }}\n"
+            "      stale_key: ${{ steps.decide.outputs.stale }}\n"
+            "      reason: ${{ steps.decide.outputs.reason }}\n"
+            "      summary: ${{ steps.decide.outputs.summary }}\n"
+            "    steps: [{id: decide, run: echo plan}]\n"
+            "  worker:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo w}]\n",
+        )
+        found = self.findings()
+        self.assertEqual([], [f for f in found if f.status == Status.VIOLATION], found)
+        msgs = [f.message for f in found]
+        self.assertTrue(any("orphaned output `outputs.stale_key`" in m for m in msgs), msgs)
+        self.assertTrue(any("`WorkflowPlan.run_janitor`" in m for m in msgs), msgs)
+        # Diagnostic fields `reason` and `summary` are exempt both as outputs and as dataclass fields.
+        self.assertFalse(any("reason" in m or "summary" in m for m in msgs), msgs)
+
+    def test_green_valid_single_json_plan_passes_with_zero_findings(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(".github/workflows/ci-pre.yml", _REUSABLE_CI_PRE)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.decide.outputs.plan }}\n"
+            "    steps: [{id: decide, run: echo plan}]\n"
+            "  ci-pre:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    uses: ./.github/workflows/ci-pre.yml\n"
+            "    with:\n"
+            "      run-janitor: ${{ fromJSON(needs.plan.outputs.plan).run_janitor }}\n"
+            "      max-mins: ${{ fromJSON(needs.plan.outputs.plan).timeout_mins }}\n"
+            "  full-job:\n"
+            "    needs: plan\n"
+            "    if: ${{ always() && !cancelled() && needs.plan.result == 'success' && fromJSON(needs.plan.outputs.plan).mode == 'full' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    timeout-minutes: ${{ fromJSON(needs.plan.outputs.plan).timeout_mins }}\n"
+            "    env:\n"
+            "      LBL: ${{ fromJSON(needs.plan.outputs.plan).label }}\n"
+            "    steps: [{run: echo full}]\n"
+            "  extra:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).nested.run_extra }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo extra}]\n",
+        )
+        self.assertEqual([], self.findings())
 
 
 class WiringAndLiveSmokeTests(unittest.TestCase):
