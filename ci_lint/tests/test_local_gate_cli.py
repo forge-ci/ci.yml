@@ -11,13 +11,14 @@ from __future__ import annotations
 
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
+
+from ci_lint.proc import run_captured
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -91,12 +92,9 @@ def _probe_subprocess(code: str, *, env_extra: dict[str, str] | None = None) -> 
     env["PYTHONPATH"] = str(REPO_ROOT)
     if env_extra:
         env.update(env_extra)
-    proc = subprocess.run(
+    proc = run_captured(
         [sys.executable, "-B", "-c", code],
-        capture_output=True,
-        text=True,
         env=env,
-        check=False,
     )
     if proc.returncode != 0:
         raise AssertionError(f"probe failed (rc={proc.returncode}):\nstdout:\n{proc.stdout}\nstderr:\n{proc.stderr}")
