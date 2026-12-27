@@ -44,6 +44,20 @@ class GitScopeTest(unittest.TestCase):
             msg=f"gitignored .cargo/registry/** leaked into the scan: {files}",
         )
 
+    def test_deleted_in_worktree_tracked_file_is_skipped(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            init_git_repo(root)
+            removed = root / "removed.py"
+            removed.write_text("x = 1\n", encoding="utf-8")
+            (root / "keep.py").write_text("y = 2\n", encoding="utf-8")
+            self.assertTrue(run_captured(["git", "add", "removed.py", "keep.py"], cwd=root).ok)
+            removed.unlink()
+
+            files = list_repo_files(root)
+
+        self.assertEqual(files, ["keep.py"])
+
 
 class NonGitFallbackTest(unittest.TestCase):
     def test_a_bare_directory_falls_back_to_a_filesystem_walk(self) -> None:

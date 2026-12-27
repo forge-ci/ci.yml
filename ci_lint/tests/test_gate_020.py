@@ -137,3 +137,17 @@ class PythonAttestationTests(TestCase):
             "basedpyright\nruff check .\nruff format --check .\nci-lint py lint --root . --baseline ci/py-lint-baseline.json\n",
         )
         self.assertEqual(check_gate_020(self.root), [])
+
+    def test_untracked_non_ignored_python_file_triggers_gate_020_before_git_add(self) -> None:
+        with TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            self.assertTrue(run_captured(["git", "init", "-q"], cwd=repo).ok)
+            (repo / ".gitignore").write_text("ignored.py\n", encoding="utf-8")
+            (repo / "ignored.py").write_text("x = 1\n", encoding="utf-8")
+            self.assertTrue(run_captured(["git", "add", ".gitignore"], cwd=repo).ok)
+            # Only a gitignored Python file exists -> GATE-020 stays quiet.
+            self.assertEqual(check_gate_020(repo), [])
+            # Adding an untracked non-ignored Python file triggers GATE-020 before `git add`.
+            (repo / "new_script.py").write_text("x = 1\n", encoding="utf-8")
+            findings = check_gate_020(repo)
+            self.assertTrue(any("basedpyright configuration" in f.message for f in findings), findings)
