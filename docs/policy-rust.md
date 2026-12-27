@@ -388,6 +388,8 @@ Origin: maintainer review on zackees/bosn#347, where six consecutive `include_st
 
 ### Design principles, narrowed ([issue #163](https://github.com/zackees/ci.yml/issues/163))
 
+For function signatures follow [GEN-045](structured-function-inputs.md): use a named input struct for options expected to grow, and a typed result when multiple outputs travel together.
+
 **Directive (decided):** every Rust repository's `CLAUDE.md`/`AGENTS.md` carries the seven directives below, adapted to that repository. A repository drops a directive only when its own docs already cover it or enforce it mechanically. It does not restate the directive. The set replaces a generic "timeless constraints" prompt (SoC, DRY, KISS, SRP, DIP, YAGNI and so on) that two independent analyses of zackees/soldr found only partly fits. Three parts of that prompt are **dropped on purpose**:
 
 - **"HARD RULE: refactor first, then change behavior."** soldr's history contradicts it. The redb-to-SQLite big-bang (soldr#2559) was followed by transaction regressions (#3288/#3290), and the #1490 crate split broke release and cross-compile (#1520).

@@ -45,6 +45,8 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files
+from ci_lint.rules.function_inputs import check_gen_045
+from ci_lint.rules.new_since_base import Base
 from ci_lint.rust_lexer import find_attribute_and_macro_spans, strip_comments_and_strings
 from ci_lint.toml_cursor import TomlValue
 
@@ -437,11 +439,12 @@ class ComplexityReport:
     debt: RatchetDebt
 
 
-def check_complexity(repo_root: Path) -> ComplexityReport:
+def check_complexity(repo_root: Path, *, input_base: Base | None = None) -> ComplexityReport:
     rust = check_rust_018(repo_root)
     py = check_py_004(repo_root)
     return ComplexityReport(
-        findings=rust.findings + py.findings, debt=RatchetDebt(rust_expects=rust.excused, py_noqas=py.excused)
+        findings=rust.findings + py.findings + tuple(check_gen_045(repo_root, base=input_base)),
+        debt=RatchetDebt(rust_expects=rust.excused, py_noqas=py.excused),
     )
 
 
@@ -493,7 +496,9 @@ def _cmd_complexity(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
-    p = sub.add_parser("complexity", help="function-complexity ratchet: clippy and ruff ceilings (RUST-018, PY-004)")
+    p = sub.add_parser(
+        "complexity", help="clippy/ruff complexity ratchet and structured input advice (RUST-018, PY-004, GEN-045)"
+    )
     p.add_argument("--repo", default=".")
     p.add_argument("--json", action="store_true")
     p.add_argument(

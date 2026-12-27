@@ -6,6 +6,8 @@ This profile came from [zackees/ci.yml#393](https://github.com/zackees/ci.yml/is
 
 ## Rules for every C/C++ repository
 
+Use a named options struct for evolving APIs ([GEN-045](structured-function-inputs.md)). Keep existing calling conventions at SDK, callback and ABI boundaries.
+
 - **Gate names.** C/C++ gates in `ci-attestations.yml` are `cpp/<platform>/<check>`. The platform is `all`, `<os>-<arch>` (`linux-x64`, `windows-arm64`, `macos-universal`, ...; os is one of linux, windows, macos, freebsd, android, ios; arch is one of x64, x86, arm64, armv7, riscv64, universal), or a target triple. Examples: `cpp/linux-x64/ctest`, `cpp/all/clang-format`, `cpp/linux-x64/tier2`. Do not file C/C++ gates under `general/`.
 - **Lane tools.** A local-gate lane that builds or tests C/C++ declares its tools (`tools = ["cmake", "ninja"]`, `["ctest"]`, `["clang-format"]`, ...). The lane key then covers the C/C++ pins below and, for a compiling lane, the compiler identity. A lane that only drives a container (`tools = ["docker"]`) declares no recognized tool, so it gets every ecosystem's pins, including the C/C++ ones. Its compiler lives in the image, and the image tag belongs in the lane's argv or `env`.
 - **Lane pins.** A lane declaring a C/C++ tool cannot exclude its configure inputs: `CMakeLists.txt` (anywhere), `CMakePresets.json`/`CMakeUserPresets.json`, `cmake/**` and `**/*.cmake`, `vcpkg.json`/`vcpkg-configuration.json`, `conanfile.*`, `buildspec.json` (the OBS-style dependency manifest), `.gitmodules`, `.clang-format`, `.clang-tidy` and `.gersemirc`. An exclusion glob that covers one is overridden at key time, the same way as `Cargo.lock` for a Rust lane.

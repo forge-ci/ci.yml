@@ -199,7 +199,9 @@ class SelfTest(unittest.TestCase):
 
     def test_this_repository_has_no_violations(self) -> None:
         report = check_complexity(REPO_ROOT)
-        self.assertEqual([], [f.render() for f in report.findings])
+        for finding in report.findings:
+            self.assertEqual("GEN-045", finding.rule, finding.render())
+            self.assertEqual("needs_review", finding.status.value, finding.render())
 
     def test_ruff_passes_on_this_repository(self) -> None:
         # The local gate runs the selftest with ruff installed (local-gate.toml);
