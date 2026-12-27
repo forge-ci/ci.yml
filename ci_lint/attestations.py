@@ -54,11 +54,23 @@ from ci_lint.finding import Finding
 from ci_lint.freshness import DEFAULT_MAX_AGE_HOURS, fresh
 from ci_lint.mini_yaml import MiniYamlError, parse
 from ci_lint.proc import run_captured
+from ci_lint.proof_v3 import (
+    BaseAnchor,
+    ExternalPrReceipt,
+    ProofPolicy,
+    ProofState,
+    ProofStatus,
+    parse_proof_policy,
+    resolve_proofs,
+    unreadable_proof_records,
+    verify_proof_on_commit,
+)
 from ci_lint.yaml_io import YamlValue
 
 DEFINITION_FILE = "ci-attestations.yml"
 TRAILER_KEY = "Ci-Attestation"
 VERSION = 1
+SUPPORTED_VERSIONS: tuple[int, ...] = (1, 2)
 STAMP_HEX = 32
 # Must equal prooft's `policy.py` ECOSYSTEMS (test_prooft_ecosystems).
 ECOSYSTEMS: tuple[str, ...] = ("rust", "python", "cpp", "general", "data", "swift")
@@ -114,6 +126,7 @@ class Definition:
     jobs: tuple[JobGates, ...]
     source: str
     lane_max_ages: tuple[LaneMaxAge, ...] = ()
+    proof_policy: ProofPolicy | None = None
 
     def gate(self, path: str) -> GateDef | None:
         for gate in self.gates:
@@ -129,6 +142,14 @@ class Definition:
             if entry.job == job:
                 return entry
         return None
+
+    def all_skip_jobs(self) -> tuple[str, ...]:
+        seen: list[str] = [entry.job for entry in self.jobs]
+        if self.proof_policy is not None:
+            for job in self.proof_policy.jobs():
+                if job not in seen:
+                    seen.append(job)
+        return tuple(seen)
 
 
 @dataclass(frozen=True)
@@ -210,23 +231,30 @@ def parse_definition(  # noqa: C901
         bad("the top level is not a mapping", "start with `version: 1`, `gates:` and `jobs:`")
         return DefinitionLoad(None, findings)
     # `lanes` and `mode` are prooft's: lane `run`/`stage`/`inputs`/`max-age-hours`
-    # (the runner, GATE-014/017) and shadow/enforce. ci-lint reads them in
-    # `ci_lint.gate_push_prooft`; here they are accepted, not interpreted.
-    unknown = sorted(set(doc) - {"version", "gates", "jobs", "lanes", "mode", "remote"})
+    # (the runner, GATE-014/017) and shadow/enforce. `domains` and `surfaces`
+    # declare Ci-Proof v3 command-surface attestations (forge-ci/soldr#5579).
+    unknown = sorted(set(doc) - {"version", "gates", "jobs", "lanes", "mode", "remote", "domains", "surfaces"})
     if unknown:
         bad(
             f"unknown top-level key(s) {', '.join(unknown)}",
-            "only version, mode, lanes, gates, jobs and remote are defined",
+            "only version, mode, lanes, gates, jobs, remote, domains and surfaces are defined",
         )
     if "remote" in doc:
         for problem in _remote_problems(doc["remote"]):
             bad(problem, "under `remote:` set `repository: owner/repo` and `worker-keys: [<64 hex digits>]`")
     version = doc.get("version")
-    if version != VERSION:
-        bad(f"version is {version!r}", f"set `version: {VERSION}`")
+    if version not in SUPPORTED_VERSIONS:
+        bad(f"version is {version!r}", f"set `version: {VERSION}` (or `version: 2` for Ci-Proof v3)")
+    proof_parsed = parse_proof_policy(doc)
+    for problem in proof_parsed.problems:
+        bad(problem, "fix `domains:` / `surfaces:` in ci-attestations.yml (Ci-Proof v3)")
     gates: list[GateDef] = []
     raw_gates = doc.get("gates")
-    if not isinstance(raw_gates, dict) or not raw_gates:
+    if version == 2 and raw_gates is None:
+        if proof_parsed.policy is None:
+            bad("`version: 2` requires `domains` and `surfaces`", "declare `domains:` and `surfaces:`")
+        raw_gates = {}
+    elif not isinstance(raw_gates, dict) or not raw_gates:
         bad(
             "`gates` is missing or empty",
             "declare at least one gate, e.g. `rust/x86_64-unknown-linux-gnu/test: {lane: tests}`",
@@ -292,7 +320,10 @@ def parse_definition(  # noqa: C901
             bad(f"job '{job}' lists undeclared gate(s) {', '.join(map(str, missing))}", "declare them under `gates`")
         jobs.append(JobGates(job, tuple(str(x) for x in listed)))
     lane_max_ages = _parse_lane_max_ages(doc.get("lanes"))
-    return DefinitionLoad(Definition(VERSION, tuple(gates), tuple(jobs), source, lane_max_ages), findings)
+    resolved_version = int(version) if isinstance(version, int) and not isinstance(version, bool) else VERSION
+    return DefinitionLoad(
+        Definition(resolved_version, tuple(gates), tuple(jobs), source, lane_max_ages, proof_parsed.policy), findings
+    )
 
 
 def _git(repo: Path, *args: str) -> str | None:
@@ -476,6 +507,9 @@ class CommitAttestations:
     sha: str
     statuses: tuple[GateStatus, ...]
     malformed: tuple[str, ...]
+    proof_statuses: tuple[ProofStatus, ...] = ()
+    satisfied_proof_jobs: tuple[str, ...] = ()
+    satisfied_domains: tuple[str, ...] = ()
 
     def state(self, gate: str) -> str:
         """`duplicate` outranks whatever the first record of the gate was judged."""
@@ -496,6 +530,82 @@ class CommitAttestations:
     def errors(self) -> tuple[GateStatus, ...]:
         return tuple(s for s in self.statuses if s.state not in (VALID, MISSING))
 
+    @property
+    def proof_errors(self) -> tuple[ProofStatus, ...]:
+        return tuple(s for s in self.proof_statuses if s.state not in (ProofState.VALID, ProofState.MISSING))
+
+
+def _verify_v3_layer(
+    repo: Path,
+    sha: str,
+    definition: Definition,
+    *,
+    base_sha: str | None,
+    allow_stamp: bool,
+    expected_scope: str | None,
+    max_age_hours: Mapping[str, float] | None,
+    current: float,
+    base_anchor: BaseAnchor | None,
+    external_receipts: tuple[ExternalPrReceipt, ...],
+) -> _V3LayerResult:
+    policy = definition.proof_policy
+    if policy is None:
+        return _V3LayerResult()
+    ages = [v for v in (max_age_hours or {}).values() if v > 0]
+    proof_age = min(ages) if ages else DEFAULT_MAX_AGE_HOURS
+    if base_sha is not None:
+        dag = resolve_proofs(
+            repo,
+            base_sha,
+            sha,
+            policy,
+            legacy_definition=definition,
+            allow_stamp=allow_stamp,
+            expected_scope=expected_scope,
+            max_age_hours=proof_age,
+            now=current,
+            base_anchor=base_anchor,
+            external_receipts=external_receipts,
+        )
+        statuses = list(dag.errors)
+        if dag.rejected_reason is not None and not dag.malformed:
+            statuses.append(ProofStatus("dag", ProofState.MALFORMED, dag.rejected_detail))
+        return _V3LayerResult(
+            statuses=tuple(statuses),
+            satisfied_jobs=dag.satisfied_jobs,
+            satisfied_domains=dag.satisfied_domains,
+            malformed=dag.malformed,
+        )
+    direct = verify_proof_on_commit(
+        repo,
+        sha,
+        policy,
+        allow_stamp=allow_stamp,
+        expected_scope=expected_scope,
+        max_age_hours=proof_age,
+        now=current,
+    )
+    valid_doms = frozenset(direct.valid_domains)
+    jobs = tuple(
+        job
+        for job in policy.jobs()
+        if (reqs := policy.required_domains_for_job(job)) and all(d in valid_doms for d in reqs)
+    )
+    return _V3LayerResult(
+        statuses=direct.statuses,
+        satisfied_jobs=jobs,
+        satisfied_domains=direct.valid_domains,
+        malformed=direct.malformed,
+    )
+
+
+@dataclass(frozen=True)
+class _V3LayerResult:
+    statuses: tuple[ProofStatus, ...] = ()
+    satisfied_jobs: tuple[str, ...] = ()
+    satisfied_domains: tuple[str, ...] = ()
+    malformed: tuple[str, ...] = ()
+
 
 def verify_commit(  # noqa: C901
     repo: Path,
@@ -504,6 +614,11 @@ def verify_commit(  # noqa: C901
     *,
     max_age_hours: Mapping[str, float] | None = None,
     now: float | None = None,
+    base_sha: str | None = None,
+    allow_stamp: bool = True,
+    expected_scope: str | None = None,
+    base_anchor: BaseAnchor | None = None,
+    external_receipts: tuple[ExternalPrReceipt, ...] = (),
 ) -> CommitAttestations:
     """Validate integrity, and optionally the consumer's lane freshness policy."""
     current = time.time() if now is None else now
@@ -552,7 +667,30 @@ def verify_commit(  # noqa: C901
     for gate in definition.gates:
         if gate.path not in attested:
             statuses.append(GateStatus(gate.path, MISSING, "omitted: not run locally"))
-    return CommitAttestations(sha, tuple(statuses), unreadable_records(message))
+    malformed = list(unreadable_records(message))
+    v3 = _verify_v3_layer(
+        repo,
+        sha,
+        definition,
+        base_sha=base_sha,
+        allow_stamp=allow_stamp,
+        expected_scope=expected_scope,
+        max_age_hours=max_age_hours,
+        current=current,
+        base_anchor=base_anchor,
+        external_receipts=external_receipts,
+    )
+    for err in v3.malformed:
+        if err not in malformed:
+            malformed.append(err)
+    return CommitAttestations(
+        sha,
+        tuple(statuses),
+        tuple(malformed),
+        proof_statuses=v3.statuses,
+        satisfied_proof_jobs=() if malformed else v3.satisfied_jobs,
+        satisfied_domains=() if malformed else v3.satisfied_domains,
+    )
 
 
 def unreadable_records(message: str) -> tuple[str, ...]:
@@ -571,6 +709,7 @@ def unreadable_records(message: str) -> tuple[str, ...]:
             problems.extend(i.error for i in parse_trailers(f"{key}: {body}") if i.error)
         elif _remote_gate(body) is None:
             problems.append(f"malformed {key} trailer: not a version 1 record with gate, tree and evidence")
+    problems.extend(unreadable_proof_records(message))
     return tuple(problems)
 
 
@@ -629,9 +768,18 @@ def decide_jobs(
         if definition is None or commit is None:
             out.append(JobDecision(job, True, "trusted head; no ci-attestations.yml on the base"))
             continue
+        if definition.proof_policy is not None and job in commit.satisfied_proof_jobs:
+            req_count = len(definition.proof_policy.required_domains_for_job(job))
+            out.append(JobDecision(job, True, f"all {req_count} domain(s) proved via Ci-Proof v3"))
+            continue
         mapped = definition.job(job)
         if mapped is None:
-            out.append(JobDecision(job, False, f"{job} is not mapped to gates in {DEFINITION_FILE}"))
+            if definition.proof_policy is not None and job in definition.proof_policy.jobs():
+                req = definition.proof_policy.required_domains_for_job(job)
+                missing_doms = [d for d in req if d not in commit.satisfied_domains]
+                out.append(JobDecision(job, False, f"not attested via Ci-Proof v3: missing {', '.join(missing_doms)}"))
+            else:
+                out.append(JobDecision(job, False, f"{job} is not mapped to gates in {DEFINITION_FILE}"))
             continue
         lacking = [g for g in mapped.gates if commit.state(g) != VALID]
         if lacking:

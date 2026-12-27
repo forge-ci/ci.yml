@@ -1,6 +1,6 @@
 # `ci-attestations.yml`: per-gate lint attestations (GATE-010)
 
-**Status:** active format reference for `GATE-003`, `GATE-008`, `GATE-010`, `GATE-014`, `GATE-017`, `GATE-019`, and `GATE-020` (revised 2026-12-02 per [#595](https://github.com/forge-ci/ci.yml/issues/595), [#597](https://github.com/forge-ci/ci.yml/issues/597), [#602](https://github.com/forge-ci/ci.yml/issues/602), [#609](https://github.com/forge-ci/ci.yml/pull/609)). Binding policy stays in [policy-general.md](policy-general.md#per-gate-attestations-gate-010) and [policy-rust.md](policy-rust.md#single-engine-soldr-lint-manifest-contract-rust-034).
+**Status:** active format reference for `GATE-003`, `GATE-008`, `GATE-010`, `GATE-014`, `GATE-017`, `GATE-019`, and `GATE-020` (revised 2026-12-02 per [#595](https://github.com/forge-ci/ci.yml/issues/595), [#597](https://github.com/forge-ci/ci.yml/issues/597), [#602](https://github.com/forge-ci/ci.yml/issues/602), [#609](https://github.com/forge-ci/ci.yml/pull/609); evolved `Ci-Proof:` v3 compact command-surface format added per [forge-ci/soldr#5579](https://github.com/forge-ci/soldr/issues/5579)). Binding policy stays in [policy-general.md](policy-general.md#per-gate-attestations-gate-010) and [policy-rust.md](policy-rust.md#single-engine-soldr-lint-manifest-contract-rust-034).
 
 ## Goal
 
@@ -49,6 +49,58 @@ jobs:
 - **`jobs`:** maps each skippable remote **lint** job (`<workflow>:<job id>`) to the lint gates it runs. A job skips only when every gate listed for it has a valid attestation. Never map test jobs or mixed lint+test jobs.
 - **Restricted YAML** (`ci_lint.mini_yaml`, stdlib-only): allows block mappings/sequences, scalar flow `{..}`/`[..]`, and comments; rejects anchors, aliases, tags, merge keys, block scalars, and multiple documents so developer machines and CI runners parse identically with zero dependencies.
 - **Base-owned trust surface:** CI always reads `ci-attestations.yml` from `base_sha`, never the untrusted PR head, and any PR editing `ci-attestations.yml` automatically runs lint in CI (`GATE-008`).
+
+### Evolved `Ci-Proof:` v3 command-surface declaration (`domains:` & `surfaces:`, `forge-ci/soldr#5579`)
+
+To eliminate 20+ per-target `Ci-Attestation:` trailer bloat (~6.3 KB median per commit -> ~320–410 B single line), base `ci-attestations.yml` supports an additive `domains:` + `surfaces:` schema alongside `version: 1` `lanes`/`gates`/`jobs` (or standalone `version: 2` once legacy per-gate mappings are retired). Dual-read / dual-verify keeps 100% backward compatibility with all existing v1/v2 `Ci-Attestation:` and `Local-Gate: v1` repos:
+
+```yaml
+version: 1
+domains:
+  rust:
+    include-mandatory: rust-workspace   # *.rs, build.rs, Cargo.toml/lock, rust-toolchain.toml, dylints/**, _vender/**, GATE-022 include_str!
+  python:
+    include-mandatory: python-static    # **/*.py, **/*.pyi, pyproject.toml, uv.lock, ruff/basedpyright configs & baselines
+  guards:
+    include-mandatory: repo-all         # repo-wide guards (always invalidates on any tree edit)
+surfaces:
+  soldr-lint:
+    cmd: [soldr, lint]
+    stage: lint
+    proves-domains: [rust, python, guards]
+    proves-jobs: [ci.yml:lint]
+  py-static:
+    cmd: [soldr, lint, --only, python]
+    stage: lint
+    proves-domains: [python]
+  guards:
+    cmd: [soldr, lint, --only, guards]
+    stage: lint
+    proves-domains: [guards]
+```
+
+- **Distinct trailer key `Ci-Proof:` (zero collision with older pins):** `Ci-Proof:` trailers carry compact canonical JSON with `v: 3`, `surface`, `cmd`, `domains` (`<domain> -> <32-hex SHA-256 input digest>`), `tree`, `parents`, `scope`, `host`, `secs`, `at`, and a discriminated `auth` object (`stamp | ed25519 | oidc`):
+
+```text
+Ci-Proof: {"at":1798236615,"auth":{"kind":"stamp","val":"ec65bff1237f8104c738661b7a77296e"},"cmd":"soldr lint","domains":{"guards":"9f1a4c8e2b7d0134a56f8901bcde2345","python":"7c0291ab44ef120987654321fedcba98","rust":"4e8b1029cdef567890123456789abcde"},"host":"linux-x86_64","parents":["3383281ae79e1fb1a9945f5c7a50f0056e270db2"],"scope":"forge-ci/soldr","secs":12,"surface":"soldr-lint","tree":"242bfa9514d09b4bb8861299d91726c7e3af09fd","v":3}
+```
+
+- **Discriminated `auth` variants:**
+  - `{"kind":"stamp","val":"<32-hex>"}`: `sha256("ci-proof-v3\n" + tree + "\n" + ",".join(parents) + "\n" + canonical_json_without_auth)[:32]`. Accepted only for same-repo `GATE-008` trusted writers (`OWNER`/`MEMBER`/`COLLABORATOR`) on `stage: lint` surfaces, subject to audit sampling.
+  - `{"kind":"ed25519","kid":"<16-hex>","val":"<86-char-b64url>"}`: worker-signed receipt verified against `remote.worker-keys` pinned in base `ci-attestations.yml`.
+  - `{"kind":"oidc","bundle":"<64-hex-sha256>"}`: content-addressed GitHub Actions OIDC + Sigstore DSSE in-toto bundle (`predicateType: https://forge-ci.com/prooft/proof/v3`), where Fulcio `notBefore` is authoritative.
+- **Bounded Git-DAG compositional walking (`max_depth=32`, `max_nodes=64`):** `ci_lint.proof_v3.resolve_proofs` walks commit ancestry `HEAD -> ... -> merge_base(base_sha, HEAD)` and combines domain-level proofs across stacked commits and clean merges. A domain proof at ancestor `A` satisfies `HEAD` only when:
+  1. live-recomputed `compute_domain_digest(HEAD, d)` equals `compute_domain_digest(A, d)` using `base_sha`'s fail-closed domain classifier (including `Cargo.toml`, `build.rs`, `dylints/**`, `_vender/**`, and `GATE-022` `include_str!`/`include_bytes!` embedded targets);
+  2. `git diff --name-only --no-renames A HEAD` touches zero files matching domain `d`'s inputs and zero `OWNER_FIXED_SURFACES` (`ci-attestations.yml`, `local-gate.toml`) or blocking trust surfaces;
+  3. no PR commit above `merge_base` carries a malformed or tampered trailer (fail closed) and no 2-parent merge introduces evil-merge edits outside its parent diffs.
+- **Protected-branch base anchors (`forge-ci/soldr#5557`):** when `merge_base` sits on a squash-merged default branch whose rewritten tree invalidated pre-squash trailers, hosted CI verifies `merge_base` via EITHER a signed OIDC `signed-lint` bundle OR a decisive green `push`/`merge_group` CI run (`AnchorKind.OIDC_SIGNED_LINT` / `AnchorKind.GREEN_MAIN_CI`), letting untouched domains compose cleanly across `origin/main`.
+
+### 3. External contributor 2-stage PR-time attestation (`pr-attest` + `workflow_run` OIDC, `SEC-002` compliant)
+
+Local `stamp` trailers remain strictly restricted to same-repo trusted writers. External contributors and fork PRs earn the exact same compositional re-push and `merge_group` reuse without exposing repo secrets, self-hosted runners, or `pull_request_target` fork execution:
+
+1. **Stage 1 (`pr-attest` on `pull_request`):** runs on ephemeral GitHub-hosted `ubuntu-24.04` ONLY with `permissions: {contents: read}`, zero secrets, and read-only base cache (`CACHE-003`). Checks out base-owned policy scripts, runs the declared lint surface (e.g. `soldr lint`), and exits `0` only on full pass.
+2. **Stage 2 (`workflow_run` OIDC signing on `main`):** runs reviewed default-branch workflow code with `permissions: {contents: read, actions: read, id-token: write}` and **zero fork checkout**. Verifies via GitHub API that `pr-attest` in `.github/workflows/ci.yml` concluded `success` on `head_sha`, derives `head_tree` strictly from `GET /repos/{r}/git/commits/{head_sha}` (never trusting tree/SHA fields inside fork-produced artifacts), recomputes base-policy domain digests, and signs a `Ci-Proof:` v3 OIDC Sigstore DSSE receipt bound to `{repo_slug, workflow_path, head_sha, head_tree, domains}`.
 
 ### `remote:` (optional, prooft)
 

@@ -139,9 +139,12 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     for status in sorted(result.statuses, key=lambda s: s.gate):
         mark = {VALID: "ok  ", MISSING: "--  "}.get(status.state, "FAIL")
         print(f"{mark} {status.gate}: {status.state} -- {status.detail}")
+    for proof_status in result.proof_statuses:
+        mark = "ok  " if proof_status.state.value == VALID else "FAIL"
+        print(f"{mark} {proof_status.surface}: {proof_status.state.value} -- {proof_status.detail}")
     for error in result.malformed:
         print(f"FAIL {error}")
-    if result.errors or result.malformed:
+    if result.errors or result.proof_errors or result.malformed:
         return 1
     return _report_required(args, repo, result)
 
