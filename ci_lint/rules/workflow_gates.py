@@ -1,5 +1,5 @@
 # pyright: strict
-"""GEN-043 (forge-ci/soldr#5404, PR forge-ci/soldr#5409, #5468): two-stage typed
+"""GEN-043 (forge-ci/soldr#5404, PR forge-ci/soldr#5409, #5468, #5522): two-stage typed
 workflow decision gates (docs/policy-general.md#typed-workflow-decision-gates-gen-043).
 
 Complex stringly-typed boolean logic in GitHub Actions YAML `if:` and
@@ -33,11 +33,12 @@ Five static clauses are enforced with merge-base ratchet semantics
 - GEN-043d (`duplicated-multi-op-gate`): multi-op (`>= 2` logical boolean ops
   `&&`/`||`) job `if:` expression duplicated verbatim across multiple jobs in
   the same workflow file (canonical Stage-2 single-gate consumers are exempt).
-- GEN-043e (`transitive-skip-consumer`): Stage-2 job consuming
-  `needs.<gate>.outputs.<flag>` without `always()` when a transitive ancestor
-  job in `needs:` has a conditional `if:` (could be skipped, causing GitHub
-  Actions implicit `success()` to skip the Stage-2 consumer even when the gate
-  emitted `'true'`).
+- GEN-043e (`transitive-skip-consumer`): downstream job relying on GitHub
+  Actions implicit `success()` (either omitted `if:` or an `if:` lacking
+  `always()`/`!cancelled()`/`failure()`) when a transitive ancestor `A` has a
+  conditional `if:` bridged by a status-overriding job `B` (`A -> ... -> B ->
+  ... -> C`), causing implicit `success()` on `C` to be silently poisoned by
+  `A`'s skip even after `B` runs and succeeds.
 
 A violation added since the git merge base is `violation`; one already present
 at the merge base is `needs_review`. A same-line `# ci-lint: allow GEN-043
@@ -50,6 +51,7 @@ import argparse
 import json
 import re
 import tempfile
+from collections import deque
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import Enum
@@ -76,6 +78,14 @@ class GateClause(Enum):
     TRANSITIVE_SKIP = "GEN-043e"
 
 
+class TransitiveSkipKind(Enum):
+    """How a downstream job relies on GitHub Actions implicit `success()`."""
+
+    OMITTED_IF = "omitted-if"
+    STAGE2_OUTPUT_CONSUMER = "stage2-output-consumer"
+    CONDITIONAL_IMPLICIT_SUCCESS = "conditional-implicit-success"
+
+
 class _TokenKind(Enum):
     STRING = "str"
     AND = "and"
@@ -100,8 +110,7 @@ _TOKEN_RE = re.compile(
     r"|(?P<rparen>\))"
     r"|(?P<ident>[A-Za-z_][A-Za-z0-9_*-]*(?:\.[A-Za-z0-9_*-]+)*)"
 )
-_STATUS_ONLY_RE = re.compile(r"!?\s*\b(?:always|cancelled|failure|success)\s*\(\s*\)")
-_STATUS_OVERRIDE_RE = re.compile(r"\b(?:always|cancelled|failure)\s*\(\s*\)")
+_NON_SKIPPING_STATUS_RE = re.compile(r"\b(?:always|success)\s*\(\s*\)|!\s*\bcancelled\s*\(\s*\)")
 _POOL_SELECT_ACTION = "forge-ci/ci.yml/actions/pool-select"
 _CI_LINT_GATE_RE = re.compile(r"\bci[-_]lint\s+(?:plan|gate|cache\s+janitor)\b")
 
@@ -165,14 +174,15 @@ _CONFIG_EXACT: frozenset[str] = frozenset(
 _CONFIG_SUFFIXES: tuple[str, ...] = ("-gate", "-plan", "-route")
 _CONFIG_PREFIXES: tuple[str, ...] = ("plan-", "route-", "gate-")
 
+_CANONICAL_STAGE2_FORM = "always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'"
 _FIX_TWO_STAGE = (
     "move decision logic into a Stage-1 Python planner/gate job emitting flat outputs, "
     "and read a single pre-computed output here (or add a same-line `# ci-lint: allow GEN-043 <reason>`)"
 )
 _FIX_TRANSITIVE_SKIP = (
     "use the canonical transitive-skip-safe Stage-2 gate consumer form "
-    "`always() && !cancelled() && needs.<gate>.outputs.<flag> == 'true'` "
-    "(or add a same-line `# ci-lint: allow GEN-043 <reason>`)"
+    f"`{_CANONICAL_STAGE2_FORM}` (or `!cancelled() && needs.<gate>.outputs.<flag> == 'true'`, "
+    "or add a same-line `# ci-lint: allow GEN-043 <reason>`)"
 )
 
 
@@ -193,6 +203,7 @@ class ExprMetrics:
     normalized: str
     consumed_need_outputs: frozenset[str] = frozenset()
     is_canonical_stage2_consumer: bool = False
+    overrides_implicit_success: bool = False
 
     @property
     def bool_ops(self) -> int:
@@ -215,6 +226,22 @@ class WorkflowJobNode:
     needs: tuple[str, ...]
     has_conditional_if: bool
     overrides_implicit_success: bool
+    is_disabled: bool = False
+
+
+@dataclass(frozen=True)
+class TransitiveSkipChain:
+    """Minimal bridged path `A -> ... -> B -> ... -> C` where conditional ancestor `A`
+    can be skipped, bridge `B` explicitly overrides implicit `success()`, and downstream
+    `C` falls back to GitHub Actions implicit `success()`."""
+
+    skippable_ancestor: str
+    bridge_job: str
+    consumer_job: str
+    path: tuple[str, ...]
+
+    def format_chain(self) -> str:
+        return " -> ".join(self.path)
 
 
 @dataclass(frozen=True)
@@ -232,6 +259,18 @@ class _JobLoc:
 
 
 @dataclass(frozen=True)
+class _WalkFrame:
+    job_id: str
+    path: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _BridgePath:
+    bridge_id: str
+    path_to_consumer: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _DupSite:
     job_id: str
     line: int | None
@@ -242,10 +281,16 @@ class _DupSite:
 class _IdentSummary:
     has_always: bool
     has_not_cancelled: bool
+    has_cancelled: bool
+    has_failure: bool
     has_needs: bool
     raw_contexts: frozenset[str]
     checked_need_results: frozenset[str]
     consumed_need_outputs: frozenset[str]
+
+    @property
+    def overrides_implicit_success(self) -> bool:
+        return self.has_always or self.has_cancelled or self.has_failure
 
 
 def strip_gha_wrapper(expr: str) -> str:
@@ -293,9 +338,18 @@ def _is_call(tokens: list[_Token], idx: int) -> bool:
     return idx + 1 < len(tokens) and tokens[idx + 1].kind is _TokenKind.LPAREN
 
 
+def _record_needs_ref(parts: list[str], checked_results: set[str], consumed_outputs: set[str]) -> None:
+    if len(parts) >= 3 and parts[2].lower() == "result":
+        checked_results.add(parts[1])
+    elif len(parts) >= 4 and parts[2].lower() == "outputs":
+        consumed_outputs.add(parts[1])
+
+
 def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
     has_always = False
     has_not_cancelled = False
+    has_cancelled = False
+    has_failure = False
     has_needs = False
     raw_contexts: set[str] = set()
     checked_results: set[str] = set()
@@ -306,10 +360,11 @@ def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
             continue
         low = tok.value.lower()
         if _is_call(tokens, idx):
-            if low == "always":
-                has_always = True
-            elif low == "cancelled" and idx > 0 and tokens[idx - 1].kind is _TokenKind.NOT:
-                has_not_cancelled = True
+            has_always = has_always or low == "always"
+            has_failure = has_failure or low == "failure"
+            if low == "cancelled":
+                has_cancelled = True
+                has_not_cancelled = has_not_cancelled or (idx > 0 and tokens[idx - 1].kind is _TokenKind.NOT)
             continue
         parts = tok.value.split(".")
         root = parts[0].lower()
@@ -317,14 +372,13 @@ def _analyze_idents(tokens: list[_Token]) -> _IdentSummary:
             raw_contexts.add(low)
         elif root == "needs":
             has_needs = True
-            if len(parts) >= 3 and parts[2].lower() == "result":
-                checked_results.add(parts[1])
-            elif len(parts) >= 4 and parts[2].lower() == "outputs":
-                consumed_outputs.add(parts[1])
+            _record_needs_ref(parts, checked_results, consumed_outputs)
 
     return _IdentSummary(
         has_always=has_always,
         has_not_cancelled=has_not_cancelled,
+        has_cancelled=has_cancelled,
+        has_failure=has_failure,
         has_needs=has_needs,
         raw_contexts=frozenset(raw_contexts),
         checked_need_results=frozenset(checked_results),
@@ -432,6 +486,7 @@ def analyze_expression(raw: str) -> ExprMetrics:
         normalized=" ".join(body.split()),
         consumed_need_outputs=idents.consumed_need_outputs,
         is_canonical_stage2_consumer=_is_canonical_stage2_consumer(tokens, max_paren_depth),
+        overrides_implicit_success=idents.overrides_implicit_success,
     )
 
 
@@ -482,6 +537,14 @@ def _needs_list(job: dict[str, YamlValue]) -> list[str]:
     return []
 
 
+def _is_always_false_if(condition: YamlValue) -> bool:
+    if condition is False:
+        return True
+    if isinstance(condition, str):
+        return strip_gha_wrapper(condition).lower() == "false"
+    return False
+
+
 def _has_conditional_if(condition: YamlValue) -> bool:
     if condition is False:
         return True
@@ -490,13 +553,13 @@ def _has_conditional_if(condition: YamlValue) -> bool:
     expr = strip_gha_wrapper(condition)
     if not expr or expr.lower() == "true":
         return False
-    reduced = _STATUS_ONLY_RE.sub("", expr)
+    reduced = _NON_SKIPPING_STATUS_RE.sub("", expr)
     reduced = re.sub(r"[\s()&|]+", "", reduced)
     return bool(reduced)
 
 
 def _overrides_implicit_success(condition: YamlValue) -> bool:
-    return isinstance(condition, str) and _STATUS_OVERRIDE_RE.search(condition) is not None
+    return isinstance(condition, str) and analyze_expression(condition).overrides_implicit_success
 
 
 def _build_dag_nodes(doc: YamlValue) -> tuple[WorkflowJobNode, ...]:
@@ -506,53 +569,122 @@ def _build_dag_nodes(doc: YamlValue) -> tuple[WorkflowJobNode, ...]:
             needs=tuple(_needs_list(job)),
             has_conditional_if=_has_conditional_if(job.get("if")),
             overrides_implicit_success=_overrides_implicit_success(job.get("if")),
+            is_disabled=_is_always_false_if(job.get("if")),
         )
         for jid, job in jobs_of(as_dict(doc)).items()
+    )
+
+
+def _find_bridge_paths(by_id: Mapping[str, WorkflowJobNode], consumer: WorkflowJobNode) -> list[_BridgePath]:
+    """BFS backwards from `consumer` to find the shortest path from every
+    nearest reachable status-bridging job (`overrides_implicit_success=True`)."""
+
+    queue: deque[_WalkFrame] = deque(_WalkFrame(dep, (dep, consumer.job_id)) for dep in consumer.needs)
+    visited: set[str] = {consumer.job_id}
+    bridge_paths: list[_BridgePath] = []
+    while queue:
+        frame = queue.popleft()
+        if frame.job_id in visited:
+            continue
+        visited.add(frame.job_id)
+        cur = by_id.get(frame.job_id)
+        if cur is None:
+            continue
+        if cur.overrides_implicit_success:
+            bridge_paths.append(_BridgePath(frame.job_id, frame.path))
+            continue
+        for dep in cur.needs:
+            queue.append(_WalkFrame(dep, (dep, *frame.path)))
+    return bridge_paths
+
+
+def _find_conditional_chains_for_bridge(
+    by_id: Mapping[str, WorkflowJobNode],
+    bridge_path: _BridgePath,
+    consumer_id: str,
+) -> list[TransitiveSkipChain]:
+    """BFS backwards from `bridge_path.bridge_id` to find every conditional ancestor `A`."""
+
+    bridge = by_id[bridge_path.bridge_id]
+    queue: deque[_WalkFrame] = deque(_WalkFrame(dep, (dep, bridge_path.bridge_id)) for dep in bridge.needs)
+    visited: set[str] = {bridge_path.bridge_id, consumer_id}
+    chains: list[TransitiveSkipChain] = []
+    while queue:
+        frame = queue.popleft()
+        if frame.job_id in visited:
+            continue
+        visited.add(frame.job_id)
+        cur = by_id.get(frame.job_id)
+        if cur is None:
+            continue
+        if cur.has_conditional_if:
+            chains.append(
+                TransitiveSkipChain(
+                    skippable_ancestor=frame.job_id,
+                    bridge_job=bridge_path.bridge_id,
+                    consumer_job=consumer_id,
+                    path=frame.path + bridge_path.path_to_consumer[1:],
+                )
+            )
+        for dep in cur.needs:
+            queue.append(_WalkFrame(dep, (dep, *frame.path)))
+    return chains
+
+
+def evaluate_transitive_skip_chains(
+    nodes: tuple[WorkflowJobNode, ...],
+    consumer_id: str,
+    *,
+    overrides_implicit_success: bool | None = None,
+) -> tuple[TransitiveSkipChain, ...]:
+    """Pure DAG decision function for GEN-043e: return minimal `A -> ... -> B -> ... -> C`
+    chains where conditional ancestor `A` is bridged by `B` (`always()`/`!cancelled()`/`failure()`)
+    while downstream `consumer_id` (`C`) falls back to GitHub Actions implicit `success()`."""
+
+    by_id = {node.job_id: node for node in nodes}
+    consumer = by_id.get(consumer_id)
+    if consumer is None or consumer.is_disabled or not consumer.needs:
+        return ()
+    effective_override = (
+        consumer.overrides_implicit_success if overrides_implicit_success is None else overrides_implicit_success
+    )
+    if effective_override:
+        return ()
+
+    bridge_paths = _find_bridge_paths(by_id, consumer)
+    if not bridge_paths:
+        return ()
+
+    best_by_ancestor: dict[str, TransitiveSkipChain] = {}
+    for bridge_path in bridge_paths:
+        for chain in _find_conditional_chains_for_bridge(by_id, bridge_path, consumer_id):
+            prev = best_by_ancestor.get(chain.skippable_ancestor)
+            if prev is None or (len(chain.path), chain.path) < (len(prev.path), prev.path):
+                best_by_ancestor[chain.skippable_ancestor] = chain
+
+    return tuple(
+        sorted(
+            best_by_ancestor.values(),
+            key=lambda c: (len(c.path), c.skippable_ancestor, c.bridge_job, c.path),
+        )
     )
 
 
 def evaluate_transitive_skip_ancestors(
     nodes: tuple[WorkflowJobNode, ...],
     consumer_id: str,
-    consumed_gates: frozenset[str],
+    consumed_gates: frozenset[str] = frozenset(),
     *,
-    has_always: bool,
+    has_always: bool = False,
 ) -> tuple[str, ...]:
-    """Pure DAG decision function for GEN-043e: return sorted conditional
-    transitive ancestors that can cause GitHub Actions implicit `success()` to
-    skip `consumer_id` even when its Stage-1 gate emits `'true'`."""
+    """Pure DAG helper for GEN-043e: return sorted conditional transitive
+    ancestors reachable through a status-bridged dependency."""
 
-    if has_always or not consumed_gates:
+    del consumed_gates
+    if has_always:
         return ()
-    by_id = {node.job_id: node for node in nodes}
-    consumer = by_id.get(consumer_id)
-    if consumer is None:
-        return ()
-
-    seed_ancestors: list[str] = []
-    for dep in consumer.needs:
-        dep_node = by_id.get(dep)
-        if dep_node is None:
-            continue
-        if dep in consumed_gates or dep_node.overrides_implicit_success:
-            seed_ancestors.extend(dep_node.needs)
-
-    visited: set[str] = set()
-    conditional: set[str] = set()
-    stack = list(seed_ancestors)
-    while stack:
-        cur = stack.pop()
-        if cur in visited or cur == consumer_id:
-            continue
-        visited.add(cur)
-        node = by_id.get(cur)
-        if node is None:
-            continue
-        if node.has_conditional_if:
-            conditional.add(cur)
-        stack.extend(node.needs)
-
-    return tuple(sorted(conditional))
+    chains = evaluate_transitive_skip_chains(nodes, consumer_id)
+    return tuple(sorted({chain.skippable_ancestor for chain in chains}))
 
 
 def _allowed(raw: str) -> bool:
@@ -761,32 +893,71 @@ def _check_clause_d(wf_path: str, dup_sites: list[_DupSite]) -> list[Hit]:
     return hits
 
 
+def _classify_transitive_skip_kind(cond: YamlValue, metrics: ExprMetrics | None) -> TransitiveSkipKind:
+    if cond is None:
+        return TransitiveSkipKind.OMITTED_IF
+    if metrics is not None and metrics.consumed_need_outputs:
+        return TransitiveSkipKind.STAGE2_OUTPUT_CONSUMER
+    return TransitiveSkipKind.CONDITIONAL_IMPLICIT_SUCCESS
+
+
+def _transitive_skip_fix(kind: TransitiveSkipKind, needs: tuple[str, ...]) -> str:
+    if kind is TransitiveSkipKind.STAGE2_OUTPUT_CONSUMER:
+        return _FIX_TRANSITIVE_SKIP
+    if kind is TransitiveSkipKind.OMITTED_IF:
+        if len(needs) == 1:
+            return (
+                f"add an explicit status-check `if:` such as "
+                f"`if: ${{{{ !cancelled() && needs.{needs[0]}.result == 'success' }}}}` "
+                f"(or `{_CANONICAL_STAGE2_FORM}`, or add a same-line `# ci-lint: allow {RULE} <reason>`)"
+            )
+        return (
+            f"add an explicit status-check `if:` (such as `{_CANONICAL_STAGE2_FORM}`, or `!cancelled()` "
+            f"checking every direct `needs.<job>.result`, or add a same-line `# ci-lint: allow {RULE} <reason>`)"
+        )
+    return (
+        f"guard `if:` with `!cancelled()` (e.g. `!cancelled() && ...`) or use the canonical "
+        f"transitive-skip-safe Stage-2 form `{_CANONICAL_STAGE2_FORM}` "
+        f"(or add a same-line `# ci-lint: allow {RULE} <reason>`)"
+    )
+
+
 def _check_clause_e(
     wf_path: str,
     job_id: str,
+    job: dict[str, YamlValue],
     loc: _JobLoc,
-    metrics: ExprMetrics,
+    metrics: ExprMetrics | None,
     nodes: tuple[WorkflowJobNode, ...],
 ) -> list[Hit]:
-    conditional = evaluate_transitive_skip_ancestors(
+    chains = evaluate_transitive_skip_chains(
         nodes,
         job_id,
-        metrics.consumed_need_outputs,
-        has_always=metrics.has_always,
+        overrides_implicit_success=metrics.overrides_implicit_success if metrics is not None else False,
     )
-    if not conditional:
+    if not chains:
         return []
-    preview = ", ".join(conditional[:4]) + (f", ... (+{len(conditional) - 4} more)" if len(conditional) > 4 else "")
-    gates = ", ".join(sorted(metrics.consumed_need_outputs))
-    msg = (
-        f"{GateClause.TRANSITIVE_SKIP.value} (transitive-skip-consumer): Stage-2 job '{job_id}' consumes "
-        f"`needs.<{gates}>.outputs.*` without `always()`, while conditional transitive ancestor(s) "
-        f"[{preview}] can be skipped and cause GitHub Actions implicit `success()` to skip '{job_id}'"
+    preview = ", ".join(c.format_chain() for c in chains[:4]) + (
+        f", ... (+{len(chains) - 4} more)" if len(chains) > 4 else ""
     )
+    kind = _classify_transitive_skip_kind(job.get("if"), metrics)
+    if kind is TransitiveSkipKind.OMITTED_IF:
+        lead = f"job '{job_id}' has no `if:` (uses GitHub Actions implicit `success()`)"
+    elif kind is TransitiveSkipKind.STAGE2_OUTPUT_CONSUMER and metrics is not None:
+        gates = ", ".join(sorted(metrics.consumed_need_outputs))
+        lead = f"Stage-2 job '{job_id}' consumes `needs.<{gates}>.outputs.*` without `always()`/`!cancelled()`"
+    else:
+        lead = f"job '{job_id}' `if:` omits `always()`/`!cancelled()` (falls back to implicit `success()`)"
+    msg = (
+        f"{GateClause.TRANSITIVE_SKIP.value} (transitive-skip-consumer): {lead}, while bridged chain(s) "
+        f"[{preview}] include a conditional ancestor that can be skipped and poison GitHub Actions "
+        f"implicit `success()` even after the bridge succeeds"
+    )
+    fix = _transitive_skip_fix(kind, tuple(_needs_list(job)))
     return [
         Hit(
             kind=f"{GateClause.TRANSITIVE_SKIP.value}:{job_id}",
-            finding=Finding(RULE, msg, _FIX_TRANSITIVE_SKIP, path=wf_path, line=loc.if_line or loc.header_line),
+            finding=Finding(RULE, msg, fix, path=wf_path, line=loc.if_line or loc.header_line),
         )
     ]
 
@@ -800,17 +971,18 @@ def _scan_workflow_doc(wf_path: str, doc: YamlValue, text: str) -> list[Hit]:
 
     for job_id, job in all_jobs.items():
         hits.extend(_check_clause_a_outputs(wf_path, lines, job_id, job))
-        cond = job.get("if")
-        if not isinstance(cond, str):
-            continue
         loc = _job_loc(lines, job_id)
         if _allowed(loc.header_raw) or _allowed(loc.if_raw):
+            continue
+        cond = job.get("if")
+        if not isinstance(cond, str):
+            hits.extend(_check_clause_e(wf_path, job_id, job, loc, None, dag_nodes))
             continue
         metrics = analyze_expression(cond)
         hits.extend(_check_clause_a_if(wf_path, job_id, loc, metrics))
         hits.extend(_check_clause_b(wf_path, job_id, job, loc, metrics))
         hits.extend(_check_clause_c(wf_path, job_id, job, loc, metrics))
-        hits.extend(_check_clause_e(wf_path, job_id, loc, metrics, dag_nodes))
+        hits.extend(_check_clause_e(wf_path, job_id, job, loc, metrics, dag_nodes))
         if metrics.bool_ops >= MIN_DUP_BOOL_OPS and not metrics.is_canonical_stage2_consumer:
             dup_candidates.append(_DupSite(job_id, loc.if_line or loc.header_line, metrics.normalized))
 

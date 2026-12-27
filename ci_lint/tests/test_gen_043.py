@@ -15,10 +15,12 @@ from ci_lint.precheck import YAML_DEPENDENT_RULES
 from ci_lint.proc import run_captured
 from ci_lint.rules.workflow_gates import (
     RULE,
+    TransitiveSkipChain,
     WorkflowJobNode,
     analyze_expression,
     check_gen_043,
     evaluate_transitive_skip_ancestors,
+    evaluate_transitive_skip_chains,
     extract_expressions,
 )
 from ci_lint.tests.helpers import requires_yaml_tooling
@@ -577,6 +579,256 @@ class ClauseAExemptionAndClauseETests(_Repo):
             (),
             evaluate_transitive_skip_ancestors(nodes, "consumer", frozenset({"gate"}), has_always=True),
         )
+        self.assertEqual(
+            (
+                TransitiveSkipChain(
+                    skippable_ancestor="opt_build",
+                    bridge_job="gate",
+                    consumer_job="consumer",
+                    path=("opt_build", "gate", "consumer"),
+                ),
+            ),
+            evaluate_transitive_skip_chains(nodes, "consumer"),
+        )
+
+    def test_clause_e_red_flags_omitted_if_and_output_consumer_behind_not_cancelled_bridge(self) -> None:
+        """Exact repro of forge-ci/soldr#5522 (runs 52031901565 & 52032288378):
+        owner-attestation (pull_request) -> ci-mode (!cancelled()) -> python-tests (no if:)
+        and lint-pool (if: needs.ci-mode.outputs.run_lint == 'true')."""
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request]\njobs:\n"
+            "  owner-attestation:\n"
+            "    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo attest}]\n"
+            "  ci-mode:\n"
+            "    needs: owner-attestation\n"
+            "    if: ${{ !cancelled() && needs.owner-attestation.result != 'failure' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo mode}]\n"
+            "  python-tests:\n"
+            "    needs: [ci-mode]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo pytest}]\n"
+            "  lint-pool:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ needs.ci-mode.outputs.run_lint == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo lint-pool}]\n"
+            "  non-output-implicit:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ needs.ci-mode.result == 'success' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo implicit}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(3, len(found), found)
+        by_msg = {f.message: f for f in found}
+        self.assertTrue(
+            any(
+                "GEN-043e" in m
+                and "'python-tests'" in m
+                and "owner-attestation -> ci-mode -> python-tests" in m
+                and f.line == 13
+                for m, f in by_msg.items()
+            ),
+            found,
+        )
+        self.assertTrue(
+            any(
+                "GEN-043e" in m and "'lint-pool'" in m and "owner-attestation -> ci-mode -> lint-pool" in m
+                for m in by_msg
+            ),
+            found,
+        )
+        self.assertTrue(
+            any(
+                "GEN-043e" in m
+                and "'non-output-implicit'" in m
+                and "owner-attestation -> ci-mode -> non-output-implicit" in m
+                for m in by_msg
+            ),
+            found,
+        )
+
+    def test_clause_e_green_allows_not_cancelled_and_always_downstream_consumers(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request]\njobs:\n"
+            "  owner-attestation:\n"
+            "    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo attest}]\n"
+            "  ci-mode:\n"
+            "    needs: owner-attestation\n"
+            "    if: ${{ !cancelled() && needs.owner-attestation.result != 'failure' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo mode}]\n"
+            "  python-tests:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ !cancelled() && needs.ci-mode.result == 'success' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo pytest}]\n"
+            "  lint-pool:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ always() && !cancelled() && needs.ci-mode.outputs.run_lint == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo lint-pool}]\n"
+            "  build-linux:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ !cancelled() && needs.ci-mode.outputs.run_build == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo build}]\n"
+            "  disabled-job:\n"
+            "    needs: [ci-mode]\n"
+            "    if: false\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo off}]\n"
+            f"  allowed-no-if:  # {ALLOW} intentional PR-only follow-up\n"
+            "    needs: [ci-mode]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo ok}]\n",
+        )
+        self.assertEqual([], self.findings())
+
+    def test_clause_e_no_false_positive_on_normal_unbridged_cascade_and_mutually_exclusive_branches(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request]\njobs:\n"
+            "  pr-only:\n"
+            "    if: ${{ github.event_name == 'pull_request' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo pr}]\n"
+            "  after-pr:\n"
+            "    needs: [pr-only]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo cascade}]\n"
+            "  after-after-pr:\n"
+            "    needs: [after-pr]\n"
+            "    if: ${{ needs.after-pr.outputs.ok == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo deeper}]\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo plan}]\n"
+            "  branch-a:\n"
+            "    needs: [plan]\n"
+            "    if: ${{ needs.plan.outputs.branch == 'a' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo a}]\n"
+            "  after-a:\n"
+            "    needs: [branch-a]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo after-a}]\n"
+            "  branch-b:\n"
+            "    needs: [plan]\n"
+            "    if: ${{ needs.plan.outputs.branch == 'b' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo b}]\n"
+            "  after-b:\n"
+            "    needs: [branch-b]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo after-b}]\n",
+        )
+        self.assertEqual([], self.findings())
+
+    def test_clause_e_catches_multihop_chain_and_ignores_status_names_in_string_literals(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request]\njobs:\n"
+            "  attest:\n"
+            "    if: ${{ github.event_name == 'pull_request' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo a}]\n"
+            "  mode:\n"
+            "    needs: [attest]\n"
+            "    if: ${{ !cancelled() }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo b}]\n"
+            "  mid:\n"
+            "    needs: [mode]\n"
+            "    if: ${{ !cancelled() && needs.mode.result == 'success' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo c}]\n"
+            "  leaf:\n"
+            "    needs: [mid]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo d}]\n"
+            "  literal-spoof:\n"
+            "    needs: [mode]\n"
+            "    if: ${{ needs.mode.outputs.label == 'always()' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo spoof}]\n",
+        )
+        found = self.findings()
+        self.assertEqual(2, len(found), found)
+        self.assertTrue(
+            any(
+                "GEN-043e" in f.message and "'leaf'" in f.message and "attest -> mode -> mid -> leaf" in f.message
+                for f in found
+            ),
+            found,
+        )
+        self.assertTrue(
+            any("GEN-043e" in f.message and "'literal-spoof'" in f.message for f in found),
+            found,
+        )
+
+    def test_clause_e_violation_under_git_ratchet_when_newly_introduced(self) -> None:
+        """Introducing a bridged transitive-skip bug into a clean git repo yields Status.VIOLATION."""
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+
+        def git(*args: str) -> str:
+            done = run_captured(["git", *identity, "-c", "core.hooksPath=/dev/null", *args], cwd=self.root)
+            self.assertTrue(done.ok, done.stderr)
+            return done.stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request]\njobs:\n"
+            "  ci-mode:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo mode}]\n"
+            "  python-tests:\n"
+            "    needs: [ci-mode]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo pytest}]\n",
+        )
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        base_sha = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", base_sha)
+        git("checkout", "-q", "-b", "topic")
+
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request]\njobs:\n"
+            "  owner-attestation:\n"
+            "    if: ${{ github.event_name == 'pull_request' && github.event.action != 'closed' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo attest}]\n"
+            "  ci-mode:\n"
+            "    needs: owner-attestation\n"
+            "    if: ${{ !cancelled() && needs.owner-attestation.result != 'failure' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo mode}]\n"
+            "  python-tests:\n"
+            "    needs: [ci-mode]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo pytest}]\n"
+            "  lint-pool:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ needs.ci-mode.outputs.run_lint == 'true' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo lint-pool}]\n",
+        )
+        found = check_gen_043(self.root, env={})
+        violations = [f for f in found if f.status == Status.VIOLATION]
+        self.assertEqual(2, len(violations), found)
+        self.assertTrue(all("GEN-043e" in f.message for f in violations), violations)
+        self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
 
 
 class WiringAndLiveSmokeTests(unittest.TestCase):
