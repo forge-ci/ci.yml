@@ -42,6 +42,7 @@ from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.finding import Finding, Status
 from ci_lint.gate_python_surfaces import python_surfaces
+from ci_lint.proof_v3 import BaseAnchor, ExternalPrReceipt, resolve_proofs
 from ci_lint.toml_cursor import Cursor, TomlValue
 
 if TYPE_CHECKING:
@@ -145,6 +146,8 @@ class TrustInput:
     labels: tuple[str, ...]
     title_tags: tuple[str, ...] = ()
     author_login: str | None = None
+    external_receipts: tuple[ExternalPrReceipt, ...] = ()
+    base_anchor: BaseAnchor | None = None
 
 
 @dataclass(frozen=True)
@@ -244,7 +247,7 @@ def standalone_trust(definition: Definition) -> TrustConfig:
 
     return TrustConfig(
         mode="enforce",
-        skip=tuple(entry.job for entry in definition.jobs),
+        skip=definition.all_skip_jobs(),
         covered_by=(),
         surfaces=STANDALONE_SURFACES,
         full_labels=STANDALONE_FULL_LABELS,
@@ -255,7 +258,7 @@ def standalone_trust(definition: Definition) -> TrustConfig:
 def standalone_trust_surfaces(repo: Path, rev: str, definition: Definition) -> tuple[str, ...]:
     """Trust surfaces for a standalone ci-attestations.yml declaration."""
 
-    workflows = tuple(sorted({entry.job.split(":", 1)[0] for entry in definition.jobs}))
+    workflows = tuple(sorted({job.split(":", 1)[0] for job in definition.all_skip_jobs()}))
     auto = automatic_surfaces(repo, rev, definition.source, (), (), workflows)
     return tuple(dict.fromkeys((*STANDALONE_SURFACES, *auto)))
 
@@ -275,6 +278,9 @@ class _HeadProof:
     detail: str
     valid_gates: tuple[str, ...] = ()
     via_ci_attestation: bool = False
+    valid_proof_jobs: tuple[str, ...] = ()
+    via_ci_proof_v3: bool = False
+    via_external_oidc: bool = False
 
 
 def _resolve_base_trust(repo: Path, base_sha: str) -> _BaseTrust | None:
@@ -290,7 +296,7 @@ def _resolve_base_trust(repo: Path, base_sha: str) -> _BaseTrust | None:
         if base.trust.mode == "never":
             return None
         return _BaseTrust(base=base, trust=base.trust, definition=definition, standalone=False)
-    if definition is not None and definition.jobs:
+    if definition is not None and definition.all_skip_jobs():
         return _BaseTrust(base=base, trust=standalone_trust(definition), definition=definition, standalone=True)
     return None
 
@@ -326,7 +332,63 @@ def _missing_local_gate_lanes(repo: Path, head_sha: str, base: GateConfig) -> tu
     )
 
 
-def _check_head_proof(repo: Path, head_sha: str, resolved: _BaseTrust) -> _HeadProof:
+def _check_v3_dag_proof(
+    repo: Path,
+    head_sha: str,
+    resolved: _BaseTrust,
+    *,
+    base_sha: str | None,
+    allow_stamp: bool,
+    expected_scope: str | None,
+    external_receipts: tuple[ExternalPrReceipt, ...],
+    base_anchor: BaseAnchor | None,
+    surfaces: tuple[str, ...],
+    waive_non_owner_surfaces: bool,
+) -> _HeadProof | None:
+    definition = resolved.definition
+    if definition is None or definition.proof_policy is None or base_sha is None:
+        return None
+    dag = resolve_proofs(
+        repo,
+        base_sha,
+        head_sha,
+        definition.proof_policy,
+        legacy_definition=definition,
+        allow_stamp=allow_stamp,
+        expected_scope=expected_scope,
+        base_anchor=base_anchor,
+        external_receipts=external_receipts,
+        trust_surfaces=surfaces,
+        waive_non_owner_surfaces=waive_non_owner_surfaces,
+    )
+    if dag.rejected_reason is not None or dag.malformed:
+        why = dag.rejected_detail or "; ".join(dag.malformed)
+        return _HeadProof(False, "head-not-attested", f"{head_sha[:12]} failed Ci-Proof v3 DAG check: {why}")
+    if dag.satisfied_jobs:
+        return _HeadProof(
+            True,
+            "attested",
+            "",
+            valid_proof_jobs=dag.satisfied_jobs,
+            via_ci_proof_v3=True,
+            via_external_oidc=not allow_stamp,
+        )
+    return None
+
+
+def _check_head_proof(
+    repo: Path,
+    head_sha: str,
+    resolved: _BaseTrust,
+    *,
+    base_sha: str | None = None,
+    allow_stamp: bool = True,
+    expected_scope: str | None = None,
+    external_receipts: tuple[ExternalPrReceipt, ...] = (),
+    base_anchor: BaseAnchor | None = None,
+    surfaces: tuple[str, ...] = (),
+    waive_non_owner_surfaces: bool = False,
+) -> _HeadProof:
     from ci_lint.local_gate import check_commit, tampered_attestation_problems  # noqa: PLC0415
 
     tampered = tampered_attestation_problems(repo, head_sha)
@@ -335,26 +397,52 @@ def _check_head_proof(repo: Path, head_sha: str, resolved: _BaseTrust) -> _HeadP
         return _HeadProof(
             False, "head-not-attested", f"{head_sha[:12]} has tampered or malformed Ci-Attestation trailer(s): {detail}"
         )
-    state = check_commit(repo, head_sha)
-    if state.state == "attested":
-        if resolved.base is not None and resolved.base.lanes:
-            missing = _missing_local_gate_lanes(repo, head_sha, resolved.base)
-            if missing:
-                valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
-                if valid_gates:
-                    return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
-                return _HeadProof(
-                    False, "lanes-missing", f"the trailer lacks base-declared lane(s) {', '.join(missing)}"
-                )
-        return _HeadProof(True, "attested", "")
-    # `attested-parent` (GitHub's "Update branch" merge) is fine for GATE-003
-    # but not here: its tree includes base changes the local gate never saw.
-    # Pure `Ci-Attestation:` trailers (from `prooft --push`) bind directly to
-    # `head_sha`'s exact tree and parents, so they satisfy head attestation
-    # without requiring a `Local-Gate: v1` trailer.
-    valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
-    if valid_gates:
-        return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
+    if allow_stamp:
+        state = check_commit(repo, head_sha)
+        if state.state == "attested":
+            if resolved.base is not None and resolved.base.lanes:
+                missing = _missing_local_gate_lanes(repo, head_sha, resolved.base)
+                if missing:
+                    valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
+                    if valid_gates:
+                        return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
+                    v3 = _check_v3_dag_proof(
+                        repo,
+                        head_sha,
+                        resolved,
+                        base_sha=base_sha,
+                        allow_stamp=True,
+                        expected_scope=expected_scope,
+                        external_receipts=external_receipts,
+                        base_anchor=base_anchor,
+                        surfaces=surfaces,
+                        waive_non_owner_surfaces=waive_non_owner_surfaces,
+                    )
+                    if v3 is not None:
+                        return v3
+                    return _HeadProof(
+                        False, "lanes-missing", f"the trailer lacks base-declared lane(s) {', '.join(missing)}"
+                    )
+            return _HeadProof(True, "attested", "")
+        valid_gates = _valid_ci_gates(repo, head_sha, resolved.definition, resolved.base)
+        if valid_gates:
+            return _HeadProof(True, "attested", "", valid_gates=valid_gates, via_ci_attestation=True)
+    else:
+        state = check_commit(repo, head_sha)
+    v3 = _check_v3_dag_proof(
+        repo,
+        head_sha,
+        resolved,
+        base_sha=base_sha,
+        allow_stamp=allow_stamp,
+        expected_scope=expected_scope,
+        external_receipts=external_receipts,
+        base_anchor=base_anchor,
+        surfaces=surfaces,
+        waive_non_owner_surfaces=waive_non_owner_surfaces,
+    )
+    if v3 is not None:
+        return v3
     return _HeadProof(False, "head-not-attested", f"{head_sha[:12]} is {state.state}: {state.detail}")
 
 
@@ -431,22 +519,48 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
     hit = sorted(set((*inp.labels, *inp.title_tags)) & set(trust.full_labels))
     if hit:
         return _no("full-label", f"selection {hit[0]!r} forces the full remote run")
-    if inp.head_repo and inp.base_repo and inp.head_repo != inp.base_repo:
+    is_fork = bool(inp.head_repo and inp.base_repo and inp.head_repo != inp.base_repo)
+    untrusted_author = (inp.author_association or "") not in TRUSTED_ASSOCIATIONS
+    allow_stamp = not is_fork and not untrusted_author
+    has_external_path = bool(
+        inp.external_receipts and resolved.definition is not None and resolved.definition.proof_policy is not None
+    )
+    if is_fork and not has_external_path:
         return _no("fork", f"head repository {inp.head_repo} is a fork of {inp.base_repo}")
-    if (inp.author_association or "") not in TRUSTED_ASSOCIATIONS:
+    if untrusted_author and not has_external_path:
         return _no(
             "author-not-trusted", f"author association {inp.author_association or 'unknown'!r} has no write access"
         )
-    proof = _check_head_proof(repo, inp.head_sha, resolved)
-    if not proof.ok:
-        return _no(proof.reason, proof.detail)
     surfaces = _surfaces_for(repo, inp.base_sha, resolved)
     try:
         changed = [p for p in _git(repo, "diff", "--name-only", merge_base, inp.head_sha).splitlines() if p]
     except GitError as exc:
         return _no("base-unavailable", f"cannot diff the PR: {exc}")
     hits = _surface_hits(changed, surfaces)
-    by_owner = bool(hits) and (inp.author_login or "").casefold() in trusted_owners(repo, inp.base_sha)
+    by_owner = allow_stamp and bool(hits) and (inp.author_login or "").casefold() in trusted_owners(repo, inp.base_sha)
+    proof = _check_head_proof(
+        repo,
+        inp.head_sha,
+        resolved,
+        base_sha=inp.base_sha,
+        allow_stamp=allow_stamp,
+        expected_scope=inp.base_repo,
+        external_receipts=inp.external_receipts,
+        base_anchor=inp.base_anchor,
+        surfaces=surfaces,
+        waive_non_owner_surfaces=by_owner,
+    )
+    if not proof.ok:
+        if not allow_stamp and "tampered" not in proof.detail and "evil merge" not in proof.detail:
+            if is_fork:
+                return _no(
+                    "fork", f"head repository {inp.head_repo} is a fork of {inp.base_repo} (no valid OIDC receipt)"
+                )
+            return _no(
+                "author-not-trusted",
+                f"author association {inp.author_association or 'unknown'!r} has no write access (no valid OIDC receipt)",
+            )
+        return _no(proof.reason, proof.detail)
     blocking = next((hit for hit in hits if not by_owner or hit.path in OWNER_FIXED_SURFACES), None)
     if blocking is not None:
         return _no(
@@ -457,7 +571,10 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         return _no(
             "audit-sample", f"1-in-{trust.audit_rate} audit: this head runs remotely to measure attestation honesty"
         )
-    if proof.via_ci_attestation:
+    if proof.via_ci_proof_v3:
+        origin = "external PR OIDC receipt" if proof.via_external_oidc else "Ci-Proof v3"
+        suffix = f"; {origin} jobs {', '.join(proof.valid_proof_jobs)}"
+    elif proof.via_ci_attestation:
         suffix = f"; Ci-Attestation gates {', '.join(proof.valid_gates)}"
     elif resolved.base is not None and resolved.base.lanes:
         suffix = f"; lanes {', '.join(lane.id for lane in resolved.base.lanes)}"

@@ -36,7 +36,7 @@ from ci_lint.gate_bare_tools import check_no_bare_rust
 from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes
 from ci_lint.gate_publish import publish
 from ci_lint.gate_push_prooft import check_push_prooft
-from ci_lint.gate_trust import TrustDecision, TrustInput
+from ci_lint.gate_trust import TRUSTED_ASSOCIATIONS, TrustDecision, TrustInput
 from ci_lint.gate_trust import decide as decide_trust
 from ci_lint.github_api import GitHubApiError, default_fetch, default_fetch_status
 from ci_lint.hosted_attestations import job_decisions as _job_decisions
@@ -318,29 +318,47 @@ def _base_gate_broken(repo: Path, base_sha: str | None) -> bool:
 def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definition) -> VerifyOutcome:
     assert inp.base_sha is not None
     ages = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
-    commit = verify_attestations(repo, inp.head_sha, definition, max_age_hours=ages)
+    is_fork = bool(inp.head_repo and inp.base_repo and inp.head_repo != inp.base_repo)
+    allow_stamp = not is_fork and (inp.author_association or "") in TRUSTED_ASSOCIATIONS
+    commit = verify_attestations(
+        repo,
+        inp.head_sha,
+        definition,
+        max_age_hours=ages,
+        base_sha=inp.base_sha,
+        allow_stamp=allow_stamp,
+        expected_scope=inp.base_repo,
+        base_anchor=inp.base_anchor,
+        external_receipts=inp.external_receipts,
+    )
     if commit.malformed:
         return VerifyOutcome(
             1, False, "tampered", f"[GATE-003] {inp.head_sha[:12]} rejected: {'; '.join(commit.malformed)}"
         )
     valid_gates = commit.valid
-    if valid_gates:
-        if inp.head_repo and inp.head_repo == inp.base_repo:
+    if valid_gates or commit.satisfied_proof_jobs:
+        if valid_gates and inp.head_repo and inp.head_repo == inp.base_repo:
             notice = _python_push_notice(repo, inp.base_sha, inp.head_sha)
-            if notice is not None:
+            if notice is not None and not commit.satisfied_proof_jobs:
                 return VerifyOutcome(0, False, "python-lint-unattested", notice)
+        proved = ", ".join(valid_gates) if valid_gates else ", ".join(commit.satisfied_proof_jobs)
+        label = "Ci-Attestation" if valid_gates else "Ci-Proof v3"
         return VerifyOutcome(
             0,
             True,
             "attested",
-            f"[GATE-003] {inp.head_sha[:12]} attested: Ci-Attestation valid for {', '.join(valid_gates)}",
+            f"[GATE-003] {inp.head_sha[:12]} attested: {label} valid for {proved}",
         )
-    state = commit.errors[0].state if commit.errors else "missing"
+    state = (
+        commit.errors[0].state
+        if commit.errors
+        else (commit.proof_errors[0].state.value if commit.proof_errors else "missing")
+    )
     return VerifyOutcome(
         0,
         False,
         state,
-        f"[GATE-003] {inp.head_sha[:12]} not attested ({state}): no valid Ci-Attestation trailer; CI will run the checks",
+        f"[GATE-003] {inp.head_sha[:12]} not attested ({state}): no valid Ci-Attestation or Ci-Proof trailer; CI will run the checks",
     )
 
 

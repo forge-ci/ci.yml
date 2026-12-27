@@ -1192,12 +1192,14 @@ class PushCheck:
 
 
 def tampered_attestation_problems(repo: Path, sha: str) -> tuple[str, ...]:
-    """Return problems for any unreadable record or bad-stamp Ci-Attestation on `sha`.
+    """Return problems for any unreadable record or bad-stamp Ci-Attestation / Ci-Proof on `sha`.
 
     Missing client attestations are allowed (client attestation is optional),
     but tamper-evidence stays fail-closed when a record is present and
-    unreadable or its stamp does not match (ci.yml#597, ci.yml#701).
+    unreadable or its stamp does not match (ci.yml#597, ci.yml#701, soldr#5579).
     """
+
+    from ci_lint.proof_v3 import tampered_proof_problems  # noqa: PLC0415
 
     try:
         message = _git(repo, "log", "-1", "--format=%B", sha)
@@ -1207,6 +1209,9 @@ def tampered_attestation_problems(repo: Path, sha: str) -> tuple[str, ...]:
     for item in parse_attestation_trailers(message):
         if item.attestation is not None and item.attestation.compute_stamp() != item.attestation.stamp:
             problems.append(f"{item.attestation.gate}: bad-stamp: stamp does not match the record")
+    for err in tampered_proof_problems(repo, sha):
+        if err not in problems:
+            problems.append(err)
     return tuple(problems)
 
 

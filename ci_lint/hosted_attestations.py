@@ -8,10 +8,11 @@ from ci_lint.attestations import Definition, JobDecision, LaneMaxAge, decide_job
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.cargo_messages import JsonValue
-from ci_lint.gate_trust import TrustInput, decide
+from ci_lint.gate_trust import TRUSTED_ASSOCIATIONS, TrustInput, decide
 from ci_lint.github_api import FetchStatusFn
 from ci_lint.local_gate import VERIFY_TOKEN, load_gate_config_at
 from ci_lint.merge_queue_trust import decide_merge_group, merge_group_event
+from ci_lint.proof_v3 import BaseAnchor, ExternalPrReceipt
 from ci_lint.rules.contract import extract_bracket_tokens
 from ci_lint.runtime.gate import QueueReuse
 from ci_lint.workflow_replay_maintenance import non_attestable_jobs
@@ -40,20 +41,20 @@ def _resolve_skip_policy(repo: Path, base_sha: str) -> _BaseSkipPolicy | None:
         )
         return _BaseSkipPolicy(definition=definition, skip_jobs=base.trust.skip, lane_ages=ages)
     loaded = load_attestation_definition(repo, rev=base_sha, lanes=None)
-    if loaded is None or loaded.definition is None or loaded.findings or not loaded.definition.jobs:
+    if loaded is None or loaded.definition is None or loaded.findings or not loaded.definition.all_skip_jobs():
         return None
     definition = loaded.definition
     return _BaseSkipPolicy(
         definition=definition,
-        skip_jobs=tuple(entry.job for entry in definition.jobs),
+        skip_jobs=definition.all_skip_jobs(),
         lane_ages=definition.lane_max_ages,
     )
 
 
 def job_decisions(repo: Path, inp: TrustInput, head_trusted: bool) -> tuple[JobDecision, ...]:
     """GATE-010: per skippable job (from [gate.trust].skip or standalone
-    ci-attestations.yml jobs), from the BASE commit's declarations and the
-    head's Ci-Attestation trailers."""
+    ci-attestations.yml jobs/surfaces), from the BASE commit's declarations and
+    the head's Ci-Attestation / Ci-Proof v3 records."""
 
     if not inp.base_sha:
         return ()
@@ -63,8 +64,20 @@ def job_decisions(repo: Path, inp: TrustInput, head_trusted: bool) -> tuple[JobD
     if definition_problems(repo, inp.base_sha):
         return tuple(JobDecision(job, False, "ci-attestations.yml on the base is invalid") for job in policy.skip_jobs)
     ages = {entry.lane: entry.max_age_hours for entry in policy.lane_ages}
+    is_fork = bool(inp.head_repo and inp.base_repo and inp.head_repo != inp.base_repo)
+    allow_stamp = not is_fork and (inp.author_association or "") in TRUSTED_ASSOCIATIONS
     commit = (
-        verify_attestations(repo, inp.head_sha, policy.definition, max_age_hours=ages)
+        verify_attestations(
+            repo,
+            inp.head_sha,
+            policy.definition,
+            max_age_hours=ages,
+            base_sha=inp.base_sha,
+            allow_stamp=allow_stamp,
+            expected_scope=inp.base_repo,
+            base_anchor=inp.base_anchor,
+            external_receipts=inp.external_receipts,
+        )
         if policy.definition is not None
         else None
     )
@@ -114,7 +127,7 @@ def _standalone_verify_job(repo: Path, workflow: str, base_sha: str) -> str | No
     loaded = load_attestation_definition(repo, rev=base_sha, lanes=None)
     if loaded is None or loaded.definition is None or loaded.findings:
         return None
-    if not any(entry.job.startswith(workflow + ":") for entry in loaded.definition.jobs):
+    if not any(job.startswith(workflow + ":") for job in loaded.definition.all_skip_jobs()):
         return None
     try:
         workflows = load_workflows_at(repo, base_sha)
@@ -162,6 +175,8 @@ def verified_jobs(
     event: str,
     needs: dict[str, JsonValue],
     local_replay: bool = False,
+    external_receipts: tuple[ExternalPrReceipt, ...] = (),
+    base_anchor: BaseAnchor | None = None,
 ) -> tuple[JobDecision, ...]:
     """Re-decide the actual head; verifier outputs alone never authorize a skip."""
     if local_replay or event != "pull_request" or re.fullmatch(r"[A-Za-z0-9_.-]+\.ya?ml", workflow) is None:
@@ -171,7 +186,11 @@ def verified_jobs(
     sha = head.get("sha") if isinstance(head, dict) else None
     if not isinstance(sha, str):
         return ()
-    inp = trust_input(payload, event, sha)
+    inp = replace(
+        trust_input(payload, event, sha),
+        external_receipts=external_receipts,
+        base_anchor=base_anchor,
+    )
     if not inp.base_sha:
         return ()
     outputs = _verifier_outputs(repo, workflow, inp.base_sha, needs)
@@ -198,6 +217,8 @@ def verified_merge_group_jobs(
     token: str,
     repo_slug: str | None = None,
     local_replay: bool = False,
+    external_receipts: tuple[ExternalPrReceipt, ...] = (),
+    base_anchor: BaseAnchor | None = None,
 ) -> QueueReuse | None:
     """#419 clause 5: re-derive the merge-queue trust decision in the aggregator.
 
@@ -218,7 +239,15 @@ def verified_merge_group_jobs(
         return QueueReuse(())
     if fetch is None or not token:
         return QueueReuse((), unverifiable="no GITHUB_TOKEN to re-read the queue entry")
-    group = decide_merge_group(repo, event, group_event, fetch=fetch, token=token)
+    group = decide_merge_group(
+        repo,
+        event,
+        group_event,
+        fetch=fetch,
+        token=token,
+        external_receipts=external_receipts,
+        base_anchor=base_anchor,
+    )
     if group.decision.reason == "queue-unreadable":
         return QueueReuse((), pr=group.pr, unverifiable=group.decision.detail)
     if not group.decision.trusted or group.pr_input is None:

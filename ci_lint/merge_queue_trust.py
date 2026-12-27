@@ -53,6 +53,7 @@ from urllib.parse import quote
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.gate_trust import TrustDecision, TrustInput, decide
 from ci_lint.github_api import FetchStatusFn, GitHubApiError
+from ci_lint.proof_v3 import BaseAnchor, ExternalPrReceipt, verify_base_anchor_from_api
 
 if TYPE_CHECKING:
     from ci_lint.attestations import Definition
@@ -734,7 +735,14 @@ def _check_compositional(
     )
 
 
-def _build_pr_input(pull: dict[str, JsonValue], pr_head: str, base_sha: str) -> TrustInput:
+def _build_pr_input(
+    pull: dict[str, JsonValue],
+    pr_head: str,
+    base_sha: str,
+    *,
+    external_receipts: tuple[ExternalPrReceipt, ...] = (),
+    base_anchor: BaseAnchor | None = None,
+) -> TrustInput:
     raw_labels = pull.get("labels")
     labels = tuple(
         str(label["name"])
@@ -750,6 +758,8 @@ def _build_pr_input(pull: dict[str, JsonValue], pr_head: str, base_sha: str) -> 
         base_repo=_text(pull, "base", "repo", "full_name"),
         labels=labels,
         author_login=_text(pull, "user", "login"),
+        external_receipts=external_receipts,
+        base_anchor=base_anchor,
     )
 
 
@@ -803,8 +813,36 @@ def _relation_text(credit: str, granted_reason: str) -> str:
     return "inputs == queue inputs"
 
 
+def _resolve_queue_base_anchor(
+    repo: Path,
+    event: MergeGroupEvent,
+    *,
+    fetch: FetchStatusFn,
+    token: str,
+    explicit_anchor: BaseAnchor | None,
+) -> BaseAnchor | None:
+    if explicit_anchor is not None:
+        return explicit_anchor
+    from ci_lint.gate_trust import _resolve_base_trust  # noqa: PLC0415
+
+    resolved = _resolve_base_trust(repo, event.base_sha)
+    if resolved is None or resolved.definition is None or resolved.definition.proof_policy is None:
+        return None
+    workflows = tuple(sorted({f".github/workflows/{job.split(':', 1)[0]}" for job in resolved.trust.skip}))
+    if not workflows:
+        return None
+    return verify_base_anchor_from_api(event.repo_slug, event.base_sha, workflows, fetch=fetch, token=token)
+
+
 def decide_merge_group(
-    repo: Path, event_name: str, event: MergeGroupEvent | None, *, fetch: FetchStatusFn, token: str
+    repo: Path,
+    event_name: str,
+    event: MergeGroupEvent | None,
+    *,
+    fetch: FetchStatusFn,
+    token: str,
+    external_receipts: tuple[ExternalPrReceipt, ...] = (),
+    base_anchor: BaseAnchor | None = None,
 ) -> MergeGroupDecision:
     ref = _validate_queue_event(event_name, event)
     if isinstance(ref, MergeGroupDecision):
@@ -813,7 +851,14 @@ def decide_merge_group(
     facts = _read_group(event, ref, fetch=fetch, token=token)
     if isinstance(facts, MergeGroupDecision):
         return facts
-    pr_input = _build_pr_input(facts.pull, facts.pr_head, event.base_sha)
+    resolved_anchor = _resolve_queue_base_anchor(repo, event, fetch=fetch, token=token, explicit_anchor=base_anchor)
+    pr_input = _build_pr_input(
+        facts.pull,
+        facts.pr_head,
+        event.base_sha,
+        external_receipts=external_receipts,
+        base_anchor=resolved_anchor,
+    )
     credit = ""
     granted_reason = "trusted"
     if facts.inexact is not None:
