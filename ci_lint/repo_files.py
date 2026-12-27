@@ -105,12 +105,12 @@ def _git_tracked_files(repo_root: Path) -> list[str] | None:
     if not _is_git_work_tree(repo_root):
         return None
     try:
-        proc = run_captured(["git", "ls-files", "-co", "--exclude-standard"], cwd=repo_root, timeout=30)
+        proc = run_captured(["git", "ls-files", "-z", "-co", "--exclude-standard"], cwd=repo_root, timeout=30)
     except OSError:
         return None
     if proc.returncode != 0:
         return None
-    return sorted({line.strip() for line in proc.stdout.splitlines() if line.strip()})
+    return sorted({path for path in proc.stdout.split("\0") if path and (repo_root / path).is_file()})
 
 
 def _walk_files(repo_root: Path) -> list[str]:

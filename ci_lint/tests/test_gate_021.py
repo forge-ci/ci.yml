@@ -68,6 +68,17 @@ class ShellLintGateTests(TestCase):
         workflow = "jobs:\n  lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: shellcheck -S style a.sh\n"
         self.assertEqual([], self.findings({"a.sh": "echo\n", ".github/workflows/ci.yml": workflow}))
 
+    def test_untracked_non_ignored_shell_file_is_flagged_before_git_add(self) -> None:
+        tmp = _repo({".gitignore": "ignored.sh\n", "lint": "ruff check .\n"})
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        (root / "ignored.sh").write_text("echo ignored\n", encoding="utf-8")
+        self.assertEqual([], check_gate_021(root))
+        (root / "new_script.sh").write_text("echo new\n", encoding="utf-8")
+        messages = [finding.message for finding in check_gate_021(root)]
+        self.assertEqual(1, len(messages), messages)
+        self.assertIn("no shellcheck invocation", messages[0])
+
 
 class SoldrLintShellStepTests(TestCase):
     """#656: `soldr lint` runs pinned shellcheck (`-S info`) since soldr 0.9.69."""

@@ -94,10 +94,10 @@ def _soldr_lint_findings(repo: Path, paths: list[str]) -> list[Finding] | None:
 
 
 def check_gate_021(repo: Path) -> list[Finding]:
-    tracked = run_captured(["git", "ls-files", "-z"], cwd=repo)
+    tracked = run_captured(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=repo)
     if not tracked.ok:
         return []
-    paths = [path for path in tracked.stdout.strip("\0").split("\0") if path]
+    paths = sorted({path for path in tracked.stdout.split("\0") if path and (repo / path).is_file()})
     if not any(is_shell(repo, path) for path in paths):
         return []
     found = False

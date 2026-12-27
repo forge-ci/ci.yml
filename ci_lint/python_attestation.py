@@ -219,10 +219,10 @@ def evaluate_python_parity(surface: PythonParitySurface) -> tuple[Finding, ...]:
 
 
 def check_gate_020(repo: Path) -> list[Finding]:
-    tracked = run_captured(["git", "ls-files", "-z"], cwd=repo)
+    tracked = run_captured(["git", "ls-files", "-z", "--cached", "--others", "--exclude-standard"], cwd=repo)
     if not tracked.ok:
         return []
-    paths = tracked.stdout.strip("\0").split("\0")
+    paths = sorted({path for path in tracked.stdout.split("\0") if path and (repo / path).is_file()})
     if not any(PurePosixPath(path).suffix in {".py", ".pyi"} for path in paths):
         return []
     findings = _toolchain_findings(repo, paths)

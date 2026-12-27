@@ -1,7 +1,8 @@
 # pyright: strict
 """`ci-lint py lint`: fleet-usable PY-002/PY-003/PY-004/PY-005 with a ratchet baseline.
 
-Runs over every tracked `*.py` file of a repository (`git ls-files`):
+Runs over every tracked and untracked non-ignored `*.py` file of a repository
+(`git ls-files --cached --others --exclude-standard`):
 
 - PY-002 (`ci_lint.typed_records`): record-shaped tuple/dict annotations;
 - PY-003 (`ci_lint.subprocess_capture`): pipe-captured subprocess output;
@@ -67,10 +68,12 @@ class RatchetResult:
 
 
 def tracked_python(root: Path) -> list[str]:
-    proc = run_captured(["git", "-C", str(root), "ls-files", "-z", "--", "*.py"])
+    proc = run_captured(
+        ["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.py"]
+    )
     if not proc.ok:
         raise RuntimeError(f"git ls-files failed: {proc.stderr.strip()}")
-    return sorted(p for p in proc.stdout.split("\0") if p)
+    return sorted({p for p in proc.stdout.split("\0") if p and (root / p).is_file()})
 
 
 def _scan_one_file(rel: str, source: str, rules: tuple[str, ...]) -> list[PyFinding]:
@@ -226,7 +229,9 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p = sub.add_parser("py", help="Python policy checks (PY-002..PY-005)")
     py_sub = p.add_subparsers(dest="py_command", required=True)
-    lint = py_sub.add_parser("lint", help="scan tracked *.py files against a ratchet baseline")
+    lint = py_sub.add_parser(
+        "lint", help="scan tracked and untracked non-ignored *.py files against a ratchet baseline"
+    )
     lint.add_argument("--root", default=".")
     lint.add_argument("--rules", default=",".join(DEFAULT_RULES), help="comma-separated (default: PY-002,PY-003)")
     lint.add_argument("--baseline", help="ratchet baseline JSON (missing file = everything must be 0)")
@@ -235,6 +240,6 @@ def register(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None: 
         "--exclude",
         action="append",
         metavar="GLOB",
-        help="skip tracked files matching GLOB (repeatable), e.g. test fixtures that are other repos' data",
+        help="skip files matching GLOB (repeatable), e.g. test fixtures that are other repos' data",
     )
     lint.set_defaults(func=_cmd_lint)
