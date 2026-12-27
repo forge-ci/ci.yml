@@ -14,7 +14,8 @@ from ci_lint.toml_cursor import TomlValue
 from ci_lint.yaml_io import YamlValue, load_yaml_file
 
 LEGACY_TOOLS = frozenset({"black", "flake8", "isort", "mypy", "pylint", "pyright"})
-LINT_TOOLS = LEGACY_TOOLS | {"basedpyright", "ruff", "shellcheck"}
+TYPECHECK_TOOLS = frozenset({"basedpyright", "pyrighter"})
+LINT_TOOLS = LEGACY_TOOLS | TYPECHECK_TOOLS | {"ruff", "shellcheck"}
 ENTRYPOINTS = frozenset(
     {
         "ci-attestations.yml",
@@ -58,7 +59,9 @@ def _toml(path: Path) -> dict[str, TomlValue]:
 
 def has_basedpyright_config(repo: Path) -> bool:
     tools = _toml(repo / "pyproject.toml").get("tool", {})
-    if isinstance(tools, dict) and isinstance(tools.get("basedpyright"), dict):
+    if isinstance(tools, dict) and (
+        isinstance(tools.get("pyrighter"), dict) or isinstance(tools.get("basedpyright"), dict)
+    ):
         return True
     try:
         return isinstance(json.loads((repo / "pyrightconfig.json").read_text(encoding="utf-8")), dict)

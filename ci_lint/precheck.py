@@ -69,6 +69,7 @@ from ci_lint.rules.private_hosted import check_run_008
 from ci_lint.rules.profile_required import check_group13
 from ci_lint.rules.py_benchmark import check_group14
 from ci_lint.rules.py_safety import check_py_004_timeout, check_py_005_regex_slice
+from ci_lint.rules.py_threads import check_py_006
 from ci_lint.rules.release_channels import check_rel_010
 from ci_lint.rules.release_forge_cache import check_rel_012
 from ci_lint.rules.release_gate import check_group11
@@ -406,6 +407,7 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_py_005_regex_slice(repo_root, repo_files=repo_files))
         all_findings.extend(check_pipe_001(repo_root))
         scan = scan_repo(repo_root)
+        all_findings.extend(check_py_006(repo_root, scan, repo_files=repo_files))
         all_findings.extend(check_fleet_build_config(repo_root, scan))
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
         all_findings.extend(check_gen_039(repo_root, scan))

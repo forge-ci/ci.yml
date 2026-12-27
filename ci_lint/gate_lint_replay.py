@@ -53,6 +53,7 @@ LINT_TOOLS: frozenset[str] = frozenset(
     {
         "ruff",
         "basedpyright",
+        "pyrighter",
         "pylint",
         "pyright",
         "eslint",
