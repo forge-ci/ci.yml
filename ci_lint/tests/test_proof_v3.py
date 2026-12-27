@@ -20,8 +20,10 @@ import subprocess
 import tempfile
 import time
 import unittest
+from collections.abc import Sequence
 from dataclasses import replace
 from pathlib import Path
+from unittest import mock
 
 from ci_lint.attestations import (
     decide_jobs,
@@ -42,11 +44,18 @@ from ci_lint.proof_v3 import (
     AnchorKind,
     AuthKind,
     BaseAnchor,
+    DomainClassifier,
+    DomainDef,
     DomainDigest,
     EvidenceSource,
     OidcBundleCheck,
     ProofAuth,
     ProofState,
+    _embedded_rust_paths_at,
+    _ls_tree,
+    _parse_cat_file_batch,
+    _run_captured_bytes,
+    compute_domain_digest,
     compute_policy_digests,
     make_proof,
     parse_proof_trailers,
@@ -893,6 +902,113 @@ class TestExternalPrOidcReceipts(_ProofRepoCase):
         decision = decide(self.repo, inp)
         self.assertFalse(decision.trusted)
         self.assertEqual(decision.reason, "surface-changed")
+
+
+class TestEmbeddedRustBatchScan(_ProofRepoCase):
+    def test_embedded_scan_handles_spaces_unicode_multibyte_and_duplicate_blobs(self) -> None:
+        shared_rs = '// multi-byte UTF-8 comment: café → 🚀 — naïve\npub const D: &[u8] = include_bytes!("data.bin");\n'
+        sha = self._commit(
+            "multi-file embedded inputs",
+            {
+                "crates/app/src/my dir/my file.rs": (
+                    '// spaced path with UTF-8: —\npub const S: &str = include_str!("data file.txt");\n'
+                ),
+                "crates/app/src/my dir/data file.txt": "space-v1\n",
+                "crates/app/src/café.rs": (
+                    '// unicode filename & body: résumé → ✓\npub const U: &str = include_str!("naïve.json");\n'
+                ),
+                "crates/app/src/naïve.json": '{"ok": 1}\n',
+                "crates/dup_a/lib.rs": shared_rs,
+                "crates/dup_a/data.bin": "bin-a\n",
+                "crates/dup_b/lib.rs": shared_rs,
+                "crates/dup_b/data.bin": "bin-b\n",
+            },
+        )
+        entries = _ls_tree(self.repo, sha)
+        embedded = _embedded_rust_paths_at(self.repo, sha, entries)
+        self.assertEqual(
+            embedded,
+            frozenset(
+                {
+                    "src/soldr/_env.py",
+                    "crates/app/src/my dir/data file.txt",
+                    "crates/app/src/naïve.json",
+                    "crates/dup_a/data.bin",
+                    "crates/dup_b/data.bin",
+                }
+            ),
+        )
+
+        rust_dom = DomainDef(name="rust", include_mandatory=DomainClassifier.RUST_WORKSPACE)
+        d_before = compute_domain_digest(self.repo, sha, rust_dom)
+
+        sha_space = self._commit("edit spaced embedded", {"crates/app/src/my dir/data file.txt": "space-v2\n"})
+        self.assertNotEqual(compute_domain_digest(self.repo, sha_space, rust_dom), d_before)
+
+        sha_unicode = self._commit("edit unicode embedded", {"crates/app/src/naïve.json": '{"ok": 2}\n'})
+        self.assertNotEqual(compute_domain_digest(self.repo, sha_unicode, rust_dom), d_before)
+
+    def test_no_match_exit_code_1_and_bounded_subprocess_count(self) -> None:
+        rust_dom = DomainDef(name="rust", include_mandatory=DomainClassifier.RUST_WORKSPACE)
+
+        # Commit with 30 plain .rs files and ZERO include_str!/include_bytes! macros (git grep exits 1).
+        plain_files: dict[str, str] = {"crates/app/src/lib.rs": "pub fn answer() -> u32 { 1 }\n"}
+        for idx in range(30):
+            plain_files[f"crates/app/src/plain_{idx:02d}.rs"] = f"pub fn f_{idx}() -> u32 {{ {idx} }}\n"
+        no_match_sha = self._commit("no include macros", plain_files)
+
+        calls: list[tuple[str, ...]] = []
+
+        def _spy_text(argv: Sequence[str], **kwargs: object) -> object:
+            calls.append(tuple(argv))
+            return run_captured(argv, **kwargs)  # type: ignore[arg-type]
+
+        def _spy_bytes(argv: Sequence[str], *, input_bytes: bytes | None = None) -> object:
+            calls.append(tuple(argv))
+            return _run_captured_bytes(argv, input_bytes=input_bytes)
+
+        with (
+            mock.patch("ci_lint.proof_v3.run_captured", side_effect=_spy_text),
+            mock.patch("ci_lint.proof_v3._run_captured_bytes", side_effect=_spy_bytes),
+        ):
+            entries = _ls_tree(self.repo, no_match_sha)
+            self.assertEqual(_embedded_rust_paths_at(self.repo, no_match_sha, entries), frozenset())
+        self.assertEqual([c[3] for c in calls], ["ls-tree", "grep"])
+
+        # Commit adding 5 macro-bearing .rs files across 35 total .rs files: bounded to 3 git calls, 0 `git show`.
+        macro_files: dict[str, str] = {}
+        for idx in range(5):
+            macro_files[f"crates/app/src/emb_{idx}.rs"] = f'pub const F_{idx}: &str = include_str!("emb_{idx}.txt");\n'
+            macro_files[f"crates/app/src/emb_{idx}.txt"] = f"payload-{idx}\n"
+        multi_sha = self._commit("multi-file macros", macro_files)
+
+        calls.clear()
+        with (
+            mock.patch("ci_lint.proof_v3.run_captured", side_effect=_spy_text),
+            mock.patch("ci_lint.proof_v3._run_captured_bytes", side_effect=_spy_bytes),
+        ):
+            digest = compute_domain_digest(self.repo, multi_sha, rust_dom)
+        self.assertEqual(len(digest), 32)
+        subcmds = [c[3] for c in calls]
+        self.assertNotIn("show", subcmds)
+        self.assertEqual(subcmds, ["ls-tree", "grep", "cat-file"])
+
+    def test_grep_error_and_malformed_cat_file_batch_fail_closed(self) -> None:
+        entries = _ls_tree(self.repo, self.base)
+        with self.assertRaises(RuntimeError):
+            _embedded_rust_paths_at(self.repo, "deadbeef" * 5, entries)
+
+        sha = "a" * 40
+        bad_payloads = (
+            f"{sha} missing\n".encode("ascii"),
+            f"{sha} blob 5\nhi\n".encode("ascii"),
+            f"{'b' * 40} blob 2\nhi\n".encode("ascii"),
+            f"{sha} blob 2\nhi\nextra".encode("ascii"),
+        )
+        for raw in bad_payloads:
+            with self.subTest(raw=raw):
+                with self.assertRaises(RuntimeError):
+                    _parse_cat_file_batch(raw, (sha,))
 
 
 if __name__ == "__main__":
