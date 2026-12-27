@@ -38,7 +38,7 @@ from ci_lint.rules.cache_target_settings import check_cache_039
 from ci_lint.rules.cargo_registry_cache import check_cache_037
 from ci_lint.rules.ci_pre import check_group12
 from ci_lint.rules.command_scan import scan_repo
-from ci_lint.rules.complexity import check_complexity
+from ci_lint.rules.complexity import ComplexityScope, check_complexity
 from ci_lint.rules.contract import check_ct_006, check_tag_001, check_tag_002
 from ci_lint.rules.cook_cache import check_group_cook_cache
 from ci_lint.rules.cpp_ctest import check_cpp_001
@@ -58,6 +58,7 @@ from ci_lint.rules.m2_22 import check_group_m2_22
 from ci_lint.rules.macos_signing import check_rel_006
 from ci_lint.rules.merge_queue import check_gen_022
 from ci_lint.rules.needs_graph import check_needs_graph
+from ci_lint.rules.new_since_base import Base
 from ci_lint.rules.npm_publish import check_rel_013
 from ci_lint.rules.packaging import NATIVE_WHEEL_PROFILES, check_group8
 from ci_lint.rules.pipeline_circuit_breaker import check_pipe_001
@@ -299,7 +300,7 @@ GROUP_LABELS: dict[int, str] = {
     16: "default-branch skips only through verified reuse (GEN-021)",
     17: "local gate first: remote quick gate mirrors the local gate, PR entry verifies it (GATE-001/002); lint runs on the host through soldr lint, never under bosn (GATE-016); ./push delegates to the prooft runner (GATE-014); a runnable lint lane comes before any build (GATE-017); the push attests lint for every target, test-class gates run in CI (GATE-019)",
     18: "remote-only checks never gate a PR: CodeRabbit suppressed, act-impossible steps confined, no app waits (GATE-012); local workflow runs go through bosn -> pinned act2, no legacy action-cache flags (ACT-002); no unregistered ACT-keyed workaround in a workflow (ACT-003)",
-    19: "function-complexity ratchet: clippy and ruff ceilings, per-function expect/noqa only (RUST-018, PY-004)",
+    19: "function complexity: clippy and ruff ratchet (RUST-018, PY-004), structured input advice (GEN-045)",
     20: "GitHub API budget: no unbounded GitHub re-read loops in run:, ci/ or skill/tool scripts (GHAPI-001)",
     21: "async guard lints: workspace deny + member inheritance + clippy.toml well-formed (RUST-019)",
     22: "cook cache interim: env after cook, hand-rolled cook caches, PR-only cooks (RUST-024/025, CACHE-018)",
@@ -393,7 +394,9 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_gen_021(repo_root))
         all_findings.extend(check_gen_022(ci, repo_root))
         all_findings.extend(check_gate_012(repo_root))
-        all_findings.extend(check_complexity(repo_root).findings)
+        repo_files = tuple(list_repo_files(repo_root))
+        scope = ComplexityScope(files=repo_files, input_base=Base(ref="origin/HEAD"))
+        all_findings.extend(check_complexity(repo_root, scope=scope).findings)
         all_findings.extend(check_rust_019(repo_root))
         all_findings.extend(check_rust_036(repo_root))
         all_findings.extend(check_rust_037(repo_root))
@@ -401,7 +404,6 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_040(repo_root))
         all_findings.extend(check_rust_035(repo_root))
         all_findings.extend(check_rust_036_toolchain_conformance(repo_root))
-        repo_files = tuple(list_repo_files(repo_root))
         all_findings.extend(check_rust_037_integration_tests(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_004_timeout(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_005_regex_slice(repo_root, repo_files=repo_files))

@@ -54,6 +54,8 @@ Why the fleet is moving to `forge-ci/pyrighter`:
 
 ## Python code quality and safety rules (`PY-001`..`PY-006`)
 
+For growing option sets, use a typed dataclass as the input record ([GEN-045](structured-function-inputs.md)). The same pattern applies to related output fields.
+
 - **`PY-001` (Typed benchmark records):** Benchmark scripts under `[suites.perf].run` use frozen `@dataclass` inputs/results rather than raw `dict` / `typing.Any`.
 - **`PY-002` (Typed dataclass records):** Internal Python records are frozen `@dataclass` types, never positional tuples or raw `dict` records (`ci-lint py lint`; natively enforced in `forge-ci/pyrighter` as `reportDictRecord` / `reportTupleRecord`).
 - **`PY-003` (No capture-then-wait subprocess output):** Never call `subprocess.run(..., capture_output=True)` / `stdout=PIPE` / `check_output` / `getoutput`; stream pipes or use `running-process` / `ci_lint.proc.run_captured`.

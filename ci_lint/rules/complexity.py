@@ -45,6 +45,8 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files
+from ci_lint.rules.function_inputs import check_gen_045
+from ci_lint.rules.new_since_base import Base
 from ci_lint.rust_lexer import find_attribute_and_macro_spans, strip_comments_and_strings
 from ci_lint.toml_cursor import TomlValue
 
@@ -245,12 +247,12 @@ def scan_rust_source(text: str, rel: str) -> RatchetScan:
     return RatchetScan(findings=tuple(findings), excused=expects)
 
 
-def check_rust_018(repo_root: Path) -> RatchetScan:
+def check_rust_018(repo_root: Path, *, files: tuple[str, ...] | None = None) -> RatchetScan:
     if not (repo_root / "Cargo.toml").is_file():
         return RatchetScan(findings=(), excused=0)
     findings = _check_manifests(repo_root)
     expects = 0
-    for rel in list_repo_files(repo_root):
+    for rel in files if files is not None else list_repo_files(repo_root):
         name = rel.rsplit("/", 1)[-1]
         if name in {"clippy.toml", ".clippy.toml"}:
             findings.extend(_check_clippy_toml(repo_root, rel))
@@ -402,8 +404,9 @@ def _comments(text: str) -> list[Comment]:
         return [Comment(line=n, text=line) for n, line in enumerate(text.splitlines(), start=1)]
 
 
-def check_py_004(repo_root: Path) -> RatchetScan:
-    py_files = [rel for rel in list_repo_files(repo_root) if rel.endswith(".py")]
+def check_py_004(repo_root: Path, *, files: tuple[str, ...] | None = None) -> RatchetScan:
+    paths = files if files is not None else list_repo_files(repo_root)
+    py_files = [rel for rel in paths if rel.endswith(".py")]
     if not py_files:
         return RatchetScan(findings=(), excused=0)
     config = _find_ruff_config(repo_root)
@@ -437,11 +440,23 @@ class ComplexityReport:
     debt: RatchetDebt
 
 
-def check_complexity(repo_root: Path) -> ComplexityReport:
-    rust = check_rust_018(repo_root)
-    py = check_py_004(repo_root)
+@dataclass(frozen=True)
+class ComplexityScope:
+    """Share the repository inventory; only input advice is scoped to the diff."""
+
+    files: tuple[str, ...]
+    input_base: Base | None = None
+
+
+def check_complexity(repo_root: Path, *, scope: ComplexityScope | None = None) -> ComplexityReport:
+    if scope is None:
+        scope = ComplexityScope(files=tuple(list_repo_files(repo_root)))
+    rust = check_rust_018(repo_root, files=scope.files)
+    py = check_py_004(repo_root, files=scope.files)
+    advice = check_gen_045(repo_root, files=scope.files, base=scope.input_base)
     return ComplexityReport(
-        findings=rust.findings + py.findings, debt=RatchetDebt(rust_expects=rust.excused, py_noqas=py.excused)
+        findings=rust.findings + py.findings + tuple(advice),
+        debt=RatchetDebt(rust_expects=rust.excused, py_noqas=py.excused),
     )
 
 
@@ -493,7 +508,9 @@ def _cmd_complexity(args: argparse.Namespace) -> int:
 
 
 def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
-    p = sub.add_parser("complexity", help="function-complexity ratchet: clippy and ruff ceilings (RUST-018, PY-004)")
+    p = sub.add_parser(
+        "complexity", help="clippy/ruff complexity ratchet and structured input advice (RUST-018, PY-004, GEN-045)"
+    )
     p.add_argument("--repo", default=".")
     p.add_argument("--json", action="store_true")
     p.add_argument(
