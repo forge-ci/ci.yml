@@ -92,6 +92,13 @@ class _AllowDirective:
     line: int | None
 
 
+@dataclass(frozen=True)
+class _CrateTestFiles:
+    """Auto-discoverable integration test paths grouped under one crate directory (PY-002)."""
+
+    paths: tuple[str, ...]
+
+
 def _is_excluded_path(rel: str) -> bool:
     parts = PurePosixPath(rel).parts
     if any(part in _EXCLUDED_DIR_PARTS for part in parts):
@@ -252,7 +259,7 @@ def _collect_auto_targets(
     return discovered
 
 
-def _crate_test_files_by_dir(repo_files: tuple[str, ...]) -> dict[str, tuple[str, ...]]:
+def _crate_test_files_by_dir(repo_files: tuple[str, ...]) -> dict[str, _CrateTestFiles]:
     grouped: dict[str, list[str]] = {}
     for rel in repo_files:
         if _is_excluded_path(rel):
@@ -265,13 +272,13 @@ def _crate_test_files_by_dir(repo_files: tuple[str, ...]) -> dict[str, tuple[str
             crate_rel = "/".join(parts[idx:])
             if _auto_target_from_rel_file(crate_rel) is not None:
                 grouped.setdefault(crate_dir, []).append(crate_rel)
-    return {crate_dir: tuple(sorted(set(paths))) for crate_dir, paths in grouped.items()}
+    return {crate_dir: _CrateTestFiles(paths=tuple(sorted(set(paths)))) for crate_dir, paths in grouped.items()}
 
 
 def _scan_manifest(
     repo_root: Path,
     manifest_rel: str,
-    test_files_by_dir: dict[str, tuple[str, ...]],
+    test_files_by_dir: dict[str, _CrateTestFiles],
 ) -> CrateIntegrationTestInventory | None:
     text = read_source_text(repo_root / manifest_rel)
     if text is None:
@@ -291,7 +298,8 @@ def _scan_manifest(
 
     parent = PurePosixPath(manifest_rel).parent.as_posix()
     crate_dir = "" if parent == "." else parent
-    crate_test_files = test_files_by_dir.get(crate_dir, ())
+    crate_entry = test_files_by_dir.get(crate_dir)
+    crate_test_files = crate_entry.paths if crate_entry is not None else ()
 
     targets = _collect_explicit_targets(doc, frozenset(crate_test_files))
     if autotests:
