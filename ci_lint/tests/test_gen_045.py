@@ -102,10 +102,14 @@ class C:
         (self.root / "new.cpp").write_text(code)
         (self.root / "staged.cpp").write_text(code)
         git("add", "staged.cpp")
-        report = check_complexity(self.root, input_base=Base(ref="main"))
+        from ci_lint.repo_files import list_repo_files
+        from ci_lint.rules.complexity import ComplexityScope
+
+        files = tuple(list_repo_files(self.root))
+        report = check_complexity(self.root, scope=ComplexityScope(files=files, input_base=Base(ref="main")))
         self.assertEqual([f.path for f in report.findings], ["new.cpp", "staged.cpp"])
         self.assertEqual(len(check_complexity(self.root).findings), 3)
-        missing = check_complexity(self.root, input_base=Base(sha="0" * 40))
+        missing = check_complexity(self.root, scope=ComplexityScope(files=files, input_base=Base(sha="0" * 40)))
         self.assertEqual(len(missing.findings), 1)
         self.assertEqual(missing.findings[0].status, Status.NEEDS_REVIEW)
         self.assertIn("ci-lint complexity", missing.findings[0].fix)

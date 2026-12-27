@@ -247,12 +247,12 @@ def scan_rust_source(text: str, rel: str) -> RatchetScan:
     return RatchetScan(findings=tuple(findings), excused=expects)
 
 
-def check_rust_018(repo_root: Path) -> RatchetScan:
+def check_rust_018(repo_root: Path, *, files: tuple[str, ...] | None = None) -> RatchetScan:
     if not (repo_root / "Cargo.toml").is_file():
         return RatchetScan(findings=(), excused=0)
     findings = _check_manifests(repo_root)
     expects = 0
-    for rel in list_repo_files(repo_root):
+    for rel in files if files is not None else list_repo_files(repo_root):
         name = rel.rsplit("/", 1)[-1]
         if name in {"clippy.toml", ".clippy.toml"}:
             findings.extend(_check_clippy_toml(repo_root, rel))
@@ -404,8 +404,9 @@ def _comments(text: str) -> list[Comment]:
         return [Comment(line=n, text=line) for n, line in enumerate(text.splitlines(), start=1)]
 
 
-def check_py_004(repo_root: Path) -> RatchetScan:
-    py_files = [rel for rel in list_repo_files(repo_root) if rel.endswith(".py")]
+def check_py_004(repo_root: Path, *, files: tuple[str, ...] | None = None) -> RatchetScan:
+    paths = files if files is not None else list_repo_files(repo_root)
+    py_files = [rel for rel in paths if rel.endswith(".py")]
     if not py_files:
         return RatchetScan(findings=(), excused=0)
     config = _find_ruff_config(repo_root)
@@ -439,11 +440,22 @@ class ComplexityReport:
     debt: RatchetDebt
 
 
-def check_complexity(repo_root: Path, *, input_base: Base | None = None) -> ComplexityReport:
-    rust = check_rust_018(repo_root)
-    py = check_py_004(repo_root)
+@dataclass(frozen=True)
+class ComplexityScope:
+    """Share the repository inventory; only input advice is scoped to the diff."""
+
+    files: tuple[str, ...]
+    input_base: Base | None = None
+
+
+def check_complexity(repo_root: Path, *, scope: ComplexityScope | None = None) -> ComplexityReport:
+    if scope is None:
+        scope = ComplexityScope(files=tuple(list_repo_files(repo_root)))
+    rust = check_rust_018(repo_root, files=scope.files)
+    py = check_py_004(repo_root, files=scope.files)
+    advice = check_gen_045(repo_root, files=scope.files, base=scope.input_base)
     return ComplexityReport(
-        findings=rust.findings + py.findings + tuple(check_gen_045(repo_root, base=input_base)),
+        findings=rust.findings + py.findings + tuple(advice),
         debt=RatchetDebt(rust_expects=rust.excused, py_noqas=py.excused),
     )
 

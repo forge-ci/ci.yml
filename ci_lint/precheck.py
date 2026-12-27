@@ -38,7 +38,7 @@ from ci_lint.rules.cache_target_settings import check_cache_039
 from ci_lint.rules.cargo_registry_cache import check_cache_037
 from ci_lint.rules.ci_pre import check_group12
 from ci_lint.rules.command_scan import scan_repo
-from ci_lint.rules.complexity import check_complexity
+from ci_lint.rules.complexity import ComplexityScope, check_complexity
 from ci_lint.rules.contract import check_ct_006, check_tag_001, check_tag_002
 from ci_lint.rules.cook_cache import check_group_cook_cache
 from ci_lint.rules.cpp_ctest import check_cpp_001
@@ -394,7 +394,9 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_gen_021(repo_root))
         all_findings.extend(check_gen_022(ci, repo_root))
         all_findings.extend(check_gate_012(repo_root))
-        all_findings.extend(check_complexity(repo_root, input_base=Base(ref="origin/HEAD")).findings)
+        repo_files = tuple(list_repo_files(repo_root))
+        scope = ComplexityScope(files=repo_files, input_base=Base(ref="origin/HEAD"))
+        all_findings.extend(check_complexity(repo_root, scope=scope).findings)
         all_findings.extend(check_rust_019(repo_root))
         all_findings.extend(check_rust_036(repo_root))
         all_findings.extend(check_rust_037(repo_root))
@@ -402,7 +404,6 @@ def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live:
         all_findings.extend(check_rust_040(repo_root))
         all_findings.extend(check_rust_035(repo_root))
         all_findings.extend(check_rust_036_toolchain_conformance(repo_root))
-        repo_files = tuple(list_repo_files(repo_root))
         all_findings.extend(check_rust_037_integration_tests(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_004_timeout(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_005_regex_slice(repo_root, repo_files=repo_files))

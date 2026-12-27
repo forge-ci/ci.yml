@@ -17,7 +17,7 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.proc import run_captured
-from ci_lint.repo_files import list_repo_files, read_source_text
+from ci_lint.repo_files import read_source_text
 from ci_lint.rules.new_since_base import Base, BaseUnreadable, _base_commit
 from ci_lint.rust_lexer import strip_comments_and_strings
 
@@ -167,9 +167,9 @@ def _changed_files(repo_root: Path, base: Base) -> set[str]:
     return paths
 
 
-def check_gen_045(repo_root: Path, *, base: Base | None = None) -> list[Finding]:
+def check_gen_045(repo_root: Path, *, files: tuple[str, ...], base: Base | None = None) -> list[Finding]:
     findings: list[Finding] = []
-    paths = list_repo_files(repo_root)
+    paths = files
     if base is not None and (repo_root / ".git").exists():
         try:
             changed = _changed_files(repo_root, base)
@@ -182,7 +182,7 @@ def check_gen_045(repo_root: Path, *, base: Base | None = None) -> list[Finding]
                     fix="Run `ci-lint complexity --repo .` for the full inventory.",
                 )
             ]
-        paths = [rel for rel in paths if rel in changed]
+        paths = tuple(rel for rel in files if rel in changed)
     for rel in paths:
         path = repo_root / rel
         if path.suffix not in _NATIVE and path.suffix != ".py":
