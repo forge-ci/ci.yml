@@ -41,10 +41,21 @@ _CRATE_NAME_RE = re.compile(r"^(cargo-[\w-]+|dylint-link)$")
 _CARGO_BANNED: frozenset[str] = frozenset({"clippy", "fmt", "dylint", "deny", "audit", "machete"})
 _SOLDR_CARGO_BANNED: frozenset[str] = SUBCOMMANDS
 _TOOLS: frozenset[str] = frozenset(
-    {"rustfmt", "clippy-driver", "ruff", "basedpyright", "pyright", "mypy", "pylint", "shellcheck", "actionlint"}
+    {
+        "rustfmt",
+        "clippy-driver",
+        "ruff",
+        "basedpyright",
+        "pyrighter",
+        "pyright",
+        "mypy",
+        "pylint",
+        "shellcheck",
+        "actionlint",
+    }
 )
 # What `soldr lint` runs itself: `extra` never excuses a second, direct run.
-_COVERED_RE = re.compile(r"\b(clippy|fmt|dylint|rustfmt|clippy-driver|ruff|basedpyright|shellcheck)\b")
+_COVERED_RE = re.compile(r"\b(clippy|fmt|dylint|rustfmt|clippy-driver|ruff|basedpyright|pyrighter|shellcheck)\b")
 _HIDDEN_ARGS: frozenset[str] = frozenset({"clippy", "dylint"})
 _SCRIPT_RE = re.compile(r"^(?:.*\.(?:py|sh|bash|ps1)|\./.+|(?:ci|scripts)(?:[./][\w-]+)+)$")
 _INTERPRETER_RE = re.compile(r"^(python(\d(\.\d+)?)?|py|bash|sh|<dyn>)$")

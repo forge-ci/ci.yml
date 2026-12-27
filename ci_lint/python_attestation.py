@@ -71,7 +71,7 @@ def python_input(path: str) -> bool:
     return (
         name.suffix in {".py", ".pyi"}
         or name.name in CONFIG_NAMES
-        or name.as_posix().endswith(".basedpyright/baseline.json")
+        or name.as_posix().endswith((".basedpyright/baseline.json", ".pyrighter/baseline.json"))
     )
 
 
@@ -117,7 +117,7 @@ def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
                 RULE,
                 "missing basedpyright configuration",
                 path="pyproject.toml",
-                fix="configure [tool.basedpyright] or pyrightconfig.json",
+                fix="configure [tool.pyrighter], [tool.basedpyright], or pyrightconfig.json",
             )
         )
     ruff_options = ruff_config(repo)
@@ -135,7 +135,7 @@ def _toolchain_findings(repo: Path, paths: list[str]) -> list[Finding]:
                         fix="use basedpyright, Ruff check with I, and Ruff format --check",
                     )
                 )
-            seen.add(tool)
+            seen.add("basedpyright" if tool == "pyrighter" else tool)
             if command[:2] == ("ruff", "check") and ruff_import_check(command, ruff_options):
                 seen.add("Ruff check with I")
             if command[:2] == ("ruff", "format") and "--check" in command:

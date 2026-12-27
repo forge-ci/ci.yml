@@ -827,6 +827,8 @@ def _classify_lint_tokens(tokens: list[str], ruff_options: dict) -> str | None:
         return "ruff-format-check"
     if command[:2] == ("ruff", "check") and ruff_import_check(command, ruff_options):
         return "ruff-check"
+    if command[0] == "pyrighter":
+        return "basedpyright"
     if command[0] != "ruff":
         return command[0]
     return None
