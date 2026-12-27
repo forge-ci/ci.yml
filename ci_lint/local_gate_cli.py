@@ -23,61 +23,58 @@ import time
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ci_lint.act_static import check_act_002, check_act_003
-from ci_lint.attestations import DEFINITION_FILE, Definition, definition_problems
-from ci_lint.attestations import load_definition as load_attestation_definition
-from ci_lint.attestations import output_name as attestation_output_name
-from ci_lint.attestations import verify_commit as verify_attestations
-from ci_lint.cargo_messages import JsonValue
-from ci_lint.finding import Status
-from ci_lint.first_pass import DEFAULT_MIN_PRS, DEFAULT_TARGET, collect, render_text
-from ci_lint.gate_bare_tools import check_no_bare_rust
-from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes
-from ci_lint.gate_publish import publish
-from ci_lint.gate_push_prooft import check_push_prooft
-from ci_lint.gate_trust import TRUSTED_ASSOCIATIONS, TrustDecision, TrustInput
-from ci_lint.gate_trust import decide as decide_trust
-from ci_lint.github_api import GitHubApiError, default_fetch, default_fetch_status
-from ci_lint.hosted_attestations import job_decisions as _job_decisions
-from ci_lint.hosted_attestations import trust_input
-from ci_lint.lane_cache import ToolVersions, lane_key, lookup, run_audit, simulate, tree_entries, tree_file
-from ci_lint.local_gate import (
-    WIP_PUSH_ENV,
-    GateConfig,
-    GitError,
-    VerifyOutcome,
-    _git,
-    check_gate_static,
-    check_push,
-    default_launcher,
-    install_hook,
-    load_gate_config,
-    load_gate_config_at,
-    run_gate,
-    tampered_attestation_problems,
-    verify,
-)
-from ci_lint.merge_queue_trust import decide_merge_group, merge_group_event
-from ci_lint.python_attestation import require_python_attestation
-from ci_lint.remote_only import check_gate_012
-from ci_lint.rules.cpp_ctest import check_cpp_001
-from ci_lint.rules.host_sweeps import check_gen_030
-from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
-from ci_lint.rules.pkg_sdist_pax import check_pkg_012
-from ci_lint.rules.pool_select_faults import check_gen_040
-from ci_lint.rules.pool_select_policy import check_gen_034
-from ci_lint.rules.release_forge_cache import check_rel_012
-from ci_lint.rules.release_sdist_gate import check_rel_011
-from ci_lint.rules.script_tests import check_gate_018
-from ci_lint.rules.swatinem_ban import check_cache_025
-from ci_lint.rules.tools import CI_SCRIPT_RE
-from ci_lint.rules.version_published import check_rel_014
-from ci_lint.schema import load_ci_toml
-from ci_lint.workflow_replay_runtime import query_execution_pins
+if TYPE_CHECKING:
+    from ci_lint.attestations import Definition, JobDecision
+    from ci_lint.cargo_messages import JsonValue
+    from ci_lint.gate_trust import TrustDecision, TrustInput
+    from ci_lint.github_api import HttpResult
+    from ci_lint.local_gate import GateConfig, RunOutcome, VerifyOutcome
+
+_DEFINITION_FILE = "ci-attestations.yml"
+_DEFAULT_FIRST_PASS_TARGET = 0.8
+_DEFAULT_FIRST_PASS_MIN_PRS = 5
+
+
+def default_fetch_status(url: str, token: str) -> HttpResult:
+    from ci_lint.github_api import default_fetch_status as _default_fetch_status  # noqa: PLC0415
+
+    return _default_fetch_status(url, token)
+
+
+def run_gate(
+    repo: Path,
+    config: GateConfig,
+    *,
+    stamp: bool = True,
+    force: bool = False,
+    use_cache: bool = True,
+    serial_heavy: bool = False,
+) -> RunOutcome:
+    from ci_lint.local_gate import run_gate as _run_gate  # noqa: PLC0415
+
+    return _run_gate(
+        repo,
+        config,
+        stamp=stamp,
+        force=force,
+        use_cache=use_cache,
+        serial_heavy=serial_heavy,
+    )
+
+
+def _job_decisions(repo: Path, inp: TrustInput, head_trusted: bool) -> tuple[JobDecision, ...]:
+    if not inp.base_sha:
+        return ()
+    from ci_lint.hosted_attestations import job_decisions as _hosted_job_decisions  # noqa: PLC0415
+
+    return _hosted_job_decisions(repo, inp, head_trusted)
 
 
 def _config(repo: Path, command: str) -> GateConfig | None:
+    from ci_lint.local_gate import load_gate_config  # noqa: PLC0415
+
     loaded = load_gate_config(repo)
     config = loaded.config
     for finding in loaded.findings:
@@ -119,6 +116,8 @@ def _remote_tool_candidates(repo: Path) -> list[Path]:
     (worktrees resolve through the shared git dir), then any sibling
     `gh-runner*` clone there (newest remote-gate.py first), then the
     well-known install path `$XDG_DATA_HOME/forge-ci/gh-runner`."""
+    from ci_lint.local_gate import GitError, _git  # noqa: PLC0415
+
     roots = [repo.parent]
     try:
         common = Path(_git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir"))
@@ -213,12 +212,16 @@ def _cmd_run(args: argparse.Namespace) -> int:
 
 
 def _cmd_push(args: argparse.Namespace) -> int:
+    from ci_lint.gate_publish import publish  # noqa: PLC0415
+
     outcome = publish(Path(args.repo).resolve(), sha=args.sha, remote=args.remote)
     print(outcome.message, file=sys.stderr if outcome.exit_code else sys.stdout)
     return outcome.exit_code
 
 
 def _python_push_notice(repo: Path, base: str, head: str) -> str | None:
+    from ci_lint.python_attestation import require_python_attestation  # noqa: PLC0415
+
     try:
         return require_python_attestation(repo, base, head)
     except ValueError as exc:
@@ -232,6 +235,8 @@ class _BasePolicyResult:
 
 
 def _pr_base_config(repo: Path, config: GateConfig, base_sha: str | None) -> _BasePolicyResult:
+    from ci_lint.local_gate import GitError, VerifyOutcome, _git, load_gate_config_at  # noqa: PLC0415
+
     if base_sha is None or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
         return _BasePolicyResult(
             error=VerifyOutcome(2, False, "base-unavailable", "[GATE-003] a valid PR base commit is required")
@@ -259,6 +264,8 @@ def _pr_base_config(repo: Path, config: GateConfig, base_sha: str | None) -> _Ba
 def _verify_policy(
     repo: Path, config: GateConfig, inp: TrustInput, *, author: str | None, local_replay: bool
 ) -> VerifyOutcome:
+    from ci_lint.local_gate import VerifyOutcome, verify  # noqa: PLC0415
+
     if local_replay:
         return VerifyOutcome(
             0, False, "local-replay", "[GATE-003] local workflow replay: run checks before creating attestation"
@@ -284,20 +291,26 @@ def _jobs_trusted(repo: Path, outcome: VerifyOutcome, inp: TrustInput, trusted: 
     if not trusted:
         return False
     if outcome.state == "python-lint-unattested" and inp.base_sha:
+        from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
+
         if load_attestation_definition(repo, rev=inp.base_sha) is None:
             return False
     return True
 
 
 def _has_standalone_attestations(repo: Path, base_sha: str | None) -> bool:
-    if (repo / DEFINITION_FILE).is_file():
+    if (repo / _DEFINITION_FILE).is_file():
         return True
     if base_sha and re.fullmatch(r"[0-9a-f]{40}", base_sha):
+        from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
+
         return load_attestation_definition(repo, rev=base_sha, lanes=None) is not None
     return False
 
 
 def _validate_base_commit(repo: Path, base_sha: str | None) -> VerifyOutcome | None:
+    from ci_lint.local_gate import GitError, VerifyOutcome, _git  # noqa: PLC0415
+
     if base_sha is None or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
         return VerifyOutcome(2, False, "base-unavailable", "[GATE-003] a valid PR base commit is required")
     try:
@@ -312,10 +325,16 @@ def _validate_base_commit(repo: Path, base_sha: str | None) -> VerifyOutcome | N
 def _base_gate_broken(repo: Path, base_sha: str | None) -> bool:
     if base_sha is None or re.fullmatch(r"[0-9a-f]{40}", base_sha) is None:
         return False
+    from ci_lint.local_gate import load_gate_config_at  # noqa: PLC0415
+
     return bool(load_gate_config_at(repo, base_sha).findings)
 
 
 def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definition) -> VerifyOutcome:
+    from ci_lint.attestations import verify_commit as verify_attestations  # noqa: PLC0415
+    from ci_lint.gate_trust import TRUSTED_ASSOCIATIONS  # noqa: PLC0415
+    from ci_lint.local_gate import VerifyOutcome  # noqa: PLC0415
+
     assert inp.base_sha is not None
     ages = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
     is_fork = bool(inp.head_repo and inp.base_repo and inp.head_repo != inp.base_repo)
@@ -363,6 +382,8 @@ def _verify_standalone_commit(repo: Path, inp: TrustInput, definition: Definitio
 
 
 def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local_replay: bool) -> VerifyOutcome:
+    from ci_lint.local_gate import VerifyOutcome  # noqa: PLC0415
+
     if local_replay:
         return VerifyOutcome(
             0, False, "local-replay", "[GATE-003] local workflow replay: run checks before creating attestation"
@@ -371,6 +392,9 @@ def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local
         return VerifyOutcome(
             0, False, "not-applicable", f"[GATE-003] event '{inp.event}' is not a pull request; nothing to verify"
         )
+    from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
+    from ci_lint.local_gate import load_gate_config_at, tampered_attestation_problems  # noqa: PLC0415
+
     tampered = tampered_attestation_problems(repo, inp.head_sha)
     if tampered:
         detail = "; ".join(tampered)
@@ -397,7 +421,7 @@ def _verify_standalone(repo: Path, inp: TrustInput, *, author: str | None, local
             0,
             False,
             "missing",
-            f"[GATE-003] {inp.head_sha[:12]} not attested (no {DEFINITION_FILE} on base {inp.base_sha[:12]})",
+            f"[GATE-003] {inp.head_sha[:12]} not attested (no {_DEFINITION_FILE} on base {inp.base_sha[:12]})",
         )
     if att_loaded.findings:
         return VerifyOutcome(
@@ -413,12 +437,17 @@ def _definition_verdict(repo: Path, inp: TrustInput, payload: dict[str, JsonValu
 
     base = inp.base_sha
     if inp.event == "merge_group":
+        from ci_lint.merge_queue_trust import merge_group_event  # noqa: PLC0415
+
         group = merge_group_event(payload, os.environ.get("GITHUB_REPOSITORY"))
         base = base or (group.base_sha if group is not None else None)
     elif inp.event not in ("pull_request", "pull_request_target"):
         return None
     if base is None or re.fullmatch(r"[0-9a-f]{40}", base) is None:
         return None
+    from ci_lint.attestations import definition_problems  # noqa: PLC0415
+    from ci_lint.local_gate import VerifyOutcome  # noqa: PLC0415
+
     head_problems = definition_problems(repo, inp.head_sha)
     base_problems = definition_problems(repo, base)
     if base_problems and not head_problems:
@@ -427,7 +456,7 @@ def _definition_verdict(repo: Path, inp: TrustInput, payload: dict[str, JsonValu
             0,
             False,
             "base-policy-repair",
-            f"[GATE-010] {DEFINITION_FILE} on base {base[:12]} is invalid ({base_problems[0].message}); "
+            f"[GATE-010] {_DEFINITION_FILE} on base {base[:12]} is invalid ({base_problems[0].message}); "
             "this head no longer is. Nothing is skipped.",
         )
     if not base_problems and not head_problems:
@@ -502,9 +531,13 @@ def _append_trust_outputs(
     ]
     report = [decision.render()]
     jobs_trusted = _jobs_trusted(repo, outcome, trust_inp, decision.trusted)
-    for job in _job_decisions(repo, trust_inp, jobs_trusted):
-        lines.append(f"{attestation_output_name(job.job)}={'true' if job.skip else 'false'}")
-        report.append(f"[GATE-010] {job.job}: {'skip' if job.skip else 'run'} ({job.reason})")
+    job_results = _job_decisions(repo, trust_inp, jobs_trusted)
+    if job_results:
+        from ci_lint.attestations import output_name as attestation_output_name  # noqa: PLC0415
+
+        for job in job_results:
+            lines.append(f"{attestation_output_name(job.job)}={'true' if job.skip else 'false'}")
+            report.append(f"[GATE-010] {job.job}: {'skip' if job.skip else 'run'} ({job.reason})")
     for line in report[1:]:
         print(line)
     summary = os.environ.get("GITHUB_STEP_SUMMARY")
@@ -514,6 +547,8 @@ def _append_trust_outputs(
 
 
 def _cmd_verify(args: argparse.Namespace) -> int:
+    from ci_lint.local_gate import load_gate_config  # noqa: PLC0415
+
     repo = Path(args.repo).resolve()
     loaded = load_gate_config(repo)
     for finding in loaded.findings:
@@ -565,11 +600,16 @@ class _TrustOutcome:
 def _trust_decision(
     repo: Path, event: str, payload: dict[str, JsonValue], inp: TrustInput, *, local_replay: bool
 ) -> _TrustOutcome:
+    from ci_lint.gate_trust import TrustDecision  # noqa: PLC0415
+    from ci_lint.gate_trust import decide as decide_trust  # noqa: PLC0415
+
     if local_replay:
         return _TrustOutcome(
             TrustDecision(False, False, "local-replay", "local execution never reuses a commit attestation"), inp
         )
     if event == "merge_group":
+        from ci_lint.merge_queue_trust import decide_merge_group, merge_group_event  # noqa: PLC0415
+
         # #419: reuse only a single-PR, tree-identical, attested queue entry.
         group = decide_merge_group(
             repo,
@@ -583,7 +623,22 @@ def _trust_decision(
 
 
 def _trust_input(args: argparse.Namespace, payload: dict[str, JsonValue], event: str, sha: str) -> TrustInput:
-    inp = trust_input(payload, event, sha)
+    if isinstance(payload.get("pull_request"), dict):
+        from ci_lint.hosted_attestations import trust_input  # noqa: PLC0415
+
+        inp = trust_input(payload, event, sha)
+    else:
+        from ci_lint.gate_trust import TrustInput  # noqa: PLC0415
+
+        inp = TrustInput(
+            event=event,
+            head_sha=sha,
+            base_sha=None,
+            author_association=None,
+            head_repo=None,
+            base_repo=None,
+            labels=(),
+        )
     return replace(
         inp,
         base_sha=args.base_sha or inp.base_sha,
@@ -594,6 +649,7 @@ def _trust_input(args: argparse.Namespace, payload: dict[str, JsonValue], event:
 
 def _cmd_lanes(args: argparse.Namespace) -> int:
     """GATE-007: show each lane's key, input count and cache state for HEAD."""
+    from ci_lint.lane_cache import run_audit, simulate  # noqa: PLC0415
 
     repo = Path(args.repo).resolve()
     config = _config(repo, "lanes")
@@ -627,6 +683,9 @@ def _cmd_lanes(args: argparse.Namespace) -> int:
 
 
 def _show_lane_cache(repo: Path, config: GateConfig) -> int:
+    from ci_lint.lane_cache import ToolVersions, lane_key, lookup, tree_entries, tree_file  # noqa: PLC0415
+    from ci_lint.workflow_replay_runtime import query_execution_pins  # noqa: PLC0415
+
     entries = tree_entries(repo, "HEAD")
     ci_toml = tree_file(repo, "HEAD", "ci.toml")  # #401: semantic pin hashing per lane
     versions = ToolVersions()
@@ -654,6 +713,8 @@ def _show_lane_cache(repo: Path, config: GateConfig) -> int:
 
 
 def _cmd_check_push(args: argparse.Namespace) -> int:
+    from ci_lint.local_gate import WIP_PUSH_ENV, check_push  # noqa: PLC0415
+
     repo = Path(args.repo).resolve()
     push = check_push(
         repo,
@@ -698,12 +759,35 @@ def _cmd_check_push(args: argparse.Namespace) -> int:
 
 
 def _cmd_install_hook(args: argparse.Namespace) -> int:
+    from ci_lint.local_gate import default_launcher, install_hook  # noqa: PLC0415
+
     result = install_hook(Path(args.repo).resolve(), args.launcher or default_launcher(), force=args.force)
     print(result.message, file=sys.stderr if result.exit_code else sys.stdout)
     return result.exit_code
 
 
 def _cmd_lint(args: argparse.Namespace) -> int:
+    from ci_lint.act_static import check_act_002, check_act_003  # noqa: PLC0415
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.gate_bare_tools import check_no_bare_rust  # noqa: PLC0415
+    from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes  # noqa: PLC0415
+    from ci_lint.gate_push_prooft import check_push_prooft  # noqa: PLC0415
+    from ci_lint.local_gate import check_gate_static, load_gate_config  # noqa: PLC0415
+    from ci_lint.remote_only import check_gate_012  # noqa: PLC0415
+    from ci_lint.rules.cpp_ctest import check_cpp_001  # noqa: PLC0415
+    from ci_lint.rules.host_sweeps import check_gen_030  # noqa: PLC0415
+    from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011  # noqa: PLC0415
+    from ci_lint.rules.pkg_sdist_pax import check_pkg_012  # noqa: PLC0415
+    from ci_lint.rules.pool_select_faults import check_gen_040  # noqa: PLC0415
+    from ci_lint.rules.pool_select_policy import check_gen_034  # noqa: PLC0415
+    from ci_lint.rules.release_forge_cache import check_rel_012  # noqa: PLC0415
+    from ci_lint.rules.release_sdist_gate import check_rel_011  # noqa: PLC0415
+    from ci_lint.rules.script_tests import check_gate_018  # noqa: PLC0415
+    from ci_lint.rules.swatinem_ban import check_cache_025  # noqa: PLC0415
+    from ci_lint.rules.tools import CI_SCRIPT_RE  # noqa: PLC0415
+    from ci_lint.rules.version_published import check_rel_014  # noqa: PLC0415
+    from ci_lint.schema import load_ci_toml  # noqa: PLC0415
+
     repo = Path(args.repo).resolve()
     loaded = load_gate_config(repo)
     config, findings = loaded.config, loaded.findings
@@ -755,6 +839,9 @@ def _cmd_lint(args: argparse.Namespace) -> int:
 
 
 def _cmd_first_pass(args: argparse.Namespace) -> int:
+    from ci_lint.first_pass import collect, render_text  # noqa: PLC0415
+    from ci_lint.github_api import GitHubApiError, default_fetch  # noqa: PLC0415
+
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
         print("ci-lint local-gate first-pass: GITHUB_TOKEN (or GH_TOKEN) is required", file=sys.stderr)
@@ -876,7 +963,7 @@ def register(sub: argparse._SubParsersAction) -> None:  # type: ignore[type-arg]
         help="keep only the newest N merged PRs (default 0: all, paginated); the total is always printed",
     )
     fp.add_argument("--since", required=True, help="ISO date/time; PRs merged at or after it")
-    fp.add_argument("--target", type=float, default=DEFAULT_TARGET)
-    fp.add_argument("--min-prs", type=int, default=DEFAULT_MIN_PRS)
+    fp.add_argument("--target", type=float, default=_DEFAULT_FIRST_PASS_TARGET)
+    fp.add_argument("--min-prs", type=int, default=_DEFAULT_FIRST_PASS_MIN_PRS)
     fp.add_argument("--json", action="store_true")
     fp.set_defaults(func=_cmd_first_pass)

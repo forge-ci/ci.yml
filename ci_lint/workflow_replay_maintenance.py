@@ -6,7 +6,6 @@ from pathlib import Path
 from typing import cast
 
 from ci_lint import repo_identity
-from ci_lint.attestations import load_definition
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding
 from ci_lint.workflow_scan import ParsedYamlFile, as_dict, jobs_of, steps_of
@@ -180,6 +179,8 @@ def non_attestable_jobs(files: tuple[ParsedYamlFile, ...]) -> frozenset[str]:
 
 
 def check_maintenance_attestations(repo: Path, files: tuple[ParsedYamlFile, ...]) -> list[Finding]:
+    from ci_lint.attestations import load_definition  # noqa: PLC0415
+
     loaded = load_definition(repo)
     if loaded is None or loaded.definition is None:
         return []

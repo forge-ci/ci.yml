@@ -30,23 +30,19 @@ mode = shadow), `not-pull-request`, `not-opted-in`, `base-unavailable`,
 
 from __future__ import annotations
 
-import hashlib
 import re
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ci_lint.attestations import Definition, definition_problems
-from ci_lint.attestations import load_definition as load_attestation_definition
-from ci_lint.attestations import verify_commit as verify_attestations
 from ci_lint.finding import Finding, Status
-from ci_lint.gate_python_surfaces import python_surfaces
-from ci_lint.proof_v3 import BaseAnchor, ExternalPrReceipt, resolve_proofs
 from ci_lint.toml_cursor import Cursor, TomlValue
 
 if TYPE_CHECKING:
+    from ci_lint.attestations import Definition
     from ci_lint.local_gate import GateConfig
+    from ci_lint.proof_v3 import BaseAnchor, ExternalPrReceipt
 
 TRUST_MODES: tuple[str, ...] = ("never", "shadow", "enforce")
 # `author_association` values of people who can push to the repository.
@@ -178,6 +174,8 @@ def audit_sampled(head_sha: str, rate: int) -> bool:
 
     if rate <= 0:
         return False
+    import hashlib  # noqa: PLC0415
+
     return int(hashlib.sha256(head_sha.encode()).hexdigest()[:8], 16) % rate == 0
 
 
@@ -205,6 +203,8 @@ def automatic_surfaces(
     out: set[str] = {config_source, "ci-attestations.yml"}
     for argv in (gate_run, *lane_runs):
         out.update(token for token in argv if token in tracked)
+    from ci_lint.gate_python_surfaces import python_surfaces  # noqa: PLC0415
+
     out.update(python_surfaces(repo, rev, tracked, tuple(sorted(out))))
     todo = [f".github/workflows/{wf}" for wf in workflows]
     seen: set[str] = set()
@@ -284,6 +284,7 @@ class _HeadProof:
 
 
 def _resolve_base_trust(repo: Path, base_sha: str) -> _BaseTrust | None:
+    from ci_lint.attestations import load_definition as load_attestation_definition  # noqa: PLC0415
     from ci_lint.local_gate import load_gate_config_at  # noqa: PLC0415 -- local_gate imports this module
 
     loaded = load_gate_config_at(repo, base_sha)
@@ -306,6 +307,8 @@ def _valid_ci_gates(
 ) -> tuple[str, ...]:
     if definition is None:
         return ()
+    from ci_lint.attestations import verify_commit as verify_attestations  # noqa: PLC0415
+
     ages: dict[str, float] = {entry.lane: entry.max_age_hours for entry in definition.lane_max_ages}
     if base is not None:
         ages.update({lane.id: lane.max_age_hours for lane in base.lanes})
@@ -348,6 +351,8 @@ def _check_v3_dag_proof(
     definition = resolved.definition
     if definition is None or definition.proof_policy is None or base_sha is None:
         return None
+    from ci_lint.proof_v3 import resolve_proofs  # noqa: PLC0415
+
     dag = resolve_proofs(
         repo,
         base_sha,
@@ -506,6 +511,8 @@ def decide(repo: Path, inp: TrustInput) -> TrustDecision:  # noqa: C901
         merge_base = _git(repo, "merge-base", inp.base_sha, inp.head_sha).strip()
     except GitError as exc:
         return _no("base-unavailable", f"cannot relate base {inp.base_sha[:12]} to head (fetch full history): {exc}")
+    from ci_lint.attestations import definition_problems  # noqa: PLC0415
+
     for side, rev in (("base", inp.base_sha), ("head", inp.head_sha)):
         problems = definition_problems(repo, rev)
         if problems:

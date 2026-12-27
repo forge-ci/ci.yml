@@ -30,7 +30,6 @@ on the remote side is GEN-021's verified reuse, a different mechanism.
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import posixpath
@@ -319,6 +318,8 @@ def semantic_ci_toml_sha(data: bytes) -> str:
     An unparseable document hashes its bytes instead -- fail closed to
     byte sensitivity rather than pretend we understood the file."""
 
+    import hashlib  # noqa: PLC0415
+
     try:
         parsed = tomllib.loads(data.decode("utf-8"))
     except (tomllib.TOMLDecodeError, UnicodeDecodeError):
@@ -443,6 +444,8 @@ def lane_key(
     document = asdict(header)
     if provider is None:
         document.pop("provider")
+    import hashlib  # noqa: PLC0415
+
     h = hashlib.sha256(json.dumps(document, sort_keys=True).encode())
     ci_sha = semantic_ci_toml_sha(ci_toml) if ci_toml is not None and not lane_runs_ci_lint(lane) else None
     for entry in inputs:

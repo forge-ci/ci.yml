@@ -4,190 +4,73 @@ from __future__ import annotations
 
 import argparse
 import contextlib
-import hashlib
 import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import TYPE_CHECKING
 
-from ci_lint.act_audit import audit as run_act_audit
-from ci_lint.act_audit import render as render_act_audit_text
-from ci_lint.act_audit import to_json_dict as act_audit_to_json_dict
-from ci_lint.attest_cli import register as register_attest
-from ci_lint.attestations import JobDecision
-from ci_lint.cache.audit import AuditError, infer_default_branch, run_audit
-from ci_lint.cache.audit import render_text as render_cache_audit_text
-from ci_lint.cache.audit import to_json_dict as cache_audit_to_json_dict
-from ci_lint.cache.budget import is_forge_ci_env
-from ci_lint.cache.budget import run_budget as cache_run_budget
-from ci_lint.cache.delta import (
-    DeltaError,
-    StaleBaseError,
-    build_manifest,
-    load_manifest,
-    manifest_to_json,
-)
-from ci_lint.cache.delta import (
-    apply as apply_delta,
-)
-from ci_lint.cache.delta import (
-    pack as pack_delta,
-)
-from ci_lint.cache.hit_rate import HitRateError, check_hit_rate
-from ci_lint.cache.hit_rate import render_text as render_hit_rate_text
-from ci_lint.cache.hit_rate import to_json_dict as hit_rate_to_json_dict
-from ci_lint.cache.keys import CacheKeyError, build_delta_key, build_family_key
-from ci_lint.cache.ops import heal as cache_heal
-from ci_lint.cache.ops import janitor as cache_janitor
-from ci_lint.cache.ops import preprune as cache_preprune
-from ci_lint.cache.ops import trim as cache_trim
-from ci_lint.cache.rework import ReworkError, render_rework_text, run_rework
-from ci_lint.cache.save_evidence import SaveEvidenceError, run_save_check
-from ci_lint.cache.save_evidence import render_text as render_save_check_text
-from ci_lint.cache.save_evidence import to_json_dict as save_check_to_json_dict
-from ci_lint.cache.save_ok import SaveOkInputError, SaveOkRequest, evaluate_save_ok
-from ci_lint.cargo_messages import JsonValue, load_artifacts_file
-from ci_lint.cargo_scan import discover_workspace
-from ci_lint.example_drift import ExampleDriftError, compute_example_drift
-from ci_lint.example_drift import render_text as render_example_drift_text
-from ci_lint.example_drift import to_json_dict as example_drift_to_json_dict
-from ci_lint.exceptions import apply_exceptions
-from ci_lint.fbuild_coverage import FbuildCoverageError, check_coverage_preserved, load_coverage_set
-from ci_lint.fbuild_coverage import render_text as render_fbuild_coverage_text
-from ci_lint.fbuild_coverage import to_json_dict as fbuild_coverage_to_json_dict
-from ci_lint.finding import Finding, Status
-from ci_lint.fleet_cli import register as register_fleet
-from ci_lint.gh_repo_cache import register as register_gh_cache
-from ci_lint.github_api import (
-    GitHubApiError,
-    HttpResult,
-    default_delete,
-    default_fetch,
-    default_fetch_status,
-    default_graphql,
-    default_write,
-)
-from ci_lint.hosted_attestations import verified_jobs, verified_merge_group_jobs
-from ci_lint.local_gate_cli import register as register_local_gate
-from ci_lint.merge_policy import (
-    RolloutError,
-)
-from ci_lint.merge_policy import (
-    render_text as render_merge_policy,
-)
-from ci_lint.merge_policy import (
-    rollout as run_merge_rollout,
-)
-from ci_lint.merge_policy import (
-    to_json_dict as merge_policy_to_json_dict,
-)
-from ci_lint.perf import (
-    PERF_SCHEMA_VERSION,
-    PerfCompareError,
-    PerfCompareReport,
-    load_benchmark_file,
-)
-from ci_lint.perf import (
-    compare as perf_compare,
-)
-from ci_lint.perf import (
-    is_gating as perf_is_gating,
-)
-from ci_lint.perf import render_text as render_perf_text
-from ci_lint.perf import to_json_dict as perf_to_json_dict
-from ci_lint.plan import Plan, PlanError, build_act_event, compute_plan
-from ci_lint.precheck import (
-    YAML_TOOLING_RULE,
-    has_violations,
-    render_json,
-    render_text,
-    run_precheck,
-    write_step_summary,
-)
-from ci_lint.proc import run_captured
-from ci_lint.publish_oidc import (
-    OidcCheckError,
-    assert_claims,
-    decode_payload,
-    request_oidc_token,
-)
-from ci_lint.publish_oidc import render as render_oidc_check
-from ci_lint.publish_oidc import to_json_dict as oidc_check_to_json_dict
-from ci_lint.py_lint import register as register_py
-from ci_lint.queue_health_cli import register as register_queue_health
-from ci_lint.release import (
-    ReleaseVerifyError,
-    verify_readback,
-    verify_resume,
-    verify_staged_artifacts,
-    write_release_manifest,
-)
-from ci_lint.release import render_text as render_release_verify_text
-from ci_lint.release import to_json_dict as release_verify_to_json_dict
-from ci_lint.release_resume import register as register_release_resume
-from ci_lint.remote_only import register as register_remote_only
-from ci_lint.reuse import ReuseResult, compute_reuse, empty_result
-from ci_lint.reuse_cli import register as register_reuse
-from ci_lint.rules.agent_docs import register as register_agent_docs
-from ci_lint.rules.cache_payload import (
-    PayloadManifestError,
-    check_cache_007_manifest,
-    load_manifest_paths,
-)
-from ci_lint.rules.cache_static import check_cache_003_setup_uv
-from ci_lint.rules.cache_static import parse_size as cache_parse_size
-from ci_lint.rules.complexity import register as register_complexity
-from ci_lint.rules.contract import extract_bracket_tokens
-from ci_lint.rules.env_registry import register as register_env_registry
-from ci_lint.rules.lint_entrypoint import register as register_lint_entrypoint
-from ci_lint.rules.version_published import Sources, check_rel_014_published
-from ci_lint.rules.workflow_gates import register as register_workflow_gates
-from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage
-from ci_lint.runtime.dylint import render_text as render_dylint_coverage_text
-from ci_lint.runtime.dylint import to_json_dict as dylint_coverage_to_json_dict
-from ci_lint.runtime.gate import QueueReuse, compute_gate
-from ci_lint.runtime.gate import render_text as render_gate_text
-from ci_lint.runtime.gate import to_json_dict as gate_to_json_dict
-from ci_lint.runtime.pr_timing import (
-    HistoryScan,
-    PrTimingError,
-    compute_pr_timing,
-    load_history_file,
-)
-from ci_lint.runtime.pr_timing import render_text as render_pr_timing_text
-from ci_lint.runtime.pr_timing import to_json_dict as pr_timing_to_json_dict
-from ci_lint.runtime.suite import SuiteCheckError, compute_suite_check
-from ci_lint.runtime.suite import render_text as render_suite_check_text
-from ci_lint.runtime.suite import to_json_dict as suite_check_to_json_dict
-from ci_lint.runtime.tests_size import compute_tests_size
-from ci_lint.runtime.tests_size import render_text as render_tests_size_text
-from ci_lint.runtime.tests_size import to_json_dict as tests_size_to_json_dict
-from ci_lint.runtime.toolchain_build import (
-    ToolchainBuildCheckError,
-    compute_toolchain_build_report,
-)
-from ci_lint.runtime.toolchain_build import render_text as render_toolchain_build_text
-from ci_lint.runtime.toolchain_build import to_json_dict as toolchain_build_to_json_dict
-from ci_lint.runtime.units import compute_units
-from ci_lint.runtime.units import render_text as render_units_text
-from ci_lint.runtime.units import to_json_dict as units_to_json_dict
-from ci_lint.runtime.wheel import (
-    check_installed,
-    check_wheel,
-    installed_check_to_json_dict,
-    render_installed_check,
-    render_wheel_check,
-    soldr_requires_floor,
-    wheel_check_to_json_dict,
-)
-from ci_lint.schema import CiToml, load_ci_toml
-from ci_lint.selftest import run_selftest
-from ci_lint.settings_audit import DEFAULT_GATE_CHECK_NAME
-from ci_lint.settings_audit import render_text as render_settings_audit_text
-from ci_lint.settings_audit import run_audit as run_settings_audit
-from ci_lint.settings_audit import to_json_dict as settings_audit_to_json_dict
+if TYPE_CHECKING:
+    from ci_lint.attestations import JobDecision
+    from ci_lint.cache.budget import BudgetVerdict
+    from ci_lint.cargo_messages import JsonValue
+    from ci_lint.finding import Finding
+    from ci_lint.github_api import FetchFn, HttpResult
+    from ci_lint.plan import Plan
+    from ci_lint.reuse import ReuseResult
+    from ci_lint.runtime.gate import QueueReuse
+    from ci_lint.schema import CiToml
+    from ci_lint.workflow_job_names import WorkflowJobNames
+
+_DEFAULT_GATE_CHECK_NAME = "CI OK"
+
+
+def default_fetch(url: str, token: str) -> JsonValue:
+    from ci_lint.github_api import default_fetch as _default_fetch  # noqa: PLC0415
+
+    return _default_fetch(url, token)
+
+
+def default_delete(url: str, token: str) -> None:
+    from ci_lint.github_api import default_delete as _default_delete  # noqa: PLC0415
+
+    _default_delete(url, token)
+
+
+def infer_default_branch(fetch: FetchFn, token: str, repo: str) -> str | None:
+    from ci_lint.cache.audit import infer_default_branch as _infer_default_branch  # noqa: PLC0415
+
+    return _infer_default_branch(fetch, token, repo)
+
+
+def cache_run_budget(
+    ci: CiToml,
+    *,
+    fetch: FetchFn,
+    token: str,
+    repo: str,
+    event_name: str,
+    ref: str,
+    pr_number: int | None,
+    default_branch: str = "main",
+    forge_ci: bool = False,
+) -> BudgetVerdict:
+    from ci_lint.cache.budget import run_budget as _run_budget  # noqa: PLC0415
+
+    return _run_budget(
+        ci,
+        fetch=fetch,
+        token=token,
+        repo=repo,
+        event_name=event_name,
+        ref=ref,
+        pr_number=pr_number,
+        default_branch=default_branch,
+        forge_ci=forge_ci,
+    )
 
 
 @dataclass(frozen=True)
@@ -261,6 +144,7 @@ def _compute_reuse_for_plan(plan: Plan, event_name: str, event: GitHubEvent) -> 
     otherwise (any other event, or missing credentials/context) returns a
     deterministic "reuse nothing" result with no I/O, so this is always
     network-free in unit tests and on push/schedule/workflow_dispatch."""
+    from ci_lint.reuse import compute_reuse, empty_result  # noqa: PLC0415
 
     lane_digests = dict(plan.lane_digests)
     if event_name != "pull_request":
@@ -371,6 +255,10 @@ def _live_cache_findings(ci: CiToml | None, *, default_branch: str | None) -> li
 
     if ci is None:
         return []
+    from ci_lint.cache.audit import AuditError, run_audit  # noqa: PLC0415
+    from ci_lint.finding import Finding, Status  # noqa: PLC0415
+    from ci_lint.github_api import default_graphql  # noqa: PLC0415
+
     token = os.environ.get("GITHUB_TOKEN")
     repo_slug = os.environ.get("GITHUB_REPOSITORY")
     if not token or not repo_slug:
@@ -427,6 +315,10 @@ def _live_release_findings(repo_root: Path, ci: CiToml | None) -> list[Finding]:
 
     if ci is None:
         return []
+    from ci_lint.exceptions import apply_exceptions  # noqa: PLC0415
+    from ci_lint.github_api import default_fetch_status  # noqa: PLC0415
+    from ci_lint.rules.version_published import Sources, check_rel_014_published  # noqa: PLC0415
+
     sources = Sources(
         github=default_fetch_status,
         public=default_fetch_status,
@@ -440,6 +332,8 @@ def _live_release_findings(repo_root: Path, ci: CiToml | None) -> list[Finding]:
 
 
 def _warn_yaml_skipped(findings: tuple[Finding, ...]) -> None:
+    from ci_lint.precheck import YAML_TOOLING_RULE  # noqa: PLC0415
+
     if any(f.rule == YAML_TOOLING_RULE for f in findings):
         print(
             "ci-lint precheck: WARNING: no YAML parser (PyYAML/yq); workflow-parsing rules were skipped, "
@@ -449,6 +343,16 @@ def _warn_yaml_skipped(findings: tuple[Finding, ...]) -> None:
 
 
 def _cmd_precheck(args: argparse.Namespace) -> int:
+    from ci_lint.plan import PlanError, compute_plan  # noqa: PLC0415
+    from ci_lint.precheck import (  # noqa: PLC0415
+        has_violations,
+        render_json,
+        render_text,
+        run_precheck,
+        write_step_summary,
+    )
+    from ci_lint.schema import load_ci_toml  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     event = _load_event(args.event)
     title = args.title if args.title is not None else (_title_from_event(event) or "")
@@ -495,6 +399,9 @@ def _cmd_precheck(args: argparse.Namespace) -> int:
 
 
 def _cmd_plan(args: argparse.Namespace) -> int:
+    from ci_lint.plan import PlanError, build_act_event, compute_plan  # noqa: PLC0415
+    from ci_lint.schema import load_ci_toml  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     _loaded = load_ci_toml(repo_root)
     ci = _loaded.ci
@@ -546,6 +453,8 @@ def _cmd_plan(args: argparse.Namespace) -> int:
 
 
 def _load_ci_or_die(repo_root: Path, command: str) -> CiToml | None:
+    from ci_lint.schema import load_ci_toml  # noqa: PLC0415
+
     _loaded = load_ci_toml(repo_root)
     ci = _loaded.ci
     findings = _loaded.findings
@@ -557,6 +466,13 @@ def _load_ci_or_die(repo_root: Path, command: str) -> CiToml | None:
 
 
 def _cmd_units(args: argparse.Namespace) -> int:
+    from ci_lint.cargo_messages import load_artifacts_file  # noqa: PLC0415
+    from ci_lint.cargo_scan import discover_workspace  # noqa: PLC0415
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.runtime.units import compute_units  # noqa: PLC0415
+    from ci_lint.runtime.units import render_text as render_units_text  # noqa: PLC0415
+    from ci_lint.runtime.units import to_json_dict as units_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "units")
     if ci is None:
@@ -569,6 +485,12 @@ def _cmd_units(args: argparse.Namespace) -> int:
 
 
 def _cmd_tests_size(args: argparse.Namespace) -> int:
+    from ci_lint.cargo_messages import load_artifacts_file  # noqa: PLC0415
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.runtime.tests_size import compute_tests_size  # noqa: PLC0415
+    from ci_lint.runtime.tests_size import render_text as render_tests_size_text  # noqa: PLC0415
+    from ci_lint.runtime.tests_size import to_json_dict as tests_size_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "tests size")
     if ci is None:
@@ -580,6 +502,10 @@ def _cmd_tests_size(args: argparse.Namespace) -> int:
 
 
 def _cmd_suite_check(args: argparse.Namespace) -> int:
+    from ci_lint.runtime.suite import SuiteCheckError, compute_suite_check  # noqa: PLC0415
+    from ci_lint.runtime.suite import render_text as render_suite_check_text  # noqa: PLC0415
+    from ci_lint.runtime.suite import to_json_dict as suite_check_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "suite check")
     if ci is None:
@@ -599,6 +525,10 @@ def _cmd_suite_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_dylint_coverage(args: argparse.Namespace) -> int:
+    from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage  # noqa: PLC0415
+    from ci_lint.runtime.dylint import render_text as render_dylint_coverage_text  # noqa: PLC0415
+    from ci_lint.runtime.dylint import to_json_dict as dylint_coverage_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "dylint coverage")
     if ci is None:
@@ -615,6 +545,10 @@ def _cmd_dylint_coverage(args: argparse.Namespace) -> int:
 
 
 def _cmd_example_drift(args: argparse.Namespace) -> int:
+    from ci_lint.example_drift import ExampleDriftError, compute_example_drift  # noqa: PLC0415
+    from ci_lint.example_drift import render_text as render_example_drift_text  # noqa: PLC0415
+    from ci_lint.example_drift import to_json_dict as example_drift_to_json_dict  # noqa: PLC0415
+
     example_path = Path(args.example)
     repo_ci_toml = Path(args.repo) / "ci.toml"
     try:
@@ -630,6 +564,14 @@ def _cmd_example_drift(args: argparse.Namespace) -> int:
 
 
 def _cmd_fbuild_coverage_check(args: argparse.Namespace) -> int:
+    from ci_lint.fbuild_coverage import (  # noqa: PLC0415
+        FbuildCoverageError,
+        check_coverage_preserved,
+        load_coverage_set,
+    )
+    from ci_lint.fbuild_coverage import render_text as render_fbuild_coverage_text  # noqa: PLC0415
+    from ci_lint.fbuild_coverage import to_json_dict as fbuild_coverage_to_json_dict  # noqa: PLC0415
+
     existing_path = Path(args.existing)
     declared_path = Path(args.declared)
     try:
@@ -647,6 +589,14 @@ def _cmd_fbuild_coverage_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_wheel_check(args: argparse.Namespace) -> int:
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.runtime.wheel import (  # noqa: PLC0415
+        check_wheel,
+        render_wheel_check,
+        soldr_requires_floor,
+        wheel_check_to_json_dict,
+    )
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "wheel check")
     if ci is None:
@@ -658,6 +608,13 @@ def _cmd_wheel_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_wheel_installed(args: argparse.Namespace) -> int:
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.runtime.wheel import (  # noqa: PLC0415
+        check_installed,
+        installed_check_to_json_dict,
+        render_installed_check,
+    )
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "wheel installed")
     if ci is None:
@@ -672,6 +629,8 @@ def _attested_gate_jobs(
 ) -> tuple[JobDecision, ...]:
     if not getattr(args, "attested_workflow", None):
         return ()
+    from ci_lint.hosted_attestations import verified_jobs  # noqa: PLC0415
+
     try:
         return verified_jobs(
             Path(args.repo).resolve(),
@@ -692,6 +651,10 @@ def _queue_gate_jobs(
     """#419 clause 5: merge_group skips need the aggregator's own GET-only re-derivation."""
     if not getattr(args, "attested_workflow", None):
         return None
+    from ci_lint.github_api import default_fetch_status  # noqa: PLC0415
+    from ci_lint.hosted_attestations import verified_merge_group_jobs  # noqa: PLC0415
+    from ci_lint.runtime.gate import QueueReuse  # noqa: PLC0415
+
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
     try:
         return verified_merge_group_jobs(
@@ -776,6 +739,10 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     repo_slug = os.environ.get("GITHUB_REPOSITORY")
     fetch = default_fetch if token and repo_slug else None
 
+    from ci_lint.runtime.gate import compute_gate  # noqa: PLC0415
+    from ci_lint.runtime.gate import render_text as render_gate_text  # noqa: PLC0415
+    from ci_lint.runtime.gate import to_json_dict as gate_to_json_dict  # noqa: PLC0415
+
     report = compute_gate(
         plan,
         needs,
@@ -796,15 +763,17 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     return 0 if report.ok else 1
 
 
-def _native_gate_jobs(args: argparse.Namespace, needs: dict[str, JsonValue]):
-    from ci_lint.workflow_job_names import WorkflowJobNames
-
+def _native_gate_jobs(args: argparse.Namespace, needs: dict[str, JsonValue]) -> WorkflowJobNames | None:
     if not args.workflow_plan:
         return None
+    from ci_lint.workflow_job_names import WorkflowJobNames  # noqa: PLC0415
+
     return WorkflowJobNames.from_gate(Path(args.repo).resolve(), args.workflow_plan, args.gate_job, needs)
 
 
 def _cmd_selftest(_args: argparse.Namespace) -> int:
+    from ci_lint.selftest import run_selftest  # noqa: PLC0415
+
     return run_selftest()
 
 
@@ -812,9 +781,13 @@ def _cmd_selftest(_args: argparse.Namespace) -> int:
 
 
 def _branch_exists(branch: str, token: str, repo_slug: str, repo_root: Path) -> bool:
+    from ci_lint.proc import run_captured  # noqa: PLC0415
+
     for ref in (f"refs/heads/{branch}", f"refs/remotes/origin/{branch}"):
         if run_captured(["git", "-C", str(repo_root), "rev-parse", "--verify", "--quiet", ref]).ok:
             return True
+    from ci_lint.github_api import GitHubApiError  # noqa: PLC0415
+
     try:
         return isinstance(default_fetch(f"https://api.github.com/repos/{repo_slug}/branches/{branch}", token), dict)
     except GitHubApiError:
@@ -875,6 +848,12 @@ def _require_default_branch(explicit: str | None, token: str, repo_slug: str, cm
 
 
 def _cmd_audit(args: argparse.Namespace) -> int:
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.github_api import default_fetch_status  # noqa: PLC0415
+    from ci_lint.settings_audit import render_text as render_settings_audit_text  # noqa: PLC0415
+    from ci_lint.settings_audit import run_audit as run_settings_audit  # noqa: PLC0415
+    from ci_lint.settings_audit import to_json_dict as settings_audit_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "audit")
     if ci is None:
@@ -907,12 +886,14 @@ def _cmd_audit(args: argparse.Namespace) -> int:
 
 def _http_fetch(url: str, token: str) -> HttpResult:
     """The status-carrying GET the merge-policy rollout expects."""
+    from ci_lint.github_api import default_fetch_status  # noqa: PLC0415
 
     return default_fetch_status(url, token)
 
 
 def _http_write(url: str, token: str, method: str, payload: dict[str, JsonValue]) -> HttpResult:
     """The status-carrying PATCH the merge-policy rollout expects."""
+    from ci_lint.github_api import default_write  # noqa: PLC0415
 
     return default_write(url, token, method, payload)
 
@@ -924,6 +905,10 @@ def _cmd_merge_policy(args: argparse.Namespace) -> int:
     repository is in a state this tool must not change (unpoliced auto-merge or
     no required checks), 2 = usage/credentials/repository-listing failure.
     """
+    from ci_lint.merge_policy import RolloutError  # noqa: PLC0415
+    from ci_lint.merge_policy import render_text as render_merge_policy  # noqa: PLC0415
+    from ci_lint.merge_policy import rollout as run_merge_rollout  # noqa: PLC0415
+    from ci_lint.merge_policy import to_json_dict as merge_policy_to_json_dict  # noqa: PLC0415
 
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if not token:
@@ -962,6 +947,15 @@ def _cmd_merge_policy(args: argparse.Namespace) -> int:
 
 
 def _cmd_publish_oidc_check(args: argparse.Namespace) -> int:
+    from ci_lint.publish_oidc import (  # noqa: PLC0415
+        OidcCheckError,
+        assert_claims,
+        decode_payload,
+        request_oidc_token,
+    )
+    from ci_lint.publish_oidc import render as render_oidc_check  # noqa: PLC0415
+    from ci_lint.publish_oidc import to_json_dict as oidc_check_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "publish oidc-check")
     if ci is None:
@@ -1014,6 +1008,20 @@ def _cmd_publish_oidc_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_release_verify(args: argparse.Namespace) -> int:
+    import hashlib  # noqa: PLC0415
+
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.release import (  # noqa: PLC0415
+        ReleaseVerifyError,
+        verify_readback,
+        verify_resume,
+        verify_staged_artifacts,
+        write_release_manifest,
+    )
+    from ci_lint.release import render_text as render_release_verify_text  # noqa: PLC0415
+    from ci_lint.release import to_json_dict as release_verify_to_json_dict  # noqa: PLC0415
+    from ci_lint.runtime.wheel import soldr_requires_floor  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "release verify")
     if ci is None:
@@ -1058,6 +1066,17 @@ def _cmd_release_verify(args: argparse.Namespace) -> int:
 
 
 def _cmd_perf_compare(args: argparse.Namespace) -> int:
+    from ci_lint.perf import (  # noqa: PLC0415
+        PERF_SCHEMA_VERSION,
+        PerfCompareError,
+        PerfCompareReport,
+        load_benchmark_file,
+    )
+    from ci_lint.perf import compare as perf_compare  # noqa: PLC0415
+    from ci_lint.perf import is_gating as perf_is_gating  # noqa: PLC0415
+    from ci_lint.perf import render_text as render_perf_text  # noqa: PLC0415
+    from ci_lint.perf import to_json_dict as perf_to_json_dict  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "perf compare")
     if ci is None:
@@ -1083,6 +1102,16 @@ def _cmd_perf_compare(args: argparse.Namespace) -> int:
 
 
 def _cmd_perf_pr_timing(args: argparse.Namespace) -> int:
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.runtime.pr_timing import (  # noqa: PLC0415
+        HistoryScan,
+        PrTimingError,
+        compute_pr_timing,
+        load_history_file,
+    )
+    from ci_lint.runtime.pr_timing import render_text as render_pr_timing_text  # noqa: PLC0415
+    from ci_lint.runtime.pr_timing import to_json_dict as pr_timing_to_json_dict  # noqa: PLC0415
+
     try:
         scans = [HistoryScan(str(p), load_history_file(Path(p))) for p in args.history]
     except PrTimingError as exc:
@@ -1103,6 +1132,14 @@ def _cmd_perf_pr_timing(args: argparse.Namespace) -> int:
 
 
 def _cmd_rust_toolchain_build_check(args: argparse.Namespace) -> int:
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.runtime.toolchain_build import (  # noqa: PLC0415
+        ToolchainBuildCheckError,
+        compute_toolchain_build_report,
+    )
+    from ci_lint.runtime.toolchain_build import render_text as render_toolchain_build_text  # noqa: PLC0415
+    from ci_lint.runtime.toolchain_build import to_json_dict as toolchain_build_to_json_dict  # noqa: PLC0415
+
     try:
         report = compute_toolchain_build_report([Path(p) for p in (args.log or [])])
     except ToolchainBuildCheckError as exc:
@@ -1125,6 +1162,8 @@ def _parse_tags_arg(raw: str | None) -> tuple[str, ...]:
 
     if not raw:
         return ()
+    from ci_lint.rules.contract import extract_bracket_tokens  # noqa: PLC0415
+
     bracketed = extract_bracket_tokens(raw)
     if bracketed:
         return tuple(bracketed)
@@ -1132,6 +1171,8 @@ def _parse_tags_arg(raw: str | None) -> tuple[str, ...]:
 
 
 def _cmd_cache_key(args: argparse.Namespace) -> int:
+    from ci_lint.cache.keys import CacheKeyError, build_delta_key, build_family_key  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache key")
     if ci is None:
@@ -1155,6 +1196,8 @@ def _cmd_cache_key(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_save_ok(args: argparse.Namespace) -> int:
+    from ci_lint.cache.save_ok import SaveOkInputError, SaveOkRequest, evaluate_save_ok  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache save-ok")
     if ci is None:
@@ -1201,6 +1244,11 @@ def _cmd_cache_payload_check(args: argparse.Namespace) -> int:
     content classes. Pure filesystem -- no ci.toml load needed, since the
     `[cache].never` classes are fixed content patterns, not per-repo
     config."""
+    from ci_lint.rules.cache_payload import (  # noqa: PLC0415
+        PayloadManifestError,
+        check_cache_007_manifest,
+        load_manifest_paths,
+    )
 
     try:
         paths = load_manifest_paths(Path(args.manifest))
@@ -1230,6 +1278,11 @@ def _cmd_cache_payload_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_act_audit(args: argparse.Namespace) -> int:
+    from ci_lint.act_audit import audit as run_act_audit  # noqa: PLC0415
+    from ci_lint.act_audit import render as render_act_audit_text  # noqa: PLC0415
+    from ci_lint.act_audit import to_json_dict as act_audit_to_json_dict  # noqa: PLC0415
+    from ci_lint.rules.cache_static import parse_size as cache_parse_size  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "act audit")
     if ci is None:
@@ -1245,6 +1298,12 @@ def _cmd_act_audit(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_audit(args: argparse.Namespace) -> int:
+    from ci_lint.cache.audit import AuditError, run_audit  # noqa: PLC0415
+    from ci_lint.cache.audit import render_text as render_cache_audit_text  # noqa: PLC0415
+    from ci_lint.cache.audit import to_json_dict as cache_audit_to_json_dict  # noqa: PLC0415
+    from ci_lint.finding import Status  # noqa: PLC0415
+    from ci_lint.github_api import default_graphql  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache audit")
     if ci is None:
@@ -1273,6 +1332,7 @@ def _cmd_cache_rework(args: argparse.Namespace) -> int:
     """CACHE-035 (#148 priority 1) from `--log` evidence -- pure filesystem,
     no token: rebuild-after-exact-hit and cross-step recompiles, both
     `needs_review` evidence for the diagnosis."""
+    from ci_lint.cache.rework import ReworkError, render_rework_text, run_rework  # noqa: PLC0415
 
     try:
         report = run_rework(args.log or [])
@@ -1285,6 +1345,9 @@ def _cmd_cache_rework(args: argparse.Namespace) -> int:
 
 def _cmd_cache_hit_rate(args: argparse.Namespace) -> int:
     """GEN-023 log-evidence clauses (#411): compile-cache stats present and hit rate judged."""
+    from ci_lint.cache.hit_rate import HitRateError, check_hit_rate  # noqa: PLC0415
+    from ci_lint.cache.hit_rate import render_text as render_hit_rate_text  # noqa: PLC0415
+    from ci_lint.cache.hit_rate import to_json_dict as hit_rate_to_json_dict  # noqa: PLC0415
 
     try:
         report = check_hit_rate(
@@ -1302,6 +1365,9 @@ def _cmd_cache_save_check(args: argparse.Namespace) -> int:
     filesystem, no GITHUB_TOKEN/GITHUB_REPOSITORY required (unlike `cache
     audit`'s live listing): the caller already has the job log(s) in hand
     (`gh run view --job <id> --log`) plus the run's own conclusion."""
+    from ci_lint.cache.save_evidence import SaveEvidenceError, run_save_check  # noqa: PLC0415
+    from ci_lint.cache.save_evidence import render_text as render_save_check_text  # noqa: PLC0415
+    from ci_lint.cache.save_evidence import to_json_dict as save_check_to_json_dict  # noqa: PLC0415
 
     try:
         report = run_save_check(
@@ -1319,6 +1385,9 @@ def _cmd_cache_save_check(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_trim(args: argparse.Namespace) -> int:
+    from ci_lint.cache.ops import trim as cache_trim  # noqa: PLC0415
+    from ci_lint.github_api import default_graphql  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache trim")
     if ci is None:
@@ -1348,6 +1417,8 @@ def _resolve_forge_ci_flag(args: argparse.Namespace) -> bool:
         return True
     if getattr(args, "hosted", False):
         return False
+    from ci_lint.cache.budget import is_forge_ci_env  # noqa: PLC0415
+
     return is_forge_ci_env(os.environ)
 
 
@@ -1366,6 +1437,9 @@ def _add_forge_budget_flags(parser: argparse.ArgumentParser) -> None:
 
 
 def _cmd_cache_janitor(args: argparse.Namespace) -> int:
+    from ci_lint.cache.ops import janitor as cache_janitor  # noqa: PLC0415
+    from ci_lint.github_api import default_graphql  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache janitor")
     if ci is None:
@@ -1432,7 +1506,12 @@ def _cmd_cache_budget(args: argparse.Namespace) -> int:
     # [cache.pr] mode "none": an ungated setup-uv saves a PR entry on every
     # push. Report the cause from the workflow files, not just the live
     # symptom (FastLED #4921); a workflow scan, no extra API call.
-    gate_findings = check_cache_003_setup_uv(ci, repo_root) if ci.cache.pr.mode == "none" else []
+    if ci.cache.pr.mode == "none":
+        from ci_lint.rules.cache_static import check_cache_003_setup_uv  # noqa: PLC0415
+
+        gate_findings = check_cache_003_setup_uv(ci, repo_root)
+    else:
+        gate_findings = []
     if args.json:
         payload = verdict.to_json_dict()
         payload["save_gate_findings"] = [{"path": f.path, "message": f.message, "fix": f.fix} for f in gate_findings]
@@ -1455,6 +1534,8 @@ def _cmd_cache_heal(args: argparse.Namespace) -> int:
             return 1
         print(json.dumps(local.to_json_dict(), indent=2) if args.json else local.render())
         return 0
+    from ci_lint.cache.ops import heal as cache_heal  # noqa: PLC0415
+
     creds = _cache_write_creds("heal")
     if creds is None:
         return 1
@@ -1466,6 +1547,9 @@ def _cmd_cache_heal(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_preprune(args: argparse.Namespace) -> int:
+    from ci_lint.cache.ops import preprune as cache_preprune  # noqa: PLC0415
+    from ci_lint.github_api import default_graphql  # noqa: PLC0415
+
     repo_root = Path(args.repo).resolve()
     ci = _load_ci_or_die(repo_root, "cache preprune")
     if ci is None:
@@ -1500,6 +1584,8 @@ def _cmd_cache_preprune(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_delta_manifest(args: argparse.Namespace) -> int:
+    from ci_lint.cache.delta import DeltaError, build_manifest, manifest_to_json  # noqa: PLC0415
+
     try:
         manifest = build_manifest(Path(args.dir))
     except DeltaError as exc:
@@ -1512,6 +1598,9 @@ def _cmd_cache_delta_manifest(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_delta_pack(args: argparse.Namespace) -> int:
+    from ci_lint.cache.delta import DeltaError, load_manifest  # noqa: PLC0415
+    from ci_lint.cache.delta import pack as pack_delta  # noqa: PLC0415
+
     try:
         base = load_manifest(Path(args.base_manifest))
         changed = pack_delta(
@@ -1525,6 +1614,9 @@ def _cmd_cache_delta_pack(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_delta_apply(args: argparse.Namespace) -> int:
+    from ci_lint.cache.delta import DeltaError, StaleBaseError, load_manifest  # noqa: PLC0415
+    from ci_lint.cache.delta import apply as apply_delta  # noqa: PLC0415
+
     try:
         base = load_manifest(Path(args.base_manifest))
     except DeltaError as exc:
@@ -1542,10 +1634,11 @@ def _cmd_cache_delta_apply(args: argparse.Namespace) -> int:
     return 0
 
 
-def build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="ci_lint")
-    sub = parser.add_subparsers(dest="command", required=True)
+_SubParsers = "argparse._SubParsersAction[argparse.ArgumentParser]"
+_Registrar = Callable[["argparse._SubParsersAction[argparse.ArgumentParser]"], None]
 
+
+def _register_precheck(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_precheck = sub.add_parser("precheck", help="run the static precheck")
     p_precheck.add_argument("--repo", default=".")
     p_precheck.add_argument("--local", action="store_true")
@@ -1578,6 +1671,8 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_precheck.set_defaults(func=_cmd_precheck)
 
+
+def _register_plan(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_plan = sub.add_parser("plan", help="compute the flow/tag selection")
     p_plan.add_argument("--repo", default=".")
     p_plan.add_argument("--event-name", default=None)
@@ -1596,12 +1691,16 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_plan.set_defaults(func=_cmd_plan)
 
+
+def _register_units(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_units = sub.add_parser("units", help="compile-unit count + RUST-011 from a cargo --message-format=json run")
     p_units.add_argument("--repo", default=".")
     p_units.add_argument("--artifacts", required=True)
     p_units.add_argument("--json", action="store_true")
     p_units.set_defaults(func=_cmd_units)
 
+
+def _register_tests(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_tests = sub.add_parser("tests", help="test-binary checks")
     tests_sub = p_tests.add_subparsers(dest="tests_command", required=True)
     p_tests_size = tests_sub.add_parser(
@@ -1612,6 +1711,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_tests_size.add_argument("--json", action="store_true")
     p_tests_size.set_defaults(func=_cmd_tests_size)
 
+
+def _register_suite(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_suite = sub.add_parser("suite", help="suite checks: check (TEST-001/002)")
     suite_sub = p_suite.add_subparsers(dest="suite_command", required=True)
     p_suite_check = suite_sub.add_parser(
@@ -1626,6 +1727,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_suite_check.add_argument("--json", action="store_true")
     p_suite_check.set_defaults(func=_cmd_suite_check)
 
+
+def _register_dylint(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_dylint = sub.add_parser("dylint", help="dylint checks: coverage (RUST-003)")
     dylint_sub = p_dylint.add_subparsers(dest="dylint_command", required=True)
     p_dylint_coverage = dylint_sub.add_parser(
@@ -1644,6 +1747,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_dylint_coverage.add_argument("--json", action="store_true")
     p_dylint_coverage.set_defaults(func=_cmd_dylint_coverage)
 
+
+def _register_example(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_example = sub.add_parser("example", help="canonical-example checks: drift")
     example_sub = p_example.add_subparsers(dest="example_command", required=True)
     p_example_drift = example_sub.add_parser(
@@ -1656,6 +1761,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_example_drift.add_argument("--json", action="store_true")
     p_example_drift.set_defaults(func=_cmd_example_drift)
 
+
+def _register_fbuild(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_fbuild = sub.add_parser("fbuild", help="fbuild-shaped coverage-preservation checks (ci.yml#39)")
     fbuild_sub = p_fbuild.add_subparsers(dest="fbuild_command", required=True)
     p_fbuild_coverage = fbuild_sub.add_parser(
@@ -1670,6 +1777,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_fbuild_coverage.add_argument("--json", action="store_true")
     p_fbuild_coverage.set_defaults(func=_cmd_fbuild_coverage_check)
 
+
+def _register_wheel(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_wheel = sub.add_parser("wheel", help="wheel packaging checks (PKG-003/004/005)")
     wheel_sub = p_wheel.add_subparsers(dest="wheel_command", required=True)
     p_wheel_check = wheel_sub.add_parser("check", help="check a built wheel (+ optional sdist) by its own bytes")
@@ -1685,6 +1794,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_wheel_installed.add_argument("--json", action="store_true")
     p_wheel_installed.set_defaults(func=_cmd_wheel_installed)
 
+
+def _register_gate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_gate = sub.add_parser("gate", help="CI OK aggregator: plan.json's required_jobs vs needs.json")
     p_gate.add_argument("--repo", default=".")
     gate_plan = p_gate.add_mutually_exclusive_group(required=True)
@@ -1720,9 +1831,13 @@ def build_parser() -> argparse.ArgumentParser:
     p_gate.add_argument("--json", action="store_true")
     p_gate.set_defaults(func=_cmd_gate)
 
+
+def _register_selftest(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_selftest = sub.add_parser("selftest", help="run ci_lint's own unittest suite")
     p_selftest.set_defaults(func=_cmd_selftest)
 
+
+def _register_cache(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_cache = sub.add_parser(
         "cache", help="cache runtime: key, save-ok, audit, trim, janitor, budget, heal, preprune, delta"
     )
@@ -1940,6 +2055,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_delta_apply.add_argument("--base-manifest", required=True)
     p_delta_apply.set_defaults(func=_cmd_cache_delta_apply)
 
+
+def _register_audit(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_audit = sub.add_parser(
         "audit",
         help="live settings audit: SEC-005/006/007, GEN-006/011/022/034 "
@@ -1951,12 +2068,14 @@ def build_parser() -> argparse.ArgumentParser:
     )
     p_audit.add_argument(
         "--gate-check-name",
-        default=DEFAULT_GATE_CHECK_NAME,
-        help=f"the required-status-check name GEN-011 expects (default: {DEFAULT_GATE_CHECK_NAME!r})",
+        default=_DEFAULT_GATE_CHECK_NAME,
+        help=f"the required-status-check name GEN-011 expects (default: {_DEFAULT_GATE_CHECK_NAME!r})",
     )
     p_audit.add_argument("--json", action="store_true")
     p_audit.set_defaults(func=_cmd_audit)
 
+
+def _register_merge_policy(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_merge = sub.add_parser(
         "merge-policy",
         help="GEN-037 rollout: police auto-merge across owners (dry run unless --apply)",
@@ -1982,6 +2101,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_merge.add_argument("--json", action="store_true")
     p_merge.set_defaults(func=_cmd_merge_policy)
 
+
+def _register_publish(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_publish = sub.add_parser("publish", help="publish checks: oidc-check (issue #6 §7 mock publisher)")
     publish_sub = p_publish.add_subparsers(dest="publish_command", required=True)
 
@@ -1994,6 +2115,10 @@ def build_parser() -> argparse.ArgumentParser:
     p_publish_oidc.add_argument("--expect-event", default="workflow_dispatch")
     p_publish_oidc.add_argument("--json", action="store_true")
     p_publish_oidc.set_defaults(func=_cmd_publish_oidc_check)
+
+
+def _register_release(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.release_resume import register as register_release_resume  # noqa: PLC0415
 
     p_release = sub.add_parser("release", help="release-candidate checks: verify, resume-plan, verify-frozen")
     release_sub = p_release.add_subparsers(dest="release_command", required=True)
@@ -2023,6 +2148,8 @@ def build_parser() -> argparse.ArgumentParser:
     p_release_verify.set_defaults(func=_cmd_release_verify)
     register_release_resume(release_sub)
 
+
+def _register_perf(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_perf = sub.add_parser("perf", help="perf checks: compare, pr-timing (PERF-001)")
     perf_sub = p_perf.add_subparsers(dest="perf_command", required=True)
 
@@ -2033,17 +2160,6 @@ def build_parser() -> argparse.ArgumentParser:
     p_perf_compare.add_argument("--threshold-pct", type=float, default=None)
     p_perf_compare.add_argument("--json", action="store_true")
     p_perf_compare.set_defaults(func=_cmd_perf_compare)
-
-    p_act = sub.add_parser("act", help="local act cache-store checks")
-    act_sub = p_act.add_subparsers(dest="act_command", required=True)
-
-    p_act_audit = act_sub.add_parser(
-        "audit", help="ACT-001: audit a local act cache-server store against [cache].budget/[cache].retired"
-    )
-    p_act_audit.add_argument("--repo", default=".")
-    p_act_audit.add_argument("--store-dir", required=True, help="the act --cache-server-path directory")
-    p_act_audit.add_argument("--json", action="store_true")
-    p_act_audit.set_defaults(func=_cmd_act_audit)
 
     p_perf_pr_timing = perf_sub.add_parser(
         "pr-timing", help="PERF-001: PR timing breach from recorded run-history JSON (>= 2 scans -> --history twice)"
@@ -2058,6 +2174,21 @@ def build_parser() -> argparse.ArgumentParser:
     p_perf_pr_timing.add_argument("--json", action="store_true")
     p_perf_pr_timing.set_defaults(func=_cmd_perf_pr_timing)
 
+
+def _register_act(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    p_act = sub.add_parser("act", help="local act cache-store checks")
+    act_sub = p_act.add_subparsers(dest="act_command", required=True)
+
+    p_act_audit = act_sub.add_parser(
+        "audit", help="ACT-001: audit a local act cache-server store against [cache].budget/[cache].retired"
+    )
+    p_act_audit.add_argument("--repo", default=".")
+    p_act_audit.add_argument("--store-dir", required=True, help="the act --cache-server-path directory")
+    p_act_audit.add_argument("--json", action="store_true")
+    p_act_audit.set_defaults(func=_cmd_act_audit)
+
+
+def _register_rust(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_rust = sub.add_parser("rust", help="rust checks: toolchain-build-check (RUST-009)")
     rust_sub = p_rust.add_subparsers(dest="rust_command", required=True)
 
@@ -2070,26 +2201,180 @@ def build_parser() -> argparse.ArgumentParser:
     p_rust_toolchain_build.add_argument("--json", action="store_true")
     p_rust_toolchain_build.set_defaults(func=_cmd_rust_toolchain_build_check)
 
-    register_fleet(sub)
-    register_gh_cache(sub)
-    register_reuse(sub)
-    register_local_gate(sub)
-    register_attest(sub)
-    register_py(sub)
-    register_remote_only(sub)
-    register_complexity(sub)
-    register_env_registry(sub)
-    register_lint_entrypoint(sub)
-    register_workflow_gates(sub)
-    register_agent_docs(sub)
-    register_queue_health(sub)
 
+def _register_fleet(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.fleet_cli import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_gh_cache(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.gh_repo_cache import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_reuse(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.reuse_cli import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_local_gate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.local_gate_cli import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_attest(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.attest_cli import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_py(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.py_lint import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_remote_only(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.remote_only import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_complexity(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.complexity import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_env_registry(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.env_registry import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_lint_entrypoint(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.lint_entrypoint import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_workflow_gates(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.workflow_gates import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_agent_docs(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.agent_docs import register  # noqa: PLC0415
+
+    register(sub)
+
+
+def _register_queue_health(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.queue_health_cli import register  # noqa: PLC0415
+
+    register(sub)
+
+
+_ALL_REGISTRARS: tuple[_Registrar, ...] = (
+    _register_precheck,
+    _register_plan,
+    _register_units,
+    _register_tests,
+    _register_suite,
+    _register_dylint,
+    _register_example,
+    _register_fbuild,
+    _register_wheel,
+    _register_gate,
+    _register_selftest,
+    _register_cache,
+    _register_audit,
+    _register_merge_policy,
+    _register_publish,
+    _register_release,
+    _register_perf,
+    _register_act,
+    _register_rust,
+    _register_fleet,
+    _register_gh_cache,
+    _register_reuse,
+    _register_local_gate,
+    _register_attest,
+    _register_py,
+    _register_remote_only,
+    _register_complexity,
+    _register_env_registry,
+    _register_lint_entrypoint,
+    _register_workflow_gates,
+    _register_agent_docs,
+    _register_queue_health,
+)
+
+_COMMAND_REGISTRAR: dict[str, _Registrar] = {
+    "precheck": _register_precheck,
+    "plan": _register_plan,
+    "units": _register_units,
+    "tests": _register_tests,
+    "suite": _register_suite,
+    "dylint": _register_dylint,
+    "example": _register_example,
+    "fbuild": _register_fbuild,
+    "wheel": _register_wheel,
+    "gate": _register_gate,
+    "selftest": _register_selftest,
+    "cache": _register_cache,
+    "audit": _register_audit,
+    "merge-policy": _register_merge_policy,
+    "publish": _register_publish,
+    "release": _register_release,
+    "perf": _register_perf,
+    "act": _register_act,
+    "rust": _register_rust,
+    "fleet": _register_fleet,
+    "sync-issues": _register_fleet,
+    "history": _register_fleet,
+    "gh-cache": _register_gh_cache,
+    "reuse-check": _register_reuse,
+    "reuse-report": _register_reuse,
+    "local-gate": _register_local_gate,
+    "attest": _register_attest,
+    "py": _register_py,
+    "remote-only": _register_remote_only,
+    "complexity": _register_complexity,
+    "env-registry": _register_env_registry,
+    "lint-entrypoint": _register_lint_entrypoint,
+    "workflow-gates": _register_workflow_gates,
+    "agent-docs": _register_agent_docs,
+    "queue-health": _register_queue_health,
+}
+
+
+def _build_parser(command: str | None = None) -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="ci_lint")
+    sub = parser.add_subparsers(dest="command", required=True)
+    registrar = _COMMAND_REGISTRAR.get(command) if command is not None else None
+    if registrar is not None:
+        registrar(sub)
+    else:
+        for reg in _ALL_REGISTRARS:
+            reg(sub)
     return parser
 
 
+def build_parser() -> argparse.ArgumentParser:
+    return _build_parser()
+
+
 def main(argv: list[str] | None = None) -> int:
-    parser = build_parser()
-    args = parser.parse_args(argv)
+    effective = sys.argv[1:] if argv is None else argv
+    command = effective[0] if effective and not effective[0].startswith("-") else None
+    parser = _build_parser(command)
+    args = parser.parse_args(effective)
     return int(args.func(args))
 
 
