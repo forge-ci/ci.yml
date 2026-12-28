@@ -28,6 +28,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from dataclasses import dataclass
 from pathlib import Path
 from unittest.mock import patch
 
@@ -179,6 +180,14 @@ def _ci_run(
         "created_at": created_at,
         "head_repository": {"full_name": head_repo},
     }
+
+
+@dataclass(frozen=True)
+class OverlapCase:
+    name: str
+    main: dict[str, str]
+    pr: dict[str, str]
+    merged: dict[str, str] | None = None
 
 
 class CompositionalMergeQueueTest(unittest.TestCase):
@@ -539,81 +548,100 @@ class CompositionalMergeQueueTest(unittest.TestCase):
     # ── Overlapping lane inputs / cross-cutting configs / evil merges ────────
 
     @requires_yaml_tooling
-    def test_overlapping_lane_inputs_fail_closed_with_overlap_rerun(self) -> None:
-        cases: tuple[tuple[str, dict[str, str], dict[str, str], dict[str, str] | None], ...] = (
-            ("both-python", {"ci/a.py": "a = 1\n"}, {"ci/b.py": "b = 2\n"}, None),
+    def test_overlapping_sources(self) -> None:
+        self._check_overlaps(
             (
-                "both-rust",
-                {"crates/core/src/a.rs": "pub fn a() {}\n"},
-                {"crates/core/src/b.rs": "pub fn b() {}\n"},
-                None,
-            ),
-            (
-                "same-file",
-                {"ci/existing.py": "x = 2\n"},
-                {"ci/existing.py": "x = 1\ny = 3\n"},
-                {"ci/existing.py": "x = 2\ny = 3\n"},
-            ),
-            (
-                "main-cargo-toml-pr-rust",
-                {"Cargo.toml": '[package]\nname = "demo"\nversion = "0.2.0"\n'},
-                {"crates/core/src/lib.rs": "pub fn f() -> u32 { 9 }\n"},
-                None,
-            ),
-            (
-                "main-cargo-lock-pr-rust",
-                {"Cargo.lock": "# lock v2\n"},
-                {"crates/core/src/lib.rs": "pub fn f() -> u32 { 9 }\n"},
-                None,
-            ),
-            (
-                "main-rust-toolchain-pr-rust",
-                {"rust-toolchain.toml": '[toolchain]\nchannel = "1.101.0"\n'},
-                {"crates/core/src/lib.rs": "pub fn f() -> u32 { 9 }\n"},
-                None,
-            ),
-            (
-                "main-pyproject-pr-python",
-                {"pyproject.toml": '[project]\nname = "demo2"\n'},
-                {"ci/bar.py": "y = 2\n"},
-                None,
-            ),
-            ("main-py-baseline-pr-python", {"ci/py-lint-baseline.json": '{"a": 1}\n'}, {"ci/bar.py": "y = 2\n"}, None),
-            (
-                "main-stringly-baseline-pr-python",
-                {"ci/python-stringly-baseline.json": '{"a": 1}\n'},
-                {"ci/bar.py": "y = 2\n"},
-                None,
-            ),
-            (
-                "main-local-gate-toml-pr-python",
-                {"local-gate.toml": _scoped_local_gate_toml() + "\n# edit\n"},
-                {"ci/bar.py": "y = 2\n"},
-                None,
-            ),
-            (
-                "main-ci-attestations-pr-python",
-                {"ci-attestations.yml": CI_ATTESTATIONS_SCOPED + "# edit\n"},
-                {"ci/bar.py": "y = 2\n"},
-                None,
-            ),
-            (
-                "main-workflow-pr-python",
-                {".github/workflows/ci.yml": WORKFLOW.replace("PY", sys.executable) + "# edit\n"},
-                {"ci/bar.py": "y = 2\n"},
-                None,
-            ),
-            (
-                "both-cross-cutting",
-                {"Cargo.toml": '[package]\nname = "demo"\nversion = "0.2.0"\n'},
-                {"pyproject.toml": '[project]\nname = "demo2"\n'},
-                None,
-            ),
+                OverlapCase("both-python", {"ci/a.py": "a = 1\n"}, {"ci/b.py": "b = 2\n"}),
+                OverlapCase(
+                    "both-rust",
+                    {"crates/core/src/a.rs": "pub fn a() {}\n"},
+                    {"crates/core/src/b.rs": "pub fn b() {}\n"},
+                ),
+                OverlapCase(
+                    "same-file",
+                    {"ci/existing.py": "x = 2\n"},
+                    {"ci/existing.py": "x = 1\ny = 3\n"},
+                    {"ci/existing.py": "x = 2\ny = 3\n"},
+                ),
+            )
         )
-        for name, main_files, pr_files, merged_override in cases:
-            with self.subTest(case=name):
+
+    @requires_yaml_tooling
+    def test_overlapping_rust_build_inputs(self) -> None:
+        self._check_overlaps(
+            (
+                OverlapCase(
+                    "main-cargo-toml-pr-rust",
+                    {"Cargo.toml": '[package]\nname = "demo"\nversion = "0.2.0"\n'},
+                    {"crates/core/src/lib.rs": "pub fn f() -> u32 { 9 }\n"},
+                ),
+                OverlapCase(
+                    "main-cargo-lock-pr-rust",
+                    {"Cargo.lock": "# lock v2\n"},
+                    {"crates/core/src/lib.rs": "pub fn f() -> u32 { 9 }\n"},
+                ),
+                OverlapCase(
+                    "main-rust-toolchain-pr-rust",
+                    {"rust-toolchain.toml": '[toolchain]\nchannel = "1.101.0"\n'},
+                    {"crates/core/src/lib.rs": "pub fn f() -> u32 { 9 }\n"},
+                ),
+            )
+        )
+
+    @requires_yaml_tooling
+    def test_overlapping_python_build_inputs(self) -> None:
+        self._check_overlaps(
+            (
+                OverlapCase(
+                    "main-pyproject-pr-python",
+                    {"pyproject.toml": '[project]\nname = "demo2"\n'},
+                    {"ci/bar.py": "y = 2\n"},
+                ),
+                OverlapCase(
+                    "main-py-baseline-pr-python",
+                    {"ci/py-lint-baseline.json": '{"a": 1}\n'},
+                    {"ci/bar.py": "y = 2\n"},
+                ),
+                OverlapCase(
+                    "main-stringly-baseline-pr-python",
+                    {"ci/python-stringly-baseline.json": '{"a": 1}\n'},
+                    {"ci/bar.py": "y = 2\n"},
+                ),
+            )
+        )
+
+    @requires_yaml_tooling
+    def test_overlapping_gate_inputs(self) -> None:
+        self._check_overlaps(
+            (
+                OverlapCase(
+                    "main-local-gate-toml-pr-python",
+                    {"local-gate.toml": _scoped_local_gate_toml() + "\n# edit\n"},
+                    {"ci/bar.py": "y = 2\n"},
+                ),
+                OverlapCase(
+                    "main-ci-attestations-pr-python",
+                    {"ci-attestations.yml": CI_ATTESTATIONS_SCOPED + "# edit\n"},
+                    {"ci/bar.py": "y = 2\n"},
+                ),
+                OverlapCase(
+                    "main-workflow-pr-python",
+                    {".github/workflows/ci.yml": WORKFLOW.replace("PY", sys.executable) + "# edit\n"},
+                    {"ci/bar.py": "y = 2\n"},
+                ),
+                OverlapCase(
+                    "both-cross-cutting",
+                    {"Cargo.toml": '[package]\nname = "demo"\nversion = "0.2.0"\n'},
+                    {"pyproject.toml": '[project]\nname = "demo2"\n'},
+                ),
+            )
+        )
+
+    def _check_overlaps(self, cases: tuple[OverlapCase, ...]) -> None:
+        for case in cases:
+            with self.subTest(case=case.name):
                 p_main, p_pr, m_queue = self._make_merge_scenario(
-                    main_files=main_files, pr_files=pr_files, extra_merge_files=merged_override
+                    main_files=case.main, pr_files=case.pr, extra_merge_files=case.merged
                 )
                 fetch = _ReplayFetch(self._fixtures(p_main, p_pr, m_queue))
                 code, stdout, stderr, outputs = self._run_cli_verify(p_main, m_queue, fetch)

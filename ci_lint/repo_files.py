@@ -20,6 +20,10 @@ and build noise: `.git`, `target`, `.venv*`, `.cargo/registry`,
 from __future__ import annotations
 
 import fnmatch
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.proc import run_captured
@@ -134,12 +138,34 @@ def _walk_files(repo_root: Path) -> list[str]:
     return sorted(out)
 
 
+@dataclass(frozen=True)
+class _Inventory:
+    root: Path
+    files: tuple[str, ...]
+
+
+_inventory: ContextVar[_Inventory | None] = ContextVar("precheck_inventory", default=None)
+
+
+@contextmanager
+def share_inventory(repo_root: Path) -> Iterator[None]:
+    """Keep one immutable listing for this read-only pass, never across runs."""
+    token = _inventory.set(_Inventory(repo_root, tuple(list_repo_files(repo_root))))
+    try:
+        yield
+    finally:
+        _inventory.reset(token)
+
+
 def list_repo_files(repo_root: Path) -> list[str]:
     """Repo-relative, forward-slash paths that a real CI checkout of
     `repo_root` would see: git-tracked (or not-yet-tracked-but-not-ignored)
     files when `repo_root` is inside a git work tree, otherwise a
     filesystem walk that skips VCS/build noise."""
 
+    snapshot = _inventory.get()
+    if snapshot is not None and snapshot.root == repo_root:
+        return list(snapshot.files)
     tracked = _git_tracked_files(repo_root)
     if tracked is not None:
         return tracked

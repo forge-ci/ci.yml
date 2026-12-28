@@ -771,10 +771,10 @@ def _native_gate_jobs(args: argparse.Namespace, needs: dict[str, JsonValue]) -> 
     return WorkflowJobNames.from_gate(Path(args.repo).resolve(), args.workflow_plan, args.gate_job, needs)
 
 
-def _cmd_selftest(_args: argparse.Namespace) -> int:
+def _cmd_selftest(args: argparse.Namespace) -> int:
     from ci_lint.selftest import run_selftest  # noqa: PLC0415
 
-    return run_selftest()
+    return run_selftest(jobs=args.jobs)
 
 
 # ── `ci-lint audit` (round-5: SEC-005/006/007, GEN-006/011) ────────────────
@@ -1834,6 +1834,9 @@ def _register_gate(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> 
 
 def _register_selftest(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     p_selftest = sub.add_parser("selftest", help="run ci_lint's own unittest suite")
+    p_selftest.add_argument(
+        "--jobs", type=int, help="worker processes (default: available CPUs up to 48; 1 for serial)"
+    )
     p_selftest.set_defaults(func=_cmd_selftest)
 
 

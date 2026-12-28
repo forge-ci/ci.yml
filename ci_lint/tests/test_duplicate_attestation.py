@@ -129,27 +129,32 @@ class DuplicateRecordTest(_Base):
 
 @requires_yaml_tooling
 class UnreadableRecordTest(_Base):
-    def test_an_unreadable_or_cut_off_record_fails_and_skips_nothing(self) -> None:
-        for gate_trust in (False, True):
-            for name in ("unreadable", "cut-off", "cut-off-after-brace"):
-                with self.subTest(case=name, gate_trust=gate_trust):
-                    _git(self.repo, "checkout", "-qf", "-B", f"{name}-{gate_trust}", self.base)
-                    base = self._adopt_trust() if gate_trust else self.base
-                    self._commit("feature", SOURCE)
-                    record = self._record()
-                    broken = {
-                        "unreadable": "Ci-Attestation: {not json}",
-                        "cut-off": record[: len(record) // 2],
-                        "cut-off-after-brace": "Ci-Attestation: {",
-                    }[name]
-                    head = self._amend([record, broken], local_gate=gate_trust)
-                    self.assertTrue(self._verdict(head).malformed)
-                    code, out = self._attest_verify(head)
-                    self.assertEqual(code, 1, out)
-                    code, out, _err, outputs = self._run_verify(base, head)
-                    self.assertEqual(code, 1, out)
-                    self.assertEqual(outputs["state"], "tampered", out)
-                    self._assert_runs(base, head)
+    def test_unreadable_standalone_record_fails_and_skips_nothing(self) -> None:
+        self._check_unreadable(gate_trust=False)
+
+    def test_unreadable_gate_trust_record_fails_and_skips_nothing(self) -> None:
+        self._check_unreadable(gate_trust=True)
+
+    def _check_unreadable(self, *, gate_trust: bool) -> None:
+        for name in ("unreadable", "cut-off", "cut-off-after-brace"):
+            with self.subTest(case=name, gate_trust=gate_trust):
+                _git(self.repo, "checkout", "-qf", "-B", f"{name}-{gate_trust}", self.base)
+                base = self._adopt_trust() if gate_trust else self.base
+                self._commit("feature", SOURCE)
+                record = self._record()
+                broken = {
+                    "unreadable": "Ci-Attestation: {not json}",
+                    "cut-off": record[: len(record) // 2],
+                    "cut-off-after-brace": "Ci-Attestation: {",
+                }[name]
+                head = self._amend([record, broken], local_gate=gate_trust)
+                self.assertTrue(self._verdict(head).malformed)
+                code, out = self._attest_verify(head)
+                self.assertEqual(code, 1, out)
+                code, out, _err, outputs = self._run_verify(base, head)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(outputs["state"], "tampered", out)
+                self._assert_runs(base, head)
 
 
 if __name__ == "__main__":

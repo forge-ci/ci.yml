@@ -17,6 +17,22 @@ from ci_lint.tests.helpers import init_git_repo
 
 
 class GitScopeTest(unittest.TestCase):
+    def test_inventory_is_private_to_one_root_and_one_pass(self) -> None:
+        from ci_lint.repo_files import share_inventory
+
+        with tempfile.TemporaryDirectory() as tmp:
+            first, second = Path(tmp) / "first", Path(tmp) / "second"
+            first.mkdir()
+            second.mkdir()
+            (first / "a").touch()
+            (second / "b").touch()
+            with share_inventory(first):
+                list_repo_files(first).clear()
+                (first / "new").touch()
+                self.assertEqual(list_repo_files(first), ["a"])
+                self.assertEqual(list_repo_files(second), ["b"])
+            self.assertEqual(list_repo_files(first), ["a", "new"])
+
     def test_inside_a_git_work_tree_respects_gitignore(self) -> None:
         """Round-2A brief, defect 1: a real CI checkout of a repo like the
         template never has a materialized, gitignored `.cargo/registry/**`

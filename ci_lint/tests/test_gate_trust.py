@@ -49,7 +49,9 @@ jobs:
 def _git(repo: Path, *args: str) -> str:
     proc = run_captured(["git", "-C", str(repo), *args])
     if not proc.ok:
-        raise subprocess.CalledProcessError(proc.returncode, ["git", *args], proc.stdout, proc.stderr)
+        failure = subprocess.CalledProcessError(proc.returncode, ["git", *args], proc.stdout, proc.stderr)
+        failure.add_note(proc.stderr.strip())
+        raise failure
     return proc.stdout.strip()
 
 

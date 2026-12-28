@@ -24,7 +24,7 @@ from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay
 from ci_lint.gate_push_prooft import check_push_prooft
 from ci_lint.local_gate import GATE_FILE, check_gate_static
 from ci_lint.remote_only import check_gate_012
-from ci_lint.repo_files import list_repo_files
+from ci_lint.repo_files import list_repo_files, share_inventory
 from ci_lint.rules.acceptance_evidence import check_rel_008
 from ci_lint.rules.agent_docs import check_gen_044
 from ci_lint.rules.bin_artifacts import check_group_bin
@@ -330,6 +330,11 @@ def is_local_run(local_flag: bool) -> bool:
 
 def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live: bool = False) -> PrecheckResult:
     start = time.monotonic()
+    with share_inventory(repo_root):
+        return _run_precheck(repo_root, title=title, local=local, live=live, start=start)
+
+
+def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start: float) -> PrecheckResult:
     _loaded = load_ci_toml(repo_root)
     ci = _loaded.ci
     findings = _loaded.findings
