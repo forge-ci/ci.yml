@@ -982,7 +982,6 @@ ci_lint/soldr_lint_steps.py <module>._invokes ARGV cd88240b66938466
 ci_lint/soldr_lint_steps.py <module>._invokes TAG 4139e0f01724d852
 ci_lint/soldr_lint_steps.py <module>._invokes TAG a9a0dfc867c88bf9
 ci_lint/soldr_lint_steps.py <module>._python_steps TAG a5eb51b99e49ed5e
-ci_lint/soldr_lint_steps.py <module>._python_steps TAG a66f6b64b72d864b
 ci_lint/soldr_lint_steps.py <module>._step_lists TAG caa3a03d052dd00c
 ci_lint/soldr_lint_steps.py <module>.active_checks ARGV d955e7c85da49329
 ci_lint/soldr_lint_steps.py <module>.active_checks TAG 64e32b4534cc8fff

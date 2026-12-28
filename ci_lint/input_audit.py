@@ -53,7 +53,9 @@ CPP = FileClass(
 EXTRA = {
     ("python", "fmt"): RUFF | FileClass(frozenset({".md"})),
     ("python", "lint"): RUFF,
-    ("python", "types"): FileClass(names=frozenset({"mypy.ini", "pyrightconfig.json"})),
+    ("python", "types"): FileClass(names=frozenset({"mypy.ini", "pyrightconfig.json", "baseline.json"})),
+    ("python", "pyrighter"): FileClass(names=frozenset({"pyrightconfig.json", "baseline.json"})),
+    ("python", "basedpyright"): FileClass(names=frozenset({"pyrightconfig.json", "baseline.json"})),
     ("cpp", "fmt"): FileClass(names=frozenset({".clang-format"})),
     ("cpp", "lint"): FileClass(names=frozenset({".clang-tidy"})),
 }

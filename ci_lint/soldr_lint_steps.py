@@ -24,6 +24,7 @@ import re
 import tomllib
 from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path, PurePosixPath
 
 from ci_lint.yaml_io import YamlValue
@@ -33,6 +34,7 @@ SOLDR_TOOLS = frozenset({"soldr"})
 RUFF_CHECK = "python: ruff check"
 RUFF_FORMAT = "python: ruff format"
 BASEDPYRIGHT = "python: basedpyright"
+PYRIGHTER = "python: pyrighter"
 SHELLCHECK = "shell: shellcheck"
 PYTHON_SINCE = (0, 9, 67)
 SHELL_SINCE = (0, 9, 69)
@@ -146,13 +148,31 @@ def _invokes(command: tuple[str, ...], tool: str) -> bool:
     return program == tool
 
 
+class _TypecheckMode(Enum):
+    ALL = "all"
+
+
+def _is_all_mode(table: dict[str, TomlValue]) -> bool:
+    raw = table.get("mode")
+    if raw is None:
+        return True
+    if not isinstance(raw, str):
+        return False
+    try:
+        return _TypecheckMode(raw) is _TypecheckMode.ALL
+    except ValueError:
+        return False
+
+
 def _python_steps(run: LintRun, config: SoldrLintConfig, repo: Path, sorts_imports: bool) -> Iterator[str]:
     declared = config.python_declared or run.suite == "python"
     if not declared or not config.has_step("python") or config.python is False:
         return
     if not (repo / "pyproject.toml").is_file():
         return
-    ruff, pyright = _table(config.python, "ruff"), _table(config.python, "basedpyright")
+    ruff = _table(config.python, "ruff")
+    pyrighter = _table(config.python, "pyrighter")
+    basedpyright = _table(config.python, "basedpyright")
     if not config.extra_runs("ruff"):
         sorted_here = ruff.get("isort", True) or "--isort" in run.flags or sorts_imports
         if ruff.get("check", True) and sorted_here:
@@ -160,8 +180,12 @@ def _python_steps(run: LintRun, config: SoldrLintConfig, repo: Path, sorts_impor
         # `--fix` rewrites the files instead of checking them.
         if (ruff.get("black", True) or "--black" in run.flags) and "--fix" not in run.flags:
             yield RUFF_FORMAT
-    if pyright.get("mode", "all") == "all" and not config.extra_runs("basedpyright"):
-        yield BASEDPYRIGHT
+    has_typecheck_extra = config.extra_runs("pyrighter") or config.extra_runs("basedpyright")
+    if not has_typecheck_extra:
+        if pyrighter and _is_all_mode(pyrighter):
+            yield PYRIGHTER
+        elif _is_all_mode(basedpyright):
+            yield BASEDPYRIGHT
 
 
 def active_checks(command: Sequence[str], repo: Path, *, sorts_imports: bool = False) -> frozenset[str]:
