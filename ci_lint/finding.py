@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from enum import Enum
 
 
-class Status(str, Enum):
+class Status(Enum):
     VIOLATION = "violation"
     APPROVED_EXCEPTION = "approved_exception"
     NEEDS_REVIEW = "needs_review"

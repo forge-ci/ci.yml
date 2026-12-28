@@ -58,11 +58,11 @@ messages or tokens. Standard library only.
 from __future__ import annotations
 
 import json
-import os
 import re
 import signal
+import sys
 import time
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
@@ -70,6 +70,13 @@ from typing import TypeAlias, cast
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote, urlsplit
 from urllib.request import Request, urlopen
+
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from ci_lint import _env  # noqa: E402
+from ci_lint._env import EnvKey  # noqa: E402
 
 JsonValue: TypeAlias = "None | bool | int | float | str | list[JsonValue] | dict[str, JsonValue]"
 
@@ -1062,7 +1069,7 @@ def reserve_runner(
         release_pending(pending, token, post)
 
 
-def wait_budget(env: dict[str, str], now: float) -> float:
+def wait_budget(env: Mapping[str, str], now: float) -> float:
     """What is left of the job's wait budget: the first step records its start in
     RUNNER_TEMP, which the runner empties for each job."""
     directory = env.get("RUNNER_TEMP", "")
@@ -1084,36 +1091,36 @@ def cancelled(signum: int, _frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
-def settings_from_env(env: dict[str, str]) -> Settings:
-    repository = env.get("GITHUB_REPOSITORY", "")
+def settings_from_env(env: Mapping[str, str]) -> Settings:
+    repository = _env.get_str_or(EnvKey.GITHUB_REPOSITORY, env=env)
     return Settings(
-        labels=env.get("POOL_LABELS", ""),
-        onboarded_labels=env.get("POOL_ONBOARDED_LABELS", ""),
-        private_repository=env.get("POOL_PRIVATE_REPOSITORY", "") == "true",
-        fallback=env.get("POOL_FALLBACK", ""),
-        token=env.get("POOL_TOKEN", ""),
-        min_idle=env.get("POOL_MIN_IDLE", ""),
-        mode=env.get("POOL_MODE", "").strip().casefold(),
-        trusted_only=env.get("POOL_TRUSTED_ONLY", "true"),
-        event=env.get("GITHUB_EVENT_NAME", ""),
-        event_path=env.get("GITHUB_EVENT_PATH", ""),
+        labels=_env.get_str_or(EnvKey.POOL_LABELS, env=env),
+        onboarded_labels=_env.get_str_or(EnvKey.POOL_ONBOARDED_LABELS, env=env),
+        private_repository=_env.flag(EnvKey.POOL_PRIVATE_REPOSITORY, env=env),
+        fallback=_env.get_str_or(EnvKey.POOL_FALLBACK, env=env),
+        token=_env.get_str_or(EnvKey.POOL_TOKEN, env=env),
+        min_idle=_env.get_str_or(EnvKey.POOL_MIN_IDLE, env=env),
+        mode=_env.get_str_or(EnvKey.POOL_MODE, env=env).strip().casefold(),
+        trusted_only=_env.get_str_or(EnvKey.POOL_TRUSTED_ONLY, "true", env=env),
+        event=_env.get_str_or(EnvKey.GITHUB_EVENT_NAME, env=env),
+        event_path=_env.get_str_or(EnvKey.GITHUB_EVENT_PATH, env=env),
         repository=repository,
-        owner=env.get("GITHUB_REPOSITORY_OWNER", "") or repository.partition("/")[0],
-        api_url=env.get("GITHUB_API_URL", "") or "https://api.github.com",
-        max_min_idle=env.get("POOL_MAX_MIN_IDLE", ""),
-        bypass_reason=env.get("POOL_BYPASS_REASON", ""),
-        bypass_until=env.get("POOL_BYPASS_UNTIL", ""),
-        source=env.get("POOL_SOURCE", ""),
-        status_url=env.get("POOL_STATUS_URL", ""),
-        count_room=env.get("POOL_COUNT_ROOM", "true"),
-        lease_class=env.get("POOL_LEASE_CLASS", "").strip(),
-        lease_job=env.get("POOL_LEASE_JOB", "").strip(),
-        job_id=env.get("GITHUB_JOB", ""),
-        run_id=env.get("GITHUB_RUN_ID", ""),
-        run_attempt=env.get("GITHUB_RUN_ATTEMPT", ""),
-        git_ref=env.get("GITHUB_REF", ""),
-        oidc_url=env.get("ACTIONS_ID_TOKEN_REQUEST_URL", ""),
-        oidc_token=env.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN", ""),
+        owner=_env.get_str_or(EnvKey.GITHUB_REPOSITORY_OWNER, env=env) or repository.partition("/")[0],
+        api_url=_env.get_str_or(EnvKey.GITHUB_API_URL, env=env) or "https://api.github.com",
+        max_min_idle=_env.get_str_or(EnvKey.POOL_MAX_MIN_IDLE, env=env),
+        bypass_reason=_env.get_str_or(EnvKey.POOL_BYPASS_REASON, env=env),
+        bypass_until=_env.get_str_or(EnvKey.POOL_BYPASS_UNTIL, env=env),
+        source=_env.get_str_or(EnvKey.POOL_SOURCE, env=env),
+        status_url=_env.get_str_or(EnvKey.POOL_STATUS_URL, env=env),
+        count_room=_env.get_str_or(EnvKey.POOL_COUNT_ROOM, "true", env=env),
+        lease_class=_env.get_str_or(EnvKey.POOL_LEASE_CLASS, env=env).strip(),
+        lease_job=_env.get_str_or(EnvKey.POOL_LEASE_JOB, env=env).strip(),
+        job_id=_env.get_str_or(EnvKey.GITHUB_JOB, env=env),
+        run_id=_env.get_str_or(EnvKey.GITHUB_RUN_ID, env=env),
+        run_attempt=_env.get_str_or(EnvKey.GITHUB_RUN_ATTEMPT, env=env),
+        git_ref=_env.get_str_or(EnvKey.GITHUB_REF, env=env),
+        oidc_url=_env.get_str_or(EnvKey.ACTIONS_ID_TOKEN_REQUEST_URL, env=env),
+        oidc_token=_env.get_str_or(EnvKey.ACTIONS_ID_TOKEN_REQUEST_TOKEN, env=env),
     )
 
 
@@ -1128,7 +1135,7 @@ def append(path: str, text: str) -> bool:
     return True
 
 
-def publish(decision: Decision, env: dict[str, str]) -> int:
+def publish(decision: Decision, env: Mapping[str, str]) -> int:
     if decision.refused:
         return publish_refusal(decision, env)
     selected = "self-hosted pool" if decision.pool else "hosted"
@@ -1153,7 +1160,7 @@ def publish(decision: Decision, env: dict[str, str]) -> int:
     return 0
 
 
-def publish_refusal(decision: Decision, env: dict[str, str]) -> int:
+def publish_refusal(decision: Decision, env: Mapping[str, str]) -> int:
     """Fail the step, leaving a `runs-on` that nothing hosted can satisfy."""
     add = f" Configuration fault: {decision.fault}".replace("\n", " ") if decision.fault else ""
     print(f"::error::pool-select: this private repository never runs on hosted runners: {decision.reason}.{add}")
@@ -1167,31 +1174,34 @@ def publish_refusal(decision: Decision, env: dict[str, str]) -> int:
     return 1
 
 
-def repository_is_private(env: dict[str, str], fetch: Fetch) -> bool:
+def repository_is_private(env: Mapping[str, str], fetch: Fetch) -> bool:
     """`schedule` events carry no repository payload: ask the API, and treat a
     failed answer as private. Without a token we are not inside the action."""
-    value = env.get("POOL_PRIVATE_REPOSITORY", "")
-    token = env.get("POOL_REPOSITORY_TOKEN", "")
+    value = _env.get_str_or(EnvKey.POOL_PRIVATE_REPOSITORY, env=env)
+    token = _env.get_str_or(EnvKey.POOL_REPOSITORY_TOKEN, env=env)
     if value or not token:
-        return value == "true"
-    api = env.get("GITHUB_API_URL", "") or "https://api.github.com"
+        return _env.parse_bool(value)
+    api = _env.get_str_or(EnvKey.GITHUB_API_URL, env=env) or "https://api.github.com"
     try:
-        document = fetch(f"{api.rstrip('/')}/repos/{env.get('GITHUB_REPOSITORY', '')}", token)
+        document = fetch(f"{api.rstrip('/')}/repos/{_env.get_str_or(EnvKey.GITHUB_REPOSITORY, env=env)}", token)
     except (OSError, ValueError):
         return True
     return not (isinstance(document, dict) and document.get("private") is False)
 
 
-def publish_config_error(error: ConfigError, env: dict[str, str]) -> int:
+def publish_config_error(error: ConfigError, env: Mapping[str, str]) -> int:
     """Fail the step on an invalid policy input; the action then neither falls back nor selects the pool."""
     print(f"::error::pool-select: {error}")
-    append(env.get("GITHUB_OUTPUT", ""), "config-error=true\n")
-    append(env.get("GITHUB_STEP_SUMMARY", ""), f"### Runner pool selection\n\n**Invalid configuration**: {error}.\n")
+    append(_env.get_str_or(EnvKey.GITHUB_OUTPUT, env=env), "config-error=true\n")
+    append(
+        _env.get_str_or(EnvKey.GITHUB_STEP_SUMMARY, env=env),
+        f"### Runner pool selection\n\n**Invalid configuration**: {error}.\n",
+    )
     return 1
 
 
 def main() -> int:
-    env = dict(os.environ)
+    env = _env.snapshot()
     signal.signal(signal.SIGTERM, cancelled)
     budget = wait_budget(env, time.time())
     try:

@@ -145,7 +145,7 @@ _CONFINED = (
 )
 
 
-class Confinement(str, Enum):
+class Confinement(Enum):
     NONE = "none"  # no `if:` -- runs on every PR
     CONFINED = "confined"
     UNKNOWN = "unknown"

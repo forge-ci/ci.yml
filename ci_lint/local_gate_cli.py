@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import re
 import subprocess
 import sys
@@ -24,6 +23,9 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from ci_lint import _env
+from ci_lint._env import EnvKey
 
 if TYPE_CHECKING:
     from ci_lint.attestations import Definition, JobDecision
@@ -88,7 +90,7 @@ def _config(repo: Path, command: str) -> GateConfig | None:
 
 
 def _event_payload() -> dict[str, JsonValue]:
-    path = os.environ.get("GITHUB_EVENT_PATH")
+    path = _env.get_str(EnvKey.GITHUB_EVENT_PATH)
     if not path or not Path(path).is_file():
         return {}
     try:
@@ -135,14 +137,14 @@ def _remote_tool_candidates(repo: Path) -> list[Path]:
         siblings.extend(d / "scripts" / "remote-gate.py" for d in dirs)
     found = [c for c in siblings if c.is_file()]
     found.sort(key=lambda c: c.stat().st_mtime, reverse=True)
-    data = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local" / "share")
+    data = Path(_env.get_str(EnvKey.XDG_DATA_HOME) or Path.home() / ".local" / "share")
     return [*exact, *found, data / "forge-ci" / _REMOTE_TOOL]
 
 
 def _remote_tool(repo: Path) -> Path | None:
     """forge-ci/gh-runner's remote-gate.py: $CI_LINT_GATE_REMOTE_TOOL, else the
     first existing `_remote_tool_candidates` entry."""
-    explicit = os.environ.get(REMOTE_TOOL_ENV, "").strip()
+    explicit = _env.get_str_or(EnvKey.CI_LINT_GATE_REMOTE_TOOL).strip()
     if explicit:
         path = Path(explicit).expanduser()
         return path if path.is_file() else None
@@ -164,7 +166,7 @@ def _run_remote(repo: Path, host: str, args: argparse.Namespace) -> int:
         return 2
     tool = _remote_tool(repo)
     if tool is None:
-        explicit = os.environ.get(REMOTE_TOOL_ENV, "").strip()
+        explicit = _env.get_str_or(EnvKey.CI_LINT_GATE_REMOTE_TOOL).strip()
         why = (
             f"{REMOTE_TOOL_ENV}={explicit} is not a file"
             if explicit
@@ -179,7 +181,7 @@ def _run_remote(repo: Path, host: str, args: argparse.Namespace) -> int:
             file=sys.stderr,
         )
         return 2
-    env = {k: v for k, v in os.environ.items() if k not in (REMOTE_ENV, REMOTE_TOOL_ENV)}
+    env = _env.without(EnvKey.CI_LINT_GATE_REMOTE, EnvKey.CI_LINT_GATE_REMOTE_TOOL)
     print(f"ci-lint local-gate run: delegating to {host} via {tool}", file=sys.stderr, flush=True)
     try:
         result = subprocess.run(
@@ -196,7 +198,7 @@ def _cmd_run(args: argparse.Namespace) -> int:
     config = _config(repo, "run")
     if config is None:
         return 2
-    host = os.environ.get(REMOTE_ENV, "").strip()
+    host = _env.get_str_or(EnvKey.CI_LINT_GATE_REMOTE).strip()
     if host.lower() not in _REMOTE_OFF:
         return _run_remote(repo, host, args)
     outcome = run_gate(
@@ -439,7 +441,7 @@ def _definition_verdict(repo: Path, inp: TrustInput, payload: dict[str, JsonValu
     if inp.event == "merge_group":
         from ci_lint.merge_queue_trust import merge_group_event  # noqa: PLC0415
 
-        group = merge_group_event(payload, os.environ.get("GITHUB_REPOSITORY"))
+        group = merge_group_event(payload, _env.get_str(EnvKey.GITHUB_REPOSITORY))
         base = base or (group.base_sha if group is not None else None)
     elif inp.event not in ("pull_request", "pull_request_target"):
         return None
@@ -478,7 +480,7 @@ def _apply_definition_verdict(
     verdict = None if local_replay else _definition_verdict(repo, inp, payload)
     if verdict is None or outcome.state == "tampered" or _base_gate_broken(repo, inp.base_sha):
         return outcome
-    if verdict.state == "base-policy-repair" and os.environ.get("GITHUB_ACTIONS") == "true":
+    if verdict.state == "base-policy-repair" and _env.flag(EnvKey.GITHUB_ACTIONS):
         print(f"::warning title=GATE-010 invalid base policy::{verdict.message}")
     return verdict
 
@@ -504,8 +506,8 @@ def _verify_context(args: argparse.Namespace, payload: dict[str, JsonValue]) -> 
     head = head_v if isinstance(head_v := pr.get("head"), dict) else {}
     user = user_v if isinstance(user_v := pr.get("user"), dict) else {}
     base_obj = base_v if isinstance(base_v := pr.get("base"), dict) else {}
-    event = args.event or os.environ.get("GITHUB_EVENT_NAME") or ""
-    sha = args.sha or _str_key(head, "sha") or _str_key(mg, "head_sha") or os.environ.get("GITHUB_SHA")
+    event = args.event or _env.get_str(EnvKey.GITHUB_EVENT_NAME) or ""
+    sha = args.sha or _str_key(head, "sha") or _str_key(mg, "head_sha") or _env.get_str(EnvKey.GITHUB_SHA)
     author = args.author or _str_key(user, "login")
     candidate_base = args.base_sha or _str_key(base_obj, "sha") or _str_key(mg, "base_sha")
     return _VerifyContext(event=event, sha=sha, author=author, candidate_base=candidate_base)
@@ -540,7 +542,7 @@ def _append_trust_outputs(
             report.append(f"[GATE-010] {job.job}: {'skip' if job.skip else 'run'} ({job.reason})")
     for line in report[1:]:
         print(line)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    summary = _env.get_str(EnvKey.GITHUB_STEP_SUMMARY)
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:
             fh.write("\n\n".join(report) + "\n")
@@ -569,7 +571,7 @@ def _cmd_verify(args: argparse.Namespace) -> int:
         return 2
     # ACT is the fleet's local-runner signal. A replay creates proof only
     # after its checks finish; a previous stamp must never skip those checks.
-    local_replay = os.environ.get("ACT", "").strip().lower() == "true"
+    local_replay = _env.flag(EnvKey.ACT)
     policy_input = _trust_input(args, payload, ctx.event, ctx.sha)
     outcome = (
         _verify_policy(repo, config, policy_input, author=ctx.author, local_replay=local_replay)
@@ -578,13 +580,13 @@ def _cmd_verify(args: argparse.Namespace) -> int:
     )
     outcome = _apply_definition_verdict(repo, outcome, policy_input, payload, local_replay=local_replay)
     print(outcome.message)
-    if outcome.exit_code and os.environ.get("GITHUB_ACTIONS") == "true":
+    if outcome.exit_code and _env.flag(EnvKey.GITHUB_ACTIONS):
         print(f"::error title=GATE-003 local gate not run::{outcome.message.splitlines()[0]}")
     lines = [f"attested={'true' if outcome.attested else 'false'}", f"state={outcome.state}"]
     if args.trust:
         _append_trust_outputs(repo, outcome, ctx.event, payload, policy_input, lines, local_replay=local_replay)
     if args.github_output:
-        target = os.environ.get("GITHUB_OUTPUT")
+        target = _env.get_str(EnvKey.GITHUB_OUTPUT)
         if target:
             with open(target, "a", encoding="utf-8") as fh:
                 fh.write("\n".join(lines) + "\n")
@@ -614,9 +616,9 @@ def _trust_decision(
         group = decide_merge_group(
             repo,
             event,
-            merge_group_event(payload, os.environ.get("GITHUB_REPOSITORY")),
+            merge_group_event(payload, _env.get_str(EnvKey.GITHUB_REPOSITORY)),
             fetch=default_fetch_status,
-            token=os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or "",
+            token=_env.get_first(EnvKey.GITHUB_TOKEN, EnvKey.GH_TOKEN) or "",
         )
         return _TrustOutcome(group.decision, group.pr_input or inp)
     return _TrustOutcome(decide_trust(repo, inp), inp)
@@ -716,17 +718,17 @@ def _cmd_check_push(args: argparse.Namespace) -> int:
     from ci_lint.local_gate import WIP_PUSH_ENV, check_push  # noqa: PLC0415
 
     repo = Path(args.repo).resolve()
+    wip_raw = _env.get_str(EnvKey.CI_LINT_GATE_WIP_PUSH)
     push = check_push(
         repo,
         sys.stdin.read(),
-        wip_reason=os.environ.get(WIP_PUSH_ENV),
+        wip_reason=wip_raw,
         remote=args.hook_args[0] if args.hook_args else None,
     )
     code, problems = push.exit_code, push.problems
     for head in push.wip:
         print(
-            f"ci-lint local-gate: WIP push of an unattested head ({WIP_PUSH_ENV}="
-            f"{os.environ[WIP_PUSH_ENV].strip()!r}): {head}",
+            f"ci-lint local-gate: WIP push of an unattested head ({WIP_PUSH_ENV}={(wip_raw or '').strip()!r}): {head}",
             file=sys.stderr,
         )
     if push.mode_defaulted:
@@ -842,7 +844,7 @@ def _cmd_first_pass(args: argparse.Namespace) -> int:
     from ci_lint.first_pass import collect, render_text  # noqa: PLC0415
     from ci_lint.github_api import GitHubApiError, default_fetch  # noqa: PLC0415
 
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    token = _env.get_first(EnvKey.GITHUB_TOKEN, EnvKey.GH_TOKEN)
     if not token:
         print("ci-lint local-gate first-pass: GITHUB_TOKEN (or GH_TOKEN) is required", file=sys.stderr)
         return 2

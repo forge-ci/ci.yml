@@ -4,14 +4,21 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import TYPE_CHECKING, Literal, Sequence
+from enum import Enum
+from typing import TYPE_CHECKING, Sequence
 
 from ci_lint.cargo_messages import JsonValue
 
 if TYPE_CHECKING:
     from ci_lint.first_pass import RunSample
 
-Outcome = Literal["pass", "fail", "unknown"]
+
+class Outcome(Enum):
+    PASS = "pass"
+    FAIL = "fail"
+    UNKNOWN = "unknown"
+
+
 FAILED_CONCLUSIONS = frozenset(("failure", "timed_out", "startup_failure"))
 
 
@@ -28,7 +35,7 @@ class FirstHeadOutcome:
     def to_json_dict(self) -> dict[str, JsonValue]:
         return {
             "head_sha": self.head_sha,
-            "outcome": self.outcome,
+            "outcome": self.outcome.value,
             "reason": self.reason,
             "attested": self.attested,
             "created_at": self.created_at,
@@ -82,12 +89,12 @@ class FirstHeadSummary:
 def summarize(samples: Sequence[PrFirstHead]) -> FirstHeadSummary:
     evidence = tuple(sample.evidence for sample in samples)
     return FirstHeadSummary(
-        sum(e.outcome == "pass" for e in evidence),
-        sum(e.outcome == "fail" for e in evidence),
-        sum(e.outcome == "unknown" for e in evidence),
-        sum(e.attested and e.outcome == "pass" for e in evidence),
-        sum(e.attested and e.outcome == "fail" for e in evidence),
-        sum(e.attested and e.outcome == "unknown" for e in evidence),
+        sum(e.outcome is Outcome.PASS for e in evidence),
+        sum(e.outcome is Outcome.FAIL for e in evidence),
+        sum(e.outcome is Outcome.UNKNOWN for e in evidence),
+        sum(e.attested and e.outcome is Outcome.PASS for e in evidence),
+        sum(e.attested and e.outcome is Outcome.FAIL for e in evidence),
+        sum(e.attested and e.outcome is Outcome.UNKNOWN for e in evidence),
     )
 
 
@@ -167,13 +174,13 @@ def classify_first_head(runs: Sequence[RunSample]) -> FirstHeadOutcome:
     """
     selected = _select(runs)
     if selected.reason:
-        return FirstHeadOutcome("", "unknown", selected.reason)
+        return FirstHeadOutcome("", Outcome.UNKNOWN, selected.reason)
     if any(
         run.attempt_known and run.attempt == 1 and run.status == "completed" and run.conclusion in FAILED_CONCLUSIONS
         for run in selected.runs
     ):
-        return _outcome(selected, "fail", "failed-conclusion")
+        return _outcome(selected, Outcome.FAIL, "failed-conclusion")
     reason = _unknown_reason(selected.runs)
     if reason:
-        return _outcome(selected, "unknown", reason)
-    return _outcome(selected, "pass", "completed-first-attempt")
+        return _outcome(selected, Outcome.UNKNOWN, reason)
+    return _outcome(selected, Outcome.PASS, "completed-first-attempt")

@@ -21,12 +21,13 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import sys
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ci_lint import _env
+from ci_lint._env import EnvKey
 from ci_lint.default_branch_reuse import (
     DEFAULT_MAX_AGE_HOURS,
     DEFAULT_MIN_RUNS,
@@ -99,7 +100,7 @@ def _fetcher(args: argparse.Namespace) -> _MaybeFetcher:
 
 
 def _common_request(args: argparse.Namespace, command: str) -> _CommonRequest:
-    repo = args.repo or os.environ.get("GITHUB_REPOSITORY") or ""
+    repo = args.repo or _env.get_str(EnvKey.GITHUB_REPOSITORY) or ""
     if not REPO_RE.match(repo):
         return _CommonRequest(
             None, _usage(command, f"--repo must be owner/name (got {repo!r}; or set GITHUB_REPOSITORY)")
@@ -152,11 +153,11 @@ def _cmd_reuse_check(args: argparse.Namespace) -> int:
     template = common.template
     if template is None:
         return common.code
-    sha = args.sha or os.environ.get("GITHUB_SHA") or ""
+    sha = args.sha or _env.get_str(EnvKey.GITHUB_SHA) or ""
     if not SHA_RE.match(sha):
         return _usage("reuse-check", f"--sha must be a 40-hex commit SHA (got {sha!r}; or set GITHUB_SHA)")
-    event_name = args.event_name if args.event_name is not None else os.environ.get("GITHUB_EVENT_NAME", "")
-    ref = args.ref if args.ref is not None else os.environ.get("GITHUB_REF", "")
+    event_name = args.event_name if args.event_name is not None else _env.get_str_or(EnvKey.GITHUB_EVENT_NAME)
+    ref = args.ref if args.ref is not None else _env.get_str_or(EnvKey.GITHUB_REF)
     req = replace(template, sha=sha, mode=args.mode, event_name=event_name, ref=ref, queue_evidence=args.queue_evidence)
     got = _fetcher(args)
     fetch, token, table = got.fetch, got.token, got.table
@@ -169,13 +170,13 @@ def _cmd_reuse_check(args: argparse.Namespace) -> int:
     print(json.dumps(document, indent=2) if args.json else render_text(decision))
 
     if args.github_output:
-        gh_out = os.environ.get("GITHUB_OUTPUT")
+        gh_out = _env.get_str(EnvKey.GITHUB_OUTPUT)
         if gh_out:
             with open(gh_out, "a", encoding="utf-8") as fh:
                 fh.write("\n".join(github_output_lines(decision)) + "\n")
         else:
             print("ci-lint reuse-check: --github-output given but GITHUB_OUTPUT is not set", file=sys.stderr)
-    summary = os.environ.get("GITHUB_STEP_SUMMARY")
+    summary = _env.get_str(EnvKey.GITHUB_STEP_SUMMARY)
     if summary:
         try:
             with open(summary, "a", encoding="utf-8") as fh:

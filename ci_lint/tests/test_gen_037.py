@@ -11,6 +11,7 @@ from __future__ import annotations
 import unittest
 
 from ci_lint.cargo_messages import JsonValue
+from ci_lint.finding import Status
 from ci_lint.github_api import HttpResult
 from ci_lint.merge_policy import evaluate, rollout, to_json_dict
 from ci_lint.settings_audit import RepoFacts, SettingsReply, check_gen_037
@@ -70,7 +71,7 @@ class Gen037AuditTest(unittest.TestCase):
     def test_auto_merge_without_required_checks_is_a_violation(self) -> None:
         findings = _findings(True, [])
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].status, "violation")
+        self.assertIs(findings[0].status, Status.VIOLATION)
         self.assertIn("unpoliced", findings[0].message)
 
     def test_auto_merge_policed_by_a_required_check_is_clean(self) -> None:
@@ -87,7 +88,7 @@ class Gen037AuditTest(unittest.TestCase):
         ]
         findings = _findings(True, queue_only)
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].status, "violation")
+        self.assertIs(findings[0].status, Status.VIOLATION)
 
     def test_auto_merge_policed_by_a_queue_rule_is_clean(self) -> None:
         self.assertEqual(_findings(True, [_QUEUE_RULESET]), [])
@@ -95,7 +96,7 @@ class Gen037AuditTest(unittest.TestCase):
     def test_required_checks_without_auto_merge_or_queue_is_a_gap(self) -> None:
         findings = _findings(False, [_REQUIRED_RULESET])
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].status, "needs_review")
+        self.assertIs(findings[0].status, Status.NEEDS_REVIEW)
         self.assertIn("human merge click", findings[0].message)
 
     def test_auto_merge_off_with_no_required_checks_is_not_our_finding(self) -> None:
@@ -104,26 +105,26 @@ class Gen037AuditTest(unittest.TestCase):
     def test_unreadable_settings_are_needs_review_never_a_pass(self) -> None:
         findings = check_gen_037(REPO, SettingsReply(403, {}), None, _NO_PROTECTION, SettingsReply(200, []), BRANCH)
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].status, "needs_review")
+        self.assertIs(findings[0].status, Status.NEEDS_REVIEW)
 
     def test_auto_merge_with_unreadable_rulesets_is_never_a_pass(self) -> None:
         reply, facts = _facts(True)
         findings = check_gen_037(REPO, reply, facts, _NO_PROTECTION, SettingsReply(403, []), BRANCH)
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].status, "needs_review")
+        self.assertIs(findings[0].status, Status.NEEDS_REVIEW)
         self.assertIn("cannot be decided", findings[0].message)
 
     def test_auto_merge_with_unreadable_branch_protection_is_needs_review_not_violation(self) -> None:
         reply, facts = _facts(True)
         findings = check_gen_037(REPO, reply, facts, SettingsReply(403, {}), SettingsReply(200, []), BRANCH)
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0].status, "needs_review")
+        self.assertIs(findings[0].status, Status.NEEDS_REVIEW)
 
     def test_missing_payload_field_is_needs_review(self) -> None:
         reply = SettingsReply(200, {"owner": {"type": "Organization"}})
         facts = RepoFacts(owner_type="Organization", allow_auto_merge=None)
         findings = check_gen_037(REPO, reply, facts, _NO_PROTECTION, SettingsReply(200, []), BRANCH)
-        self.assertEqual(findings[0].status, "needs_review")
+        self.assertIs(findings[0].status, Status.NEEDS_REVIEW)
 
 
 class RolloutVerdictTest(unittest.TestCase):

@@ -2,15 +2,12 @@
 
 from __future__ import annotations
 
-import json
 import unittest
-from collections import Counter
 from pathlib import Path
 
 from ci_lint.typed_records import scan_source, scan_tree
 
 ROOT = Path(__file__).resolve().parents[2]
-BASELINE = Path(__file__).with_name("typed_records_baseline.json")
 
 
 class ScanTest(unittest.TestCase):
@@ -144,29 +141,14 @@ class DataclassIndexTest(unittest.TestCase):
 
 
 class RatchetTest(unittest.TestCase):
-    def test_no_module_exceeds_its_baseline(self) -> None:
-        baseline: dict[str, int] = json.loads(BASELINE.read_text(encoding="utf-8"))["counts"]
-        current = Counter(v.path for v in scan_tree(ROOT, "ci_lint"))
-        grown = {
-            path: (count, baseline.get(path, 0)) for path, count in current.items() if count > baseline.get(path, 0)
-        }
+    def test_no_module_has_untyped_records(self) -> None:
+        violations = scan_tree(ROOT, "ci_lint")
         self.assertEqual(
-            grown,
-            {},
-            "PY-002: use a typed dataclass instead of a record-shaped tuple/dict "
-            f"(module: (now, allowed)) -- {grown}\n"
-            + "\n".join(v.render() for v in scan_tree(ROOT, "ci_lint") if v.path in grown),
+            violations,
+            [],
+            "PY-002: use a typed dataclass instead of a record-shaped tuple/dict\n"
+            + "\n".join(v.render() for v in violations),
         )
-
-    def test_baseline_is_tight(self) -> None:
-        baseline: dict[str, int] = json.loads(BASELINE.read_text(encoding="utf-8"))["counts"]
-        current = Counter(v.path for v in scan_tree(ROOT, "ci_lint"))
-        loose = {
-            path: (current.get(path, 0), allowed)
-            for path, allowed in baseline.items()
-            if current.get(path, 0) < allowed
-        }
-        self.assertEqual(loose, {}, f"PY-002 ratchet: lower these baseline entries to the current count -- {loose}")
 
 
 if __name__ == "__main__":

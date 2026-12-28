@@ -44,7 +44,7 @@ from urllib.parse import quote
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.finding import Finding, Status
-from ci_lint.first_head import FirstHeadOutcome, FirstHeadSummary, PrFirstHead, classify_first_head, summarize
+from ci_lint.first_head import FirstHeadOutcome, FirstHeadSummary, Outcome, PrFirstHead, classify_first_head, summarize
 from ci_lint.github_api import FetchFn
 from ci_lint.local_gate import parse_attestation
 
@@ -239,7 +239,7 @@ def collect(
         head = _d(pr.get("head"))
         branch = _s(head.get("ref"))
         if not branch:
-            first_heads.append(PrFirstHead(pr_number, title, FirstHeadOutcome("", "unknown", "missing-branch")))
+            first_heads.append(PrFirstHead(pr_number, title, FirstHeadOutcome("", Outcome.UNKNOWN, "missing-branch")))
             continue
         created, merged = _ts(_s(pr.get("created_at"))), _ts(_s(pr.get("merged_at")))
         runs: list[RunSample] = []
@@ -343,7 +343,7 @@ def render_text(report: FirstPassReport) -> str:
     for sample in report.first_heads:
         evidence = sample.evidence
         lines.append(
-            f"  #{sample.number:<6} earliest={evidence.outcome} head={evidence.head_sha or 'unknown'} "
+            f"  #{sample.number:<6} earliest={evidence.outcome.value} head={evidence.head_sha or 'unknown'} "
             f"reason={evidence.reason} attested={'yes' if evidence.attested else 'unobserved'}"
         )
     return "\n".join(lines)

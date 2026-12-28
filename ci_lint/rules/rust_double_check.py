@@ -52,7 +52,7 @@ from ci_lint.rules.test_invocations import (
 )
 from ci_lint.rules.tools import CI_SCRIPT_RE
 from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows, steps_of
-from ci_lint.yaml_io import LoadStatus
+from ci_lint.yaml_io import LoadStatus, YamlValue
 
 RULE = "RUST-023"
 _MSRV_RE = re.compile(r"(?<![a-z0-9])msrv(?![a-z0-9])", re.IGNORECASE)
@@ -275,7 +275,9 @@ def _invocation(tokens: tuple[str, ...], path: str, line: int | None, loc: str, 
     return Invocation(found.kind, normalize(found.args), found.toolchain, path, line, loc, raw)
 
 
-def _job_invocations(repo_root: Path, wf_path: str, raw_lines: list[str], job_id: str, job: dict) -> list[Invocation]:
+def _job_invocations(
+    repo_root: Path, wf_path: str, raw_lines: list[str], job_id: str, job: dict[str, YamlValue]
+) -> list[Invocation]:
     out: list[Invocation] = []
     for i, step in enumerate(steps_of(job)):
         run_text = step.get("run")
@@ -376,7 +378,7 @@ def rust_version(repo_root: Path) -> str | None:
     return None
 
 
-def _step_toolchains(job: dict) -> list[str]:
+def _step_toolchains(job: dict[str, YamlValue]) -> list[str]:
     found: list[str] = []
     for step in steps_of(job):
         uses = step.get("uses")
@@ -409,7 +411,7 @@ def _rustup_toolchain(tokens: list[str]) -> list[str]:
     return []
 
 
-def _clause_b(repo_root: Path, job_id: str, job: dict, invs: list[Invocation]) -> list[Finding]:
+def _clause_b(repo_root: Path, job_id: str, job: dict[str, YamlValue], invs: list[Invocation]) -> list[Finding]:
     name = job.get("name")
     if not any(_MSRV_RE.search(t) for t in (job_id, name if isinstance(name, str) else "") if t):
         return []

@@ -19,7 +19,7 @@ from ci_lint.queue_health import Verdict, evaluate
 from ci_lint.queue_health_cli import run_queue_health
 from ci_lint.queue_health_config import HealthConfig, JobBudget, parse_duration
 from ci_lint.queue_health_fetch import Api, ApiResponse, CollectRequest, collect
-from ci_lint.queue_health_issue import apply_issue, issue_marker, plan_issue, read_tracked
+from ci_lint.queue_health_issue import Action, apply_issue, issue_marker, plan_issue, read_tracked
 from ci_lint.queue_health_render import render_markdown, to_json_dict
 from ci_lint.schema import load_ci_toml
 
@@ -186,8 +186,8 @@ class VerdictTest(unittest.TestCase):
         report = _report(FakeGitHub(history(window_runs=5)))
         self.assertEqual(report.verdict, Verdict.INSUFFICIENT)
         self.assertFalse(report.confirmed)
-        self.assertEqual(
-            plan_issue(report, read_tracked(Api(FakeGitHub([])), "o/r", "merge_group", "ci-health")).kind, "none"
+        self.assertIs(
+            plan_issue(report, read_tracked(Api(FakeGitHub([])), "o/r", "merge_group", "ci-health")).kind, Action.NONE
         )
 
     def test_empty_window(self) -> None:
@@ -290,7 +290,7 @@ class BoundedCollectionTest(unittest.TestCase):
         self.assertIn("branch=main", github.calls[1])
 
 
-def _run_issue(github: FakeGitHub, end: datetime = NOW) -> str:
+def _run_issue(github: FakeGitHub, end: datetime = NOW) -> Action:
     api = Api(github)
     tracked = read_tracked(api, "o/r", "merge_group", "ci-health")
     config = HealthConfig()
@@ -306,21 +306,21 @@ class IssueTest(unittest.TestCase):
         unrelated = FakeIssue(7, "ci-health: o/r merge_group regressed", "hand written, no marker")
         other = FakeIssue(8, "other event", issue_marker("o/r", "push") + "\nbody")
         github = FakeGitHub(history(), [unrelated, other])
-        self.assertEqual(_run_issue(github), "create")
+        self.assertIs(_run_issue(github), Action.CREATE)
         self.assertEqual(len(github.issues), 3)
-        self.assertEqual(_run_issue(github), "update")
+        self.assertIs(_run_issue(github), Action.UPDATE)
         self.assertEqual(len(github.issues), 3)
         self.assertEqual(len(github.comments), 1)
 
         ours = github.issues[2]
-        kinds = []
+        kinds: list[Action] = []
         for day in (1, 2, 3):
             end = NOW + DAY * day
             github.runs += [FakeRun(200_000 * day + i, end - DAY + timedelta(hours=i + 1), 25) for i in range(12)]
             kinds.append(_run_issue(github, end))
             if day == 1:  # a repeat of the same window does not count twice
                 _run_issue(github, end)
-        self.assertEqual(kinds, ["update", "update", "close"])
+        self.assertEqual(kinds, [Action.UPDATE, Action.UPDATE, Action.CLOSE])
         self.assertEqual(ours.state, "closed")
         self.assertEqual((unrelated.state, unrelated.body), ("open", "hand written, no marker"))
         self.assertEqual(other.state, "open")
@@ -337,7 +337,7 @@ class IssueTest(unittest.TestCase):
     def test_no_writes_when_incomplete(self) -> None:
         github = FakeGitHub(history())
         github.fail_jobs_status = 429
-        self.assertEqual(_run_issue(github), "none")
+        self.assertIs(_run_issue(github), Action.NONE)
         self.assertEqual(github.writes, [])
 
 

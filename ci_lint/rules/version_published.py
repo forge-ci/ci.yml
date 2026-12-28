@@ -274,7 +274,7 @@ def check_rel_014(repo_root: Path, release: ReleaseDecl | None, *, today: date |
 # ── Live half ───────────────────────────────────────────────────────────────
 
 
-class Presence(str, Enum):
+class Presence(Enum):
     PRESENT = "present"
     ABSENT = "absent"
     UNKNOWN = "unknown"

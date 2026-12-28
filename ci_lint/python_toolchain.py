@@ -147,7 +147,7 @@ def shell_commands(text: str, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tu
             yield command
 
 
-def _cargo_extra_entries(data: dict) -> list[object]:
+def _cargo_extra_entries(data: dict[str, TomlValue]) -> list[object]:
     out: list[object] = []
     for section in ("workspace", "package"):
         table = data.get(section)

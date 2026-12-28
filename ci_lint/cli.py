@@ -5,13 +5,15 @@ from __future__ import annotations
 import argparse
 import contextlib
 import json
-import os
 import re
 import sys
 from collections.abc import Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from ci_lint import _env
+from ci_lint._env import EnvKey
 
 if TYPE_CHECKING:
     from ci_lint.attestations import JobDecision
@@ -94,7 +96,7 @@ def _load_event(path: str | None) -> GitHubEvent:
     workflow step that omitted `--event` silently lost the PR head SHA, and
     title-edit reuse never fired (template-python-rust-cmd#19)."""
     if path is None:
-        path = os.environ.get("GITHUB_EVENT_PATH") or None
+        path = _env.get_str(EnvKey.GITHUB_EVENT_PATH) or None
     if path is None:
         return GitHubEvent({})
     try:
@@ -149,8 +151,8 @@ def _compute_reuse_for_plan(plan: Plan, event_name: str, event: GitHubEvent) -> 
     lane_digests = dict(plan.lane_digests)
     if event_name != "pull_request":
         return empty_result(lane_digests)
-    token = os.environ.get("GITHUB_TOKEN")
-    repo_slug = os.environ.get("GITHUB_REPOSITORY")
+    token = _env.get_str(EnvKey.GITHUB_TOKEN)
+    repo_slug = _env.get_str(EnvKey.GITHUB_REPOSITORY)
     head_sha = _head_sha_from_event(event)
     if not token or not repo_slug:
         return empty_result(lane_digests)
@@ -164,7 +166,7 @@ def _compute_reuse_for_plan(plan: Plan, event_name: str, event: GitHubEvent) -> 
     result = compute_reuse(
         repo=repo_slug,
         head_sha=head_sha,
-        current_run_id=os.environ.get("GITHUB_RUN_ID"),
+        current_run_id=_env.get_str(EnvKey.GITHUB_RUN_ID),
         lane_digests=lane_digests,
         fetch=default_fetch,
         token=token,
@@ -236,7 +238,7 @@ def _plan_github_output_lines(plan: Plan, reuse_result: ReuseResult | None, pr_n
 
 
 def _write_plan_github_output(plan: Plan, reuse_result: ReuseResult | None, pr_number: int | None = None) -> None:
-    gh_out = os.environ.get("GITHUB_OUTPUT")
+    gh_out = _env.get_str(EnvKey.GITHUB_OUTPUT)
     if not gh_out:
         return
     with open(gh_out, "a", encoding="utf-8") as fh:
@@ -259,8 +261,8 @@ def _live_cache_findings(ci: CiToml | None, *, default_branch: str | None) -> li
     from ci_lint.finding import Finding, Status  # noqa: PLC0415
     from ci_lint.github_api import default_graphql  # noqa: PLC0415
 
-    token = os.environ.get("GITHUB_TOKEN")
-    repo_slug = os.environ.get("GITHUB_REPOSITORY")
+    token = _env.get_str(EnvKey.GITHUB_TOKEN)
+    repo_slug = _env.get_str(EnvKey.GITHUB_REPOSITORY)
     if not token or not repo_slug:
         return [
             Finding(
@@ -322,8 +324,8 @@ def _live_release_findings(repo_root: Path, ci: CiToml | None) -> list[Finding]:
     sources = Sources(
         github=default_fetch_status,
         public=default_fetch_status,
-        repo_slug=os.environ.get("GITHUB_REPOSITORY"),
-        token=os.environ.get("GITHUB_TOKEN"),
+        repo_slug=_env.get_str(EnvKey.GITHUB_REPOSITORY),
+        token=_env.get_str(EnvKey.GITHUB_TOKEN),
     )
     found = check_rel_014_published(repo_root, ci.publish.release, sources)
     # `apply_exceptions` also re-reports ci.toml's own exception problems,
@@ -413,7 +415,7 @@ def _cmd_plan(args: argparse.Namespace) -> int:
         return 1
 
     event = _load_event(args.event)
-    event_name = args.event_name or os.environ.get("GITHUB_EVENT_NAME")
+    event_name = args.event_name or _env.get_str(EnvKey.GITHUB_EVENT_NAME)
     if event_name is None:
         print("ci-lint plan: --event-name is required (or set GITHUB_EVENT_NAME)", file=sys.stderr)
         return 1
@@ -636,9 +638,9 @@ def _attested_gate_jobs(
             Path(args.repo).resolve(),
             args.attested_workflow,
             payload,
-            event=os.environ.get("GITHUB_EVENT_NAME", ""),
+            event=_env.get_str_or(EnvKey.GITHUB_EVENT_NAME),
             needs=needs,
-            local_replay=os.environ.get("ACT", "").strip().lower() == "true",
+            local_replay=_env.flag(EnvKey.ACT),
         )
     except (OSError, ValueError) as exc:
         print(f"ci-lint gate: local attestation unavailable: {exc}", file=sys.stderr)
@@ -655,18 +657,18 @@ def _queue_gate_jobs(
     from ci_lint.hosted_attestations import verified_merge_group_jobs  # noqa: PLC0415
     from ci_lint.runtime.gate import QueueReuse  # noqa: PLC0415
 
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
+    token = _env.get_first(EnvKey.GITHUB_TOKEN, EnvKey.GH_TOKEN) or ""
     try:
         return verified_merge_group_jobs(
             Path(args.repo).resolve(),
             args.attested_workflow,
             payload,
-            event=os.environ.get("GITHUB_EVENT_NAME", ""),
+            event=_env.get_str_or(EnvKey.GITHUB_EVENT_NAME),
             needs=needs,
             fetch=default_fetch_status if token else None,
             token=token,
-            repo_slug=os.environ.get("GITHUB_REPOSITORY"),
-            local_replay=os.environ.get("ACT", "").strip().lower() == "true",
+            repo_slug=_env.get_str(EnvKey.GITHUB_REPOSITORY),
+            local_replay=_env.flag(EnvKey.ACT),
         )
     except (OSError, ValueError) as exc:
         return QueueReuse((), unverifiable=f"queue attestation unavailable: {exc}")
@@ -681,7 +683,7 @@ def _gate_plan(args: argparse.Namespace, needs: dict[str, JsonValue]) -> dict[st
             args.workflow_plan,
             args.gate_job,
             needs,
-            event=os.environ.get("GITHUB_EVENT_NAME", ""),
+            event=_env.get_str_or(EnvKey.GITHUB_EVENT_NAME),
         )
     with open(args.plan, encoding="utf-8") as fh:
         plan = json.load(fh)
@@ -734,9 +736,9 @@ def _cmd_gate(args: argparse.Namespace) -> int:
     head_sha = _head_sha_from_event(event)
     # A default-branch push has no pull_request event, so the document's
     # sha is checked against the pushed commit itself.
-    push_sha = os.environ.get("GITHUB_SHA") or head_sha
-    token = os.environ.get("GITHUB_TOKEN")
-    repo_slug = os.environ.get("GITHUB_REPOSITORY")
+    push_sha = _env.get_str(EnvKey.GITHUB_SHA) or head_sha
+    token = _env.get_str(EnvKey.GITHUB_TOKEN)
+    repo_slug = _env.get_str(EnvKey.GITHUB_REPOSITORY)
     fetch = default_fetch if token and repo_slug else None
 
     from ci_lint.runtime.gate import compute_gate  # noqa: PLC0415
@@ -799,7 +801,7 @@ def _branch_memo_path(repo_slug: str) -> Path | None:
     """Per-job memo under $RUNNER_TEMP so several ci-lint steps in one job
     resolve the default branch once; None outside Actions (no memo)."""
 
-    runner_temp = os.environ.get("RUNNER_TEMP")
+    runner_temp = _env.get_str(EnvKey.RUNNER_TEMP)
     if not runner_temp or not repo_slug:
         return None
     return Path(runner_temp) / f"ci-lint-default-branch-{repo_slug.replace('/', '__')}"
@@ -911,7 +913,7 @@ def _cmd_merge_policy(args: argparse.Namespace) -> int:
     from ci_lint.merge_policy import rollout as run_merge_rollout  # noqa: PLC0415
     from ci_lint.merge_policy import to_json_dict as merge_policy_to_json_dict  # noqa: PLC0415
 
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
+    token = _env.get_first(EnvKey.GITHUB_TOKEN, EnvKey.GH_TOKEN)
     if not token:
         print(
             "ci-lint merge-policy: GITHUB_TOKEN (or GH_TOKEN) is required -- this command spans "
@@ -969,9 +971,9 @@ def _cmd_publish_oidc_check(args: argparse.Namespace) -> int:
         )
         return 2
 
-    request_url = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_URL")
-    request_token = os.environ.get("ACTIONS_ID_TOKEN_REQUEST_TOKEN")
-    repository = os.environ.get("GITHUB_REPOSITORY")
+    request_url = _env.get_str(EnvKey.ACTIONS_ID_TOKEN_REQUEST_URL)
+    request_token = _env.get_str(EnvKey.ACTIONS_ID_TOKEN_REQUEST_TOKEN)
+    repository = _env.get_str(EnvKey.GITHUB_REPOSITORY)
     if not request_url or not request_token:
         print(
             "ci-lint publish oidc-check: ACTIONS_ID_TOKEN_REQUEST_URL/_TOKEN not set -- the job needs "
@@ -1231,8 +1233,8 @@ def _cmd_cache_save_ok(args: argparse.Namespace) -> int:
 
 
 def _cache_write_creds(command: str) -> CacheCreds | None:
-    token = os.environ.get("GITHUB_TOKEN")
-    repo_slug = os.environ.get("GITHUB_REPOSITORY")
+    token = _env.get_str(EnvKey.GITHUB_TOKEN)
+    repo_slug = _env.get_str(EnvKey.GITHUB_REPOSITORY)
     if not token or not repo_slug:
         print(f"ci-lint cache {command}: GITHUB_TOKEN and GITHUB_REPOSITORY are required", file=sys.stderr)
         return None
@@ -1420,7 +1422,7 @@ def _resolve_forge_ci_flag(args: argparse.Namespace) -> bool:
         return False
     from ci_lint.cache.budget import is_forge_ci_env  # noqa: PLC0415
 
-    return is_forge_ci_env(os.environ)
+    return is_forge_ci_env(_env.snapshot())
 
 
 def _add_forge_budget_flags(parser: argparse.ArgumentParser) -> None:
@@ -1487,8 +1489,8 @@ def _cmd_cache_budget(args: argparse.Namespace) -> int:
         return 1
     token, repo_slug = creds.token, creds.repo_slug
     event = _load_event(args.event)
-    event_name = args.event_name or os.environ.get("GITHUB_EVENT_NAME") or ""
-    ref = args.ref or os.environ.get("GITHUB_REF") or ""
+    event_name = args.event_name or _env.get_str(EnvKey.GITHUB_EVENT_NAME) or ""
+    ref = args.ref or _env.get_str(EnvKey.GITHUB_REF) or ""
     pr_number = args.pr if args.pr is not None else _pr_number_from_event(event)
     default_branch = _require_default_branch(args.default_branch, token, repo_slug, "cache budget", repo_root)
     if default_branch is None:
@@ -1525,11 +1527,11 @@ def _cmd_cache_budget(args: argparse.Namespace) -> int:
 
 
 def _cmd_cache_heal(args: argparse.Namespace) -> int:
-    if os.environ.get("ACT", "").lower() in ("true", "1"):
+    if _env.flag(EnvKey.ACT):
         from ci_lint.cache.local_heal import LocalHealError, heal_local
 
         try:
-            local = heal_local(os.environ.get("ACTIONS_CACHE_URL", ""), args.key, ref=args.ref, dry_run=args.dry_run)
+            local = heal_local(_env.get_str_or(EnvKey.ACTIONS_CACHE_URL), args.key, ref=args.ref, dry_run=args.dry_run)
         except LocalHealError as exc:
             print(f"ci-lint cache heal: {exc}", file=sys.stderr)
             return 1

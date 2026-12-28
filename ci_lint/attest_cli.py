@@ -16,12 +16,13 @@ required gates were attested.
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 import time
 import urllib.parse
 from pathlib import Path
 
+from ci_lint import _env
+from ci_lint._env import EnvKey
 from ci_lint.attestations import (
     MISSING,
     VALID,
@@ -60,7 +61,7 @@ def gate_family(gate: str, prefix: str = SIDE_FAMILY) -> str:
 
 
 def _write_outputs(lines: list[str]) -> None:
-    target = os.environ.get("GITHUB_OUTPUT")
+    target = _env.get_str(EnvKey.GITHUB_OUTPUT)
     if target:
         with open(target, "a", encoding="utf-8") as fh:
             fh.write("\n".join(lines) + "\n")
@@ -163,7 +164,7 @@ def _configure_context(args: argparse.Namespace) -> int | None:
         from ci_lint.attestation_context import publication_context  # noqa: PLC0415
 
         try:
-            context = publication_context(os.environ)
+            context = publication_context(_env.snapshot())
         except ValueError as exc:
             print(f"ci-lint attest keys: {exc}", file=sys.stderr)
             return 2
@@ -204,15 +205,15 @@ def _publish_keys(args: argparse.Namespace) -> int:
         from ci_lint.attestation_promotion import PromotionInput, promote  # noqa: PLC0415
         from ci_lint.attestations import CommitAttestations, GateStatus  # noqa: PLC0415
 
-        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN") or ""
-        slug = args.github_repo or os.environ.get("GITHUB_REPOSITORY", "")
+        token = _env.get_first(EnvKey.GITHUB_TOKEN, EnvKey.GH_TOKEN) or ""
+        slug = args.github_repo or _env.get_str_or(EnvKey.GITHUB_REPOSITORY)
         promoted = promote(
             repo,
             PromotionInput(
                 slug,
                 lineage.sha,
-                os.environ.get("GITHUB_EVENT_NAME", ""),
-                os.environ.get("GITHUB_REF", ""),
+                _env.get_str_or(EnvKey.GITHUB_EVENT_NAME),
+                _env.get_str_or(EnvKey.GITHUB_REF),
                 args.main_ref.removeprefix("origin/"),
                 int(time.time()),
                 args.promotion_max_age_hours * 3600,
@@ -244,7 +245,7 @@ def _publish_keys(args: argparse.Namespace) -> int:
             f"{', '.join(dropped)} (add save slots and raise --slots)"
         )
         print(f"ci-lint attest keys: {message}", file=sys.stderr)
-        if os.environ.get("GITHUB_ACTIONS") == "true":
+        if _env.flag(EnvKey.GITHUB_ACTIONS):
             print(f"::warning title=ci-attestations side entries truncated::{message}")
     for status in valid[: args.slots]:
         path = out_dir / f"{index}.json"
@@ -286,8 +287,8 @@ def _cmd_resolve(args: argparse.Namespace) -> int:
     if args.keys_file:
         keys = [k.strip() for k in Path(args.keys_file).read_text(encoding="utf-8").splitlines() if k.strip()]
     else:
-        token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-        slug = args.github_repo or os.environ.get("GITHUB_REPOSITORY")
+        token = _env.get_first(EnvKey.GITHUB_TOKEN, EnvKey.GH_TOKEN)
+        slug = args.github_repo or _env.get_str(EnvKey.GITHUB_REPOSITORY)
         if not token or not slug:
             print("ci-lint attest resolve: needs --keys-file, or GITHUB_TOKEN and GITHUB_REPOSITORY", file=sys.stderr)
             return 2

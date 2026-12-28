@@ -5,7 +5,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 
 from ci_lint.cargo_messages import JsonValue
-from ci_lint.first_head import classify_first_head
+from ci_lint.first_head import Outcome, classify_first_head
 from ci_lint.first_pass import RunSample, classify, collect, render_text
 
 EARLY = "2026-10-01T00:01:00Z"
@@ -20,7 +20,7 @@ def run(sha: str = "first", conclusion: str = "success", attempt: int = 1, at: s
 class OutcomeCase:
     name: str
     runs: tuple[RunSample, ...]
-    outcome: str
+    outcome: Outcome
     reason: str
 
 
@@ -30,12 +30,12 @@ class FirstHeadTest(unittest.TestCase):
         self.assertFalse(classify(runs).first_pass)
         evidence = classify_first_head(runs)
         self.assertEqual(evidence.head_sha, "first")
-        self.assertEqual(evidence.outcome, "pass")
+        self.assertIs(evidence.outcome, Outcome.PASS)
         self.assertTrue(evidence.attested)
 
     def test_failed_first_head_stays_failed_after_fix(self) -> None:
         evidence = classify_first_head([run(conclusion="failure"), run("fix", at=LATER)])
-        self.assertEqual(evidence.outcome, "fail")
+        self.assertIs(evidence.outcome, Outcome.FAIL)
         self.assertEqual(evidence.head_sha, "first")
 
     def test_cohort_receipt_keeps_ids_and_normalized_time(self) -> None:
@@ -46,49 +46,49 @@ class FirstHeadTest(unittest.TestCase):
 
     def test_fail_closed_cases(self) -> None:
         cases = (
-            OutcomeCase("no runs", (), "unknown", "no-runs"),
-            OutcomeCase("overwritten rerun", (run(attempt=2),), "unknown", "rerun-history"),
-            OutcomeCase("cancelled", (run(conclusion="cancelled"),), "unknown", "unresolved-conclusion"),
-            OutcomeCase("incomplete", (replace(run(), status="in_progress"),), "unknown", "incomplete-run"),
-            OutcomeCase("missing attempt", (replace(run(), attempt_known=False),), "unknown", "missing-attempt"),
-            OutcomeCase("ambiguous heads", (run(), run("other")), "unknown", "ambiguous-first-head"),
-            OutcomeCase("missing SHA", (run(""),), "unknown", "missing-head-sha"),
-            OutcomeCase("missing time", (run(at=""),), "unknown", "missing-created-at"),
-            OutcomeCase("invalid time", (run(at="garbage"),), "unknown", "invalid-created-at"),
-            OutcomeCase("timeout", (run(conclusion="timed_out"),), "fail", "failed-conclusion"),
-            OutcomeCase("startup failure", (run(conclusion="startup_failure"),), "fail", "failed-conclusion"),
+            OutcomeCase("no runs", (), Outcome.UNKNOWN, "no-runs"),
+            OutcomeCase("overwritten rerun", (run(attempt=2),), Outcome.UNKNOWN, "rerun-history"),
+            OutcomeCase("cancelled", (run(conclusion="cancelled"),), Outcome.UNKNOWN, "unresolved-conclusion"),
+            OutcomeCase("incomplete", (replace(run(), status="in_progress"),), Outcome.UNKNOWN, "incomplete-run"),
+            OutcomeCase("missing attempt", (replace(run(), attempt_known=False),), Outcome.UNKNOWN, "missing-attempt"),
+            OutcomeCase("ambiguous heads", (run(), run("other")), Outcome.UNKNOWN, "ambiguous-first-head"),
+            OutcomeCase("missing SHA", (run(""),), Outcome.UNKNOWN, "missing-head-sha"),
+            OutcomeCase("missing time", (run(at=""),), Outcome.UNKNOWN, "missing-created-at"),
+            OutcomeCase("invalid time", (run(at="garbage"),), Outcome.UNKNOWN, "invalid-created-at"),
+            OutcomeCase("timeout", (run(conclusion="timed_out"),), Outcome.FAIL, "failed-conclusion"),
+            OutcomeCase("startup failure", (run(conclusion="startup_failure"),), Outcome.FAIL, "failed-conclusion"),
             OutcomeCase(
                 "green rerun cannot erase failure",
                 (run(conclusion="failure"), run(attempt=2, at=LATER)),
-                "fail",
+                Outcome.FAIL,
                 "failed-conclusion",
             ),
             OutcomeCase(
                 "later duplicate cancelled run",
                 (run(), run(conclusion="cancelled", at=LATER)),
-                "pass",
+                Outcome.PASS,
                 "completed-first-attempt",
             ),
             OutcomeCase(
                 "initial cancelled run",
                 (run(conclusion="cancelled"), run(at=LATER)),
-                "unknown",
+                Outcome.UNKNOWN,
                 "unresolved-conclusion",
             ),
             OutcomeCase(
                 "same-time duplicate cancellation",
                 (run(), run(conclusion="cancelled")),
-                "unknown",
+                Outcome.UNKNOWN,
                 "unresolved-conclusion",
             ),
-            OutcomeCase("unknown status", (replace(run(), status=""),), "unknown", "incomplete-run"),
-            OutcomeCase("missing conclusion", (run(conclusion=""),), "unknown", "unresolved-conclusion"),
-            OutcomeCase("timezone-less time", (run(at="2026-10-01T00:01:00"),), "unknown", "invalid-created-at"),
+            OutcomeCase("unknown status", (replace(run(), status=""),), Outcome.UNKNOWN, "incomplete-run"),
+            OutcomeCase("missing conclusion", (run(conclusion=""),), Outcome.UNKNOWN, "unresolved-conclusion"),
+            OutcomeCase("timezone-less time", (run(at="2026-10-01T00:01:00"),), Outcome.UNKNOWN, "invalid-created-at"),
         )
         for case in cases:
             with self.subTest(case.name):
                 evidence = classify_first_head(case.runs)
-                self.assertEqual(evidence.outcome, case.outcome)
+                self.assertIs(evidence.outcome, case.outcome)
                 self.assertEqual(evidence.reason, case.reason)
 
     def test_missing_runs_are_unknown_without_changing_strict_denominator(self) -> None:
