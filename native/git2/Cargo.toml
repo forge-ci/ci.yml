@@ -1,0 +1,13 @@
+[package]
+name = "ci-lint-git2"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+[lib]
+name = "ci_lint_git2"
+crate-type = ["cdylib"]
+
+[dependencies]
+git2 = { version = "0.21", default-features = false }
+pyo3 = { version = "0.29", features = ["abi3-py311"] }

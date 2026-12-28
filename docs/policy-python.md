@@ -63,6 +63,20 @@ For growing option sets, use a typed dataclass as the input record ([GEN-045](st
 - **`PY-005` (No `O(N^2)` regex string slicing in loops):** Compile regexes and pass the offset (`pattern.match(text, i)`) instead of slicing `text[i:]` inside a loop (`ci_lint.rules.py_safety`).
 - **`PY-006` (Parallel type checking by default):** `basedpyright` invocations pass `--threads` (bounded to `min(cpu_count, 8)`), and neither `basedpyright` nor `pyrighter` pins `--threads 1` without a same-line `# ci-lint: allow PY-006 <reason>` justification (`ci_lint.rules.py_threads`).
 
+## Typed boundaries inside ci_lint
+
+**Required for new checker code.** Follow [Soldr's quality rules](https://github.com/forge-ci/soldr/blob/main/docs/QUALITY_POLICIES.md) and the [typed command policy](https://github.com/forge-ci/ci.yml/issues/737). Run `python3 -m ci_lint.typed_boundaries` locally. The same AST guard runs in `ci-lint selftest`. Add `--inventory` to see legacy sites with source lines and remedies.
+
+- **STR001–005:** parse closed sets once. Pass plain `Enum` members, not string tags, `StrEnum`, a `str` mixin or multi-string `Literal`. Compare members directly. Keep `.name`/`.value` conversion at a wire boundary.
+- **DICT001 and PY-002:** use frozen dataclasses for input and result records. Dictionaries are for actual indexes and typed serialization, not for passing a bag of fields to another function. The expression check supplements the annotation checker. A parser's name is not an exemption for its local records.
+- **CMD001–002:** expose named operations with validated inputs. Never pass arbitrary argv through a new API or assemble tool commands in callers. A single registered manifest owns argument order, flags and executable choice. New process-backed operations require a managed async transport, one deadline, bounded output, cancellation and cleanup, and typed outcomes. A list passed to `run_captured` is not a typed interface. The original synchronous transport and callers remain migration work, not a template for new launchers.
+
+For example, the [selftest Git reader](../native/git2/README.md) decodes legacy syntax into `GitRead` and `Operation`. Its Rust boundary takes typed fields and an enum, never command text. This is an in-process library read, not an async process-launch implementation.
+
+**Scope:** production Python in `ci_lint/`, not test fixtures or downstream repositories. The inventory in `ci_lint/tests/typed_boundaries_baseline.txt` is the intersection of pre-change sites at `cfced7d` with the surviving sites. Entries identify file, enclosing scope, rule and expression fingerprint. New and changed sites fail, duplicates consume separate entries, and stale entries must be removed. Do not add allowances to make a change pass. Fix the reported code or improve the detector and its tests. No dependency on a hosted checker or Rust toolchain is needed.
+
+This is a syntactic guard, not a proof of dynamic dispatch, all enum types, or process lifecycle semantics. It catches direct subprocess calls, common aliases, and raw command helpers. Review indirect invocation and serialization manually. Fleet enforcement and proof obligations remain tracked separately in [#738](https://github.com/forge-ci/ci.yml/issues/738).
+
 ## Rule catalog
 
 | Rule ID | Mechanical signal | Status |

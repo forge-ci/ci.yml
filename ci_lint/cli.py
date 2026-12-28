@@ -772,9 +772,10 @@ def _native_gate_jobs(args: argparse.Namespace, needs: dict[str, JsonValue]) -> 
 
 
 def _cmd_selftest(args: argparse.Namespace) -> int:
+    from ci_lint.git2_reader import GitBackend
     from ci_lint.selftest import run_selftest  # noqa: PLC0415
 
-    return run_selftest(jobs=args.jobs)
+    return run_selftest(jobs=args.jobs, git_backend=GitBackend(args.git_backend))
 
 
 # ── `ci-lint audit` (round-5: SEC-005/006/007, GEN-006/011) ────────────────
@@ -1836,6 +1837,12 @@ def _register_selftest(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     p_selftest = sub.add_parser("selftest", help="run ci_lint's own unittest suite")
     p_selftest.add_argument(
         "--jobs", type=int, help="worker processes (default: available CPUs up to 48; 1 for serial)"
+    )
+    p_selftest.add_argument(
+        "--git-backend",
+        choices=("auto", "git2", "cli"),
+        default="auto",
+        help="read fixture commits in process when built (auto), require the Rust reader (git2), or use Git (cli)",
     )
     p_selftest.set_defaults(func=_cmd_selftest)
 
