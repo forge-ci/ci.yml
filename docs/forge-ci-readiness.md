@@ -1,6 +1,6 @@
 # Forge CI Repo-Readiness Contract
 
-**Verdict:** Declaring a unified `soldr lint` manifest (`RUST-034`), fleet-aligned toolchain and dependency profiles (`RUST-035`), Dell-first `actions/pool-select` routing (`GEN-034`), node-local cache tier scoping (`CACHE-042`), and fail-fast `outcome_kind` observability (`GEN-036`) unlocks Forge CI's full acceleration stack — lifting cross-repo third-party `zccache` hit rates from `0/187` to `≥85–90%`, cutting warm cross-target lint reruns to `1.53 s`, and preventing 25–30 minute wasted lint runs after early failures.
+**Verdict:** Standardizing every repository (Rust, Python, and polyglot Rust+Python) exclusively on `soldr lint` (`GEN-039`, `RUST-034`, `GATE-020`, [#775](https://github.com/forge-ci/ci.yml/issues/775)) with client-side `zccache fp` fingerprint caching (`< 120s` warm SLA, target `~12s`, `< 1s` unchanged cache hit), fleet-aligned toolchain and dependency profiles (`RUST-035`), Dell-first `actions/pool-select` routing (`GEN-034`), node-local cache tier scoping (`CACHE-042`), and fail-fast `outcome_kind` observability (`GEN-036`) unlocks Forge CI's full acceleration stack — lifting cross-repo third-party `zccache` hit rates from `0/187` to `≥85–90%`, cutting warm cross-target lint reruns to `1.53 s`, and preventing 25–30 minute wasted lint runs after early failures.
 
 This document is the onboarding and architecture contract showing how `soldr` and its `soldrix`, `forge-node`, `setup-soldr`, `zccache`, and `gh-runner` extensions accelerate a Rust or Rust+Python repository. Binding policy rules live in [docs/policy-rust.md](policy-rust.md) (`RUST-034`, `RUST-035`) and [docs/policy-general.md](policy-general.md) (`CACHE-042`, `GEN-036`, `GEN-034`, `CACHE-041`). Companion documents: [docs/artifact-cache.md](artifact-cache.md), [docs/case-studies/attestation-system-retrospective.md](case-studies/attestation-system-retrospective.md), and `forge-ci/gh-runner` [`docs/caches.md`](https://github.com/forge-ci/gh-runner/blob/main/docs/caches.md). Source issues: [forge-ci/ci.yml#585](https://github.com/forge-ci/ci.yml/issues/585), [#595](https://github.com/forge-ci/ci.yml/issues/595), [#596](https://github.com/forge-ci/ci.yml/issues/596), [#601](https://github.com/forge-ci/ci.yml/issues/601), and [#605](https://github.com/forge-ci/ci.yml/issues/605).
 
@@ -10,8 +10,8 @@ Apply these nine items in one pass to make any Rust or Rust+Python repository Fo
 
 | # | Requirement | Exact file / setting | Rule | What it unlocks |
 | --- | --- | --- | --- | --- |
-| 1 | Declare authoritative targets and lint steps once | Root `Cargo.toml`: `[workspace.metadata.soldr].targets`, `[workspace.metadata.soldr.lint]` (`steps`, `dylint_targets`, `extra`), `[workspace.metadata.dylint]` | `RUST-034` | Single-pass metadata (`81 → 1`), shared host-triple Dylint store (`64 → 8`), paired-worker offload (`SOLDR_REMOTE_BUILD=1`) |
-| 2 | Standardize on one lint command everywhere | `soldr lint rust --check --cross-dylint` (optional `./push` / `prooft --push` and warm CI attestation engine) | `RUST-034` | Identical local, paired-worker, and hosted lint plans with shared verdict and zccache hits |
+| 1 | Declare authoritative targets and lint steps once | Root `Cargo.toml`: `[workspace.metadata.soldr].targets`, `[workspace.metadata.soldr.lint]` (`steps`, `dylint_targets`, `extra`), `[workspace.metadata.dylint]`; root `pyproject.toml` for Python (`[tool.ruff]`, `[tool.basedpyright]`) | `RUST-034`, `GEN-039`, `GATE-020` | Single-pass metadata (`81 → 1`), shared host-triple Dylint store (`64 → 8`), unified Rust+Python linting via `soldr lint`, paired-worker offload (`SOLDR_REMOTE_BUILD=1`) |
+| 2 | Standardize exclusively on `soldr lint` + client-side `zccache fp` caching | `soldr lint --check` / `soldr lint rust --check --cross-dylint` (Rust/polyglot) or `soldr lint python --check` (pure Python) — NO standalone `ruff`/`basedpyright`/ad-hoc lint wrappers; local invocations cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check\|mark-success\|mark-failure` | `RUST-034`, `GEN-039`, `#775` | Warm lint `< 120s` (target `~12s`), `< 1s` (`< 1ms` daemon hit) on unchanged trees, identical local, paired-worker, and hosted lint plans |
 | 3 | Float on the fleet stable Rust channel | Root `Cargo.toml`: `[workspace.metadata.soldr.toolchain]` `channel = "floating"`; `rust-toolchain.toml`: concrete MSRV floor (e.g. `channel = "1.100.1"`) | `RUST-035` | Single-PR fleet Rust/Dylint upgrades via `toolchain-channels.v1.json`, cross-repo `zccache` sharing, and warm `public/rustup` / `soldrix` layer hits |
 | 4 | Set the canonical dependency profile block | Root `Cargo.toml`: `[profile.dev.package."*"]` and `[profile.test.package."*"]` with `debug = false`, `opt-level = 0`, `codegen-units = 256`; no undeclared global `--cfg` `rustflags` | `RUST-035` | `≥85–90%` cross-repo third-party `zccache` hit rate (`0/187` fresh `lokr` baseline fixed; `#585`) |
 | 5 | Pin `setup-soldr` `v0.9.65+` and keep threads uncapped | `forge-ci/setup-soldr` `v0.9.65+` (or `@v0` resolving to `v0.9.65+`); no global `NEXTEST_TEST_THREADS=1`; per-slot `SOLDR_CACHE_DIR` unless `FORGE_SOLDR_DELTA=1` | `RUST-034`, `RUST-035` | Warm FS toolchain fast-path, host-shared `nodeSoldrRoot`, v1 extracted-tree reuse, auto-sized Dell test threads |
@@ -22,9 +22,23 @@ Apply these nine items in one pass to make any Rust or Rust+Python repository Fo
 
 ---
 
-## Pillar 1: Unified `soldr lint` engine manifest (`RUST-034`)
+## Pillar 1: Unified `soldr lint` engine manifest & `zccache fp` caching (`RUST-034`, `GEN-039`, `#775`)
 
-Every Rust and Rust+Python repository declares its shipped target triples, lint steps, Dylint library roots, and extra static checks once in root `Cargo.toml`. Both client-optional attestation (`./push` / `prooft --push`) and the dedicated warm CI attestation engine execute the exact same command: `soldr lint rust --check --cross-dylint`.
+**Single Linting Engine (`soldr lint` ONLY).** Every repository (Rust, Python, and polyglot Rust+Python) MUST lint exclusively via `soldr lint` — no standalone `ruff`/`basedpyright`/ad-hoc lint wrappers or alternative linting strategies. Rust and polyglot workspaces declare their shipped target triples, lint steps (`fmt`, `clippy`, `dylint`, `python`), Dylint library roots, and repo-policy `extra` checks once in root `Cargo.toml` (plus root `pyproject.toml` for Python); pure-Python repositories configure Ruff and basedpyright in root `pyproject.toml` and run `soldr lint python --check`. Both client-optional attestation (`./push` / `prooft --push`) and CI workflows execute `soldr lint` directly.
+
+**Warm Lint SLA (`< 120s`, target `~12s`) & Client-Side `zccache fp` Caching.** Warm `soldr lint` runs MUST complete in `< 120s`, targeting `~12s`. Local/client-side lint entrypoints MUST wrap/cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check|mark-success|mark-failure` (two-layer fingerprinting, or `soldr lint`'s built-in `zccache::fingerprint::TwoLayerCache`) so unchanged trees skip in `< 1s` (`< 1ms` daemon hit):
+
+```bash
+# Client-side zccache fp cache pattern (exit 1 = skip / unchanged; exit 0 = run lint)
+if zccache fp --cache-file .cache/soldr-lint-fp.json check --root . --ext rs --ext py --ext toml --exclude target --exclude .cache --exclude .git; then
+  if soldr lint --check; then
+    zccache fp --cache-file .cache/soldr-lint-fp.json mark-success
+  else
+    zccache fp --cache-file .cache/soldr-lint-fp.json mark-failure
+    exit 1
+  fi
+fi
+```
 
 ### Canonical `Cargo.toml` manifest block
 
@@ -49,15 +63,14 @@ targets = [
 libraries = [{ path = "dylints/*" }]
 
 [workspace.metadata.soldr.lint]
-steps = ["fmt", "clippy", "dylint"]
+# Built-in `python` step runs basedpyright + ruff check + ruff format --check
+# directly from root `pyproject.toml` (`GEN-039`, `GATE-020`, `#775`).
+steps = ["fmt", "clippy", "dylint", "python"]
 # Declarative Dylint target scope (`DylintTargetScope`, soldr#4530 S2):
 # "all" (every declared target), "host", or an explicit triple list.
 dylint_targets = "all"
-# Fast static, Python (`GATE-020`), and repo-policy guards.
+# Repo-policy guards that `soldr lint` does not execute natively.
 extra = [
-    ["uv", "run", "--no-project", "basedpyright"],
-    ["uv", "run", "--no-project", "ruff", "check", "--select", "I"],
-    ["uv", "run", "--no-project", "ruff", "format", "--check"],
     ["uv", "run", "--no-project", "python", "ci/check_policy.py"],
 ]
 ```

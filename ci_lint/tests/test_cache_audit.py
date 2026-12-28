@@ -820,7 +820,6 @@ class LiveExcessShapesTest(unittest.TestCase):
     """
 
     def test_a_shapes_family_is_not_charged_max_times_cardinality(self) -> None:
-
         from ci_lint.cache.audit import _check_family_live_excess
         from ci_lint.schema import CacheShape
 

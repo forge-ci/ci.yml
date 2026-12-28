@@ -293,7 +293,6 @@ class _Gate:
 
 
 def _reuse_check_runs(repo_root: Path, doc: dict[str, YamlValue]) -> _ReuseRuns:
-
     reuse_jobs: set[str] = set()
     lines: list[str] = []
     for job_id, job in jobs_of(doc).items():

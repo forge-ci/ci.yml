@@ -610,7 +610,6 @@ class LruFootprintTest(unittest.TestCase):
         return _replace(ci, cache=_replace(ci.cache, family={"compile": fam}))
 
     def _entry(self, eid: int, used: str, mb: int) -> object:
-
         return ClassifiedEntry(
             entry=CacheEntry(
                 id=eid,
