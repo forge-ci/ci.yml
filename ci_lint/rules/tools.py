@@ -44,6 +44,7 @@ from ci_lint.repo_files import list_repo_files
 from ci_lint.schema import CiToml
 from ci_lint.soldr_lint_steps import (
     BASEDPYRIGHT,
+    PYRIGHTER,
     PYTHON_SINCE,
     RUFF_CHECK,
     RUFF_FORMAT,
@@ -816,6 +817,7 @@ _SOLDR_LINT_KIND: dict[str, str] = {
     RUFF_CHECK: "ruff-check",
     RUFF_FORMAT: "ruff-format-check",
     BASEDPYRIGHT: "basedpyright",
+    PYRIGHTER: "basedpyright",
 }
 
 

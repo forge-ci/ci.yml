@@ -21,6 +21,7 @@ from ci_lint.python_toolchain import (
 )
 from ci_lint.soldr_lint_steps import (
     BASEDPYRIGHT,
+    PYRIGHTER,
     PYTHON_SINCE,
     RUFF_CHECK,
     RUFF_FORMAT,
@@ -38,8 +39,13 @@ SOLDR_FIX = (
 PYTHON_LINT = tuple(
     GateDef(f"python/all/{check}", "py-static") for check in ("basedpyright", "ruff-check", "ruff-format")
 )
+PYTHON_LINT_PYRIGHTER = tuple(
+    GateDef(f"python/all/{check}", "py-static") for check in ("pyrighter", "ruff-check", "ruff-format")
+)
+PYTHON_LINT_ALL = (*PYTHON_LINT_PYRIGHTER, GateDef("python/all/basedpyright", "py-static"))
 SOLDR_CHECKS: dict[str, str] = {
     BASEDPYRIGHT: "basedpyright",
+    PYRIGHTER: "basedpyright",
     RUFF_CHECK: "Ruff check with I",
     RUFF_FORMAT: "Ruff format --check",
 }
@@ -51,6 +57,7 @@ CONFIG_NAMES: frozenset[str] = frozenset(
         "ruff.toml",
         ".ruff.toml",
         "py-lint-baseline.json",
+        "py_lint_baseline.json",
         "python-stringly-baseline.json",
     }
 )
@@ -86,14 +93,16 @@ def require_python_attestation(repo: Path, base: str, head: str) -> str | None:
     """Return an unattested notice if Python changed and lacks valid client proof."""
     if not python_changed(repo, base, head):
         return None
-    definition = Definition(VERSION, PYTHON_LINT, (), RULE)
+    definition = Definition(VERSION, PYTHON_LINT_ALL, (), RULE)
     result = verify_commit(repo, head, definition, max_age_hours={})
-    required = {gate.path for gate in PYTHON_LINT}
-    if required <= set(result.valid) and not result.malformed:
+    valid = set(result.valid)
+    has_typecheck = "python/all/pyrighter" in valid or "python/all/basedpyright" in valid
+    has_ruff = {"python/all/ruff-check", "python/all/ruff-format"} <= valid
+    if has_typecheck and has_ruff and not result.malformed:
         return None
     return (
         f"[{RULE}] Python inputs changed without valid client attestations for "
-        "basedpyright, Ruff check (with I), and Ruff format; CI will run Python lint"
+        "pyrighter (or basedpyright), Ruff check (with I), and Ruff format; CI will run Python lint"
     )
 
 
@@ -168,8 +177,11 @@ def _local_lint_texts(repo: Path, paths: list[str]) -> tuple[str, ...]:
 
 def _scan_parity_surface(repo: Path, paths: list[str]) -> PythonParitySurface:
     texts = _local_lint_texts(repo, paths)
-    has_py_lint = "ci/py-lint-baseline.json" in paths
-    py_lint_wired = any("py-lint-baseline.json" in t and ("ci-lint" in t or "ci_lint" in t) for t in texts)
+    has_py_lint = "ci/py-lint-baseline.json" in paths or "ci/py_lint_baseline.json" in paths
+    py_lint_wired = any(
+        ("py-lint-baseline.json" in t or "py_lint_baseline.json" in t) and ("ci-lint" in t or "ci_lint" in t)
+        for t in texts
+    )
     has_stringly = "ci/python-stringly-baseline.json" in paths
     stringly_wired = any("lint_stringly" in t or "python-stringly-baseline.json" in t for t in texts)
     return PythonParitySurface(
@@ -230,13 +242,17 @@ def check_gate_020(repo: Path) -> list[Finding]:
     loaded = load_definition(repo)
     if loaded is None:
         return findings
-    if not (loaded.definition and all(loaded.definition.gate(gate.path) == gate for gate in PYTHON_LINT)):
+    has_valid_gates = loaded.definition is not None and (
+        all(loaded.definition.gate(gate.path) == gate for gate in PYTHON_LINT_PYRIGHTER)
+        or all(loaded.definition.gate(gate.path) == gate for gate in PYTHON_LINT)
+    )
+    if not has_valid_gates:
         findings.append(
             Finding(
                 rule=RULE,
                 path="ci-attestations.yml",
                 message="ci-attestations.yml with tracked Python sources must declare all three Python lint gates",
-                fix="declare python/all/basedpyright, python/all/ruff-check, and python/all/ruff-format for lane py-static and record all three after the checks pass",
+                fix="declare python/all/pyrighter (or python/all/basedpyright), python/all/ruff-check, and python/all/ruff-format for lane py-static and record all three after the checks pass",
             )
         )
     return findings

@@ -49,7 +49,9 @@ _FORBIDS_RE = re.compile(
 )
 _SENTENCE_RE = re.compile(r"[.;:!?]\s")
 _RUST_TEST_DIRS: frozenset[str] = frozenset({"tests", "test", "benches", "examples"})
-_RUST_HINT_RE = re.compile(r'"(?:clippy|dylint|fmt|ruff|basedpyright|shellcheck|rustfmt|clippy-driver|cargo-\w+)"')
+_RUST_HINT_RE = re.compile(
+    r'"(?:clippy|dylint|fmt|ruff|pyrighter|basedpyright|shellcheck|rustfmt|clippy-driver|cargo-\w+)"'
+)
 _RUST_STRING_RE = re.compile(r'b?"((?:[^"\\]|\\.)*)"')
 _RUST_COMPARED_RE = re.compile(r"(?:[=!]=|\b(?:starts_with|ends_with|contains|strip_prefix)\(|\blet|\|)\s*&?\s*$")
 _RUST_PATTERN_RE = re.compile(r"\s*(?:=>|\||if\b|=[^=])")
