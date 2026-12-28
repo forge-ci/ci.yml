@@ -25,7 +25,7 @@ from ci_lint.tests.helpers import fixture, requires_yaml_tooling
 # read-only commands however large the repository is. Wall-clock budgets failed on
 # loaded hosts (forge-ci/ci.yml#546, #701), so the causes are asserted instead.
 _GIT_LISTING = {"rev-parse", "ls-files", "merge-base", "diff", "ls-tree", "cat-file"}
-_MAX_PROCESSES = 60  # 55 today; raise only for a command that cannot be shared
+_MAX_PROCESSES = 10  # One inventory per precheck, plus rule-specific queries.
 
 
 def _spawned_by_precheck(extra_files: int) -> list[list[str]]:

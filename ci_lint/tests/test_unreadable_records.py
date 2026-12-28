@@ -9,6 +9,7 @@ otherwise good proof.
 from __future__ import annotations
 
 import unittest
+from functools import partialmethod
 
 from ci_lint.attestations import decide_jobs, load_definition
 from ci_lint.local_gate import check_commit, check_push
@@ -45,29 +46,28 @@ class UnreadableRecordTest(_Base):
             lines.append(f"Local-Gate: v1 tree={tree} secs=1 lanes=rust:run,extra:run")
         return self._amend(lines)
 
-    def test_every_decision_refuses_an_unreadable_record(self) -> None:
-        for name, broken in BROKEN:
-            for local_gate in (False, True):
-                with self.subTest(case=name, local_gate=local_gate):
-                    base, head = self._head_with(name, broken, local_gate=local_gate)
-                    verdict = self._verdict(head)
-                    self.assertTrue(verdict.malformed)
-                    self.assertEqual(verdict.valid, ())
-                    loaded = load_definition(self.repo, rev=head)
-                    assert loaded is not None and loaded.definition is not None
-                    # Even a caller that already trusts the head skips nothing.
-                    jobs = decide_jobs(loaded.definition, ("ci.yml:lint",), head_trusted=True, commit=verdict)
-                    self.assertFalse(jobs[0].skip, jobs[0].reason)
-                    self.assertIn("unreadable", jobs[0].reason)
-                    self.assertFalse(check_commit(self.repo, head).ok)
-                    code, out = self._attest_verify(head)
-                    self.assertEqual(code, 1, out)
-                    code, out, _err, outputs = self._run_verify(base, head)
-                    self.assertEqual(code, 1, out)
-                    self.assertEqual(outputs["attested"], "false", out)
-                    self._assert_runs(base, head)
-                    ref = f"refs/heads/x {head} refs/heads/x {'0' * 40}\n"
-                    self.assertEqual(check_push(self.repo, ref).exit_code, 1)
+    def _check_broken_record(self, name: str, broken: str) -> None:
+        for local_gate in (False, True):
+            with self.subTest(case=name, local_gate=local_gate):
+                base, head = self._head_with(name, broken, local_gate=local_gate)
+                verdict = self._verdict(head)
+                self.assertTrue(verdict.malformed)
+                self.assertEqual(verdict.valid, ())
+                loaded = load_definition(self.repo, rev=head)
+                assert loaded is not None and loaded.definition is not None
+                # Even a caller that already trusts the head skips nothing.
+                jobs = decide_jobs(loaded.definition, ("ci.yml:lint",), head_trusted=True, commit=verdict)
+                self.assertFalse(jobs[0].skip, jobs[0].reason)
+                self.assertIn("unreadable", jobs[0].reason)
+                self.assertFalse(check_commit(self.repo, head).ok)
+                code, out = self._attest_verify(head)
+                self.assertEqual(code, 1, out)
+                code, out, _err, outputs = self._run_verify(base, head)
+                self.assertEqual(code, 1, out)
+                self.assertEqual(outputs["attested"], "false", out)
+                self._assert_runs(base, head)
+                ref = f"refs/heads/x {head} refs/heads/x {'0' * 40}\n"
+                self.assertEqual(check_push(self.repo, ref).exit_code, 1)
 
     def test_a_merge_commit_over_an_unreadable_parent_is_not_attested(self) -> None:
         self._commit("feature", SOURCE)
@@ -88,6 +88,16 @@ class UnreadableRecordTest(_Base):
                 head = self._amend(["The Local-Gate: line and `Ci-Attestation:` in prose.", gate_line, record, REMOTE])
                 self.assertEqual(self._verdict(head).malformed, ())
                 self.assertEqual(self._verdict(head).valid, (GATE,))
+
+
+# Each record format has its own temporary repository. Let the runner schedule
+# them independently instead of queuing all fourteen Git scenarios on one worker.
+for _name, _broken in BROKEN:
+    setattr(
+        UnreadableRecordTest,
+        "test_unreadable_" + _name.replace("-", "_"),
+        partialmethod(UnreadableRecordTest._check_broken_record, _name, _broken),
+    )
 
 
 if __name__ == "__main__":
