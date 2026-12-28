@@ -105,6 +105,15 @@ Across **Wave 1** (7 coordinated slices `SPD-1`..`SPD-7` + hardening PRs `#5710`
 
 ---
 
+## Companion Binding Requirement: Unified `soldr lint` + Client-Side `zccache fp` Caching (`#775`)
+
+While the six test-speed and log-ergonomics patterns above remain advisory Proto-Policy, linting across every repository (Rust, Python, and polyglot Rust+Python) is governed by binding policy (`GEN-039`, `RUST-034`, `GATE-020`, [`forge-ci/ci.yml#775`](https://github.com/forge-ci/ci.yml/issues/775)):
+
+- **Single Linting Engine (`soldr lint` ONLY):** Every repository MUST lint exclusively via `soldr lint` (`soldr lint --check` / `soldr lint rust --check --cross-dylint` / `soldr lint python --check`) — no standalone `ruff`, `basedpyright`, ad-hoc lint wrappers, or alternative linting strategies.
+- **Warm Lint SLA (`< 120s`, target `~12s`) & Client-Side `zccache fp` Caching:** Warm `soldr lint` runs MUST finish in `< 120s` (target `~12s`). Local/client-side lint entrypoints MUST wrap/cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check|mark-success|mark-failure` (two-layer fingerprinting, or `soldr lint`'s built-in `zccache::fingerprint::TwoLayerCache`) so unchanged trees skip in `< 1s` (`< 1ms` daemon hit).
+
+---
+
 ## Open Evolution Frontier (Actively Welcome Experiments)
 
 Wave 2 closed all four Wave-1 frontier items (`-- --quiet` in Step #37, `compile_boundaries` opt-out + `soldr-cold-start-linux` `3 -> 6`, non-full `main` duplicate-lint skip, and `Python tests` offload to `ubuntu-24.04`), bringing total Rust test execution down to **`2m 13s`** (`133s`, **4.29× faster** than baseline) and `Linux x64` total job wall clock to **`10m 53s`** (**2.50× faster**). Pilot repos are encouraged to keep pushing toward **`< 60s`** total test execution and **`< 1,000`** total validation log lines:
