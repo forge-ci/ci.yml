@@ -43,7 +43,7 @@ _YAML_CACHE_MAX = 512
 _YAML_FILE_CACHE: dict[_YamlCacheKey, LoadResult] = {}
 
 
-class LoadStatus(str, Enum):
+class LoadStatus(Enum):
     OK = "ok"
     NEEDS_REVIEW = "needs_review"
 

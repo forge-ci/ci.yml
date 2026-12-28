@@ -13,7 +13,7 @@ import math
 import statistics
 from dataclasses import dataclass
 from datetime import datetime
-from enum import StrEnum
+from enum import Enum
 
 from ci_lint.queue_health_config import HealthConfig
 
@@ -21,7 +21,7 @@ from ci_lint.queue_health_config import HealthConfig
 MEASURED = ("success", "failure", "timed_out")
 
 
-class Verdict(StrEnum):
+class Verdict(Enum):
     HEALTHY = "healthy"
     REGRESSED = "regressed"
     INSUFFICIENT = "insufficient-data"

@@ -27,6 +27,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import FrameType
 
+_REPO_ROOT = str(Path(__file__).resolve().parents[2])
+if _REPO_ROOT not in sys.path:
+    sys.path.insert(0, _REPO_ROOT)
+
+from ci_lint import _env  # noqa: E402
+from ci_lint._env import EnvKey  # noqa: E402
+
 REFUSED_EVENTS = frozenset({"pull_request", "pull_request_target", "merge_group"})
 RELEASE_EVENTS = frozenset({"push", "release", "workflow_dispatch"})
 BUNDLE_SUFFIXES = (".app", ".appex", ".xpc", ".framework", ".bundle", ".plugin")
@@ -68,27 +75,27 @@ class Config:
     team_id: str
 
 
-def env(name: str) -> str:
-    return os.environ.get(name, "").strip()
+def env(key: EnvKey) -> str:
+    return _env.get_str_or(key).strip()
 
 
 def load_config() -> Config:
-    artifact = env("SIGN_ARTIFACT_PATH")
-    entitlements = env("SIGN_ENTITLEMENTS")
+    artifact = env(EnvKey.SIGN_ARTIFACT_PATH)
+    entitlements = env(EnvKey.SIGN_ENTITLEMENTS)
     return Config(
-        app=Path(env("SIGN_APP_PATH")),
+        app=Path(env(EnvKey.SIGN_APP_PATH)),
         artifact=Path(artifact) if artifact else None,
         entitlements=Path(entitlements) if entitlements else None,
-        identity=env("SIGN_IDENTITY"),
-        cert_b64=env("SIGN_CERT_P12_B64"),
-        cert_password=os.environ.get("SIGN_CERT_PASSWORD", ""),
-        notarize=env("SIGN_NOTARIZE").lower() != "false",
-        api_key_b64=env("NOTARY_API_KEY_B64"),
-        api_key_id=env("NOTARY_API_KEY_ID"),
-        api_issuer_id=env("NOTARY_API_ISSUER_ID"),
-        apple_id=env("NOTARY_APPLE_ID"),
-        apple_password=os.environ.get("NOTARY_PASSWORD", ""),
-        team_id=env("NOTARY_TEAM_ID"),
+        identity=env(EnvKey.SIGN_IDENTITY),
+        cert_b64=env(EnvKey.SIGN_CERT_P12_B64),
+        cert_password=_env.get_str_or(EnvKey.SIGN_CERT_PASSWORD),
+        notarize=_env.flag(EnvKey.SIGN_NOTARIZE, default=True),
+        api_key_b64=env(EnvKey.NOTARY_API_KEY_B64),
+        api_key_id=env(EnvKey.NOTARY_API_KEY_ID),
+        api_issuer_id=env(EnvKey.NOTARY_API_ISSUER_ID),
+        apple_id=env(EnvKey.NOTARY_APPLE_ID),
+        apple_password=_env.get_str_or(EnvKey.NOTARY_PASSWORD),
+        team_id=env(EnvKey.NOTARY_TEAM_ID),
     )
 
 
@@ -96,12 +103,12 @@ def check_event() -> None:
     """Release jobs only: never PR/merge-queue events, never a non-tag push."""
     if sys.platform != "darwin":
         raise SigningError("app-signing-macos needs a macOS runner")
-    event = env("GITHUB_EVENT_NAME")
+    event = env(EnvKey.GITHUB_EVENT_NAME)
     if event in REFUSED_EVENTS:
         raise SigningError(f"refusing to sign on '{event}': release jobs only (REL-006)")
     if event and event not in RELEASE_EVENTS:
         raise SigningError(f"refusing to sign on '{event}': allowed {sorted(RELEASE_EVENTS)}")
-    if event == "push" and not env("GITHUB_REF").startswith("refs/tags/"):
+    if event == "push" and not env(EnvKey.GITHUB_REF).startswith("refs/tags/"):
         raise SigningError("refusing to sign a non-tag push (REL-006)")
 
 
@@ -340,12 +347,12 @@ def main() -> int:
     cfg = load_config()
     redact(cfg.cert_password)
     redact(cfg.apple_password)
-    tmp = Path(tempfile.mkdtemp(prefix="app-signing-", dir=os.environ.get("RUNNER_TEMP") or None))
+    tmp = Path(tempfile.mkdtemp(prefix="app-signing-", dir=_env.get_str(EnvKey.RUNNER_TEMP) or None))
     keychain = Keychain(tmp)
     try:
         check_event()
         submission = sign_notarize(cfg, tmp, keychain)
-        output = os.environ.get("GITHUB_OUTPUT")
+        output = _env.get_str(EnvKey.GITHUB_OUTPUT)
         if output:
             with open(output, "a", encoding="utf-8") as fh:
                 fh.write(f"submission-id={submission}\n")

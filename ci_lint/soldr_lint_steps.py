@@ -90,7 +90,7 @@ def parse_lint_run(command: Sequence[str]) -> LintRun | None:
     )
 
 
-def _table(node: TomlValue, *keys: str) -> dict:
+def _table(node: TomlValue, *keys: str) -> dict[str, TomlValue]:
     for key in keys:
         node = node.get(key) if isinstance(node, dict) else None
     return node if isinstance(node, dict) else {}

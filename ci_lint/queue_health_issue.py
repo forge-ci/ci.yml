@@ -13,7 +13,7 @@ import re
 import urllib.parse
 from dataclasses import dataclass
 from datetime import datetime, timedelta
-from enum import StrEnum
+from enum import Enum
 
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.github_api import GitHubApiError
@@ -46,7 +46,7 @@ class Tracked:
     error: str | None = None
 
 
-class Action(StrEnum):
+class Action(Enum):
     NONE = "none"
     CREATE = "create"
     UPDATE = "update"

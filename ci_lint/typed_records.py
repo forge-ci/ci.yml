@@ -37,8 +37,8 @@ decorated `@dataclass` in the same module, or imported from a `ci_lint`
 module where it is so decorated -- is allowed at returns and fields too.
 Anything unresolvable counts, as before.
 
-The counts are a ratchet (`ci_lint/tests/typed_records_baseline.json`):
-existing code may only go down, and new files start at zero.
+Enforced as a zero-violation invariant in `ci_lint/tests/test_typed_records.py`
+(all legacy baseline counts burned down to 0).
 """
 
 from __future__ import annotations

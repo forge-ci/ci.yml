@@ -2,7 +2,6 @@ ci_lint/act_static.py <module>._argv_findings ARGV d955e7c85da49329
 ci_lint/attest_cli.py <module>._list_keys RECORD 0dd94133213f8cc3
 ci_lint/attest_cli.py <module>._publish_keys ARGV 271b1aee2528d3c1
 ci_lint/attest_cli.py <module>._publish_keys LAUNCH 848f29a3f01defd5
-ci_lint/attest_cli.py <module>._publish_keys TAG d5ca438fc0518a30
 ci_lint/attest_cli.py <module>._report_required TAG 087c05222c677992
 ci_lint/attest_cli.py <module>._report_required TAG 54012174e14045da
 ci_lint/attest_cli.py <module>._tree_of ARGV f6265b3a860c1acd
@@ -75,12 +74,10 @@ ci_lint/cache_lineage.py <module>.resolve LAUNCH 82570b7b26722280
 ci_lint/cargo_messages.py <module>.parse_compiler_artifacts TAG e8896c7f156c0a61
 ci_lint/cargo_scan.py <module>.ExpectedTarget FIELD 7102fe1a5cb06385
 ci_lint/cli.py <module> RECORD 8796fe9dbe37e51e
-ci_lint/cli.py <module>._attested_gate_jobs TAG 4a80ed8e03c1639a
 ci_lint/cli.py <module>._branch_exists ARGV b45112ab03477e3d
 ci_lint/cli.py <module>._branch_exists LAUNCH 889d58b634a85a13
 ci_lint/cli.py <module>._cmd_cache_budget RECORD a55b2eb33c44c0b4
 ci_lint/cli.py <module>._cmd_cache_budget TAG 54ff993ac92be19e
-ci_lint/cli.py <module>._cmd_cache_heal TAG 11f352505b0664d0
 ci_lint/cli.py <module>._cmd_cache_payload_check RECORD 954cd38b4574dae3
 ci_lint/cli.py <module>._cmd_merge_policy TAG f9c83c0c8e0573be
 ci_lint/cli.py <module>._cmd_publish_oidc_check TAG 3c115969a9b3af02
@@ -88,7 +85,6 @@ ci_lint/cli.py <module>._compute_reuse_for_plan TAG 214613769f659c10
 ci_lint/cli.py <module>._live_cache_findings TAG 56ab760f5ae36411
 ci_lint/cli.py <module>._live_release_findings TAG e2ac2fe108c42996
 ci_lint/cli.py <module>._plan_github_output_lines TAG 5e8e6641baad77d5
-ci_lint/cli.py <module>._queue_gate_jobs TAG 4a80ed8e03c1639a
 ci_lint/cli.py <module>._require_default_branch TAG 5895d75d5ae2aff3
 ci_lint/complexity_runtime.py <module>.check_python_runtime LAUNCH 1b9539429926e767
 ci_lint/default_branch_reuse.py <module>.ReportRow FIELD 7102fe1a5cb06385
@@ -116,17 +112,9 @@ ci_lint/default_branch_reuse.py <module>.run_report TAG 223c9d615954d85f
 ci_lint/example_drift.py <module>.DriftEntry FIELD 7102fe1a5cb06385
 ci_lint/example_drift.py <module>._is_repo_specific TAG 2e2016f84780b70d
 ci_lint/exceptions.py <module>._matches TAG ee0306b82fea0183
-ci_lint/finding.py <module> STRING_ENUM 7102fe1a5cb06385
-ci_lint/first_head.py <module> LITERAL 6a79b09973bcbdd7
 ci_lint/first_head.py <module>._unknown_reason TAG 69e992cb2686c932
 ci_lint/first_head.py <module>._unknown_reason TAG ea1b10748a3be702
 ci_lint/first_head.py <module>.classify_first_head TAG 17befb4202fdf2a7
-ci_lint/first_head.py <module>.summarize TAG 712a20bd713fb267
-ci_lint/first_head.py <module>.summarize TAG 712a20bd713fb267
-ci_lint/first_head.py <module>.summarize TAG 7a839e6cc30d4932
-ci_lint/first_head.py <module>.summarize TAG 7a839e6cc30d4932
-ci_lint/first_head.py <module>.summarize TAG 95c131abe81e8f4a
-ci_lint/first_head.py <module>.summarize TAG 95c131abe81e8f4a
 ci_lint/first_pass.py <module>.RunSample FIELD 7102fe1a5cb06385
 ci_lint/first_pass.py <module>.classify TAG 48e809a61f3249c4
 ci_lint/first_pass.py <module>.classify TAG fca31b45bba02a64
@@ -263,9 +251,6 @@ ci_lint/local_gate.py <module>.verify TAG 53fd98532e86b768
 ci_lint/local_gate.py <module>.verify TAG 8b640839b7cbddac
 ci_lint/local_gate_cli.py <module>._apply_definition_verdict TAG 6e48aefe374365c7
 ci_lint/local_gate_cli.py <module>._apply_definition_verdict TAG 830697239f7f0a5a
-ci_lint/local_gate_cli.py <module>._apply_definition_verdict TAG d5ca438fc0518a30
-ci_lint/local_gate_cli.py <module>._cmd_verify TAG 4a80ed8e03c1639a
-ci_lint/local_gate_cli.py <module>._cmd_verify TAG d5ca438fc0518a30
 ci_lint/local_gate_cli.py <module>._definition_verdict TAG 36c7d23838d56425
 ci_lint/local_gate_cli.py <module>._definition_verdict TAG cb4adf5727f93845
 ci_lint/local_gate_cli.py <module>._event_payload RECORD aaeb4818c3bb7124
@@ -396,7 +381,6 @@ ci_lint/python_toolchain.py <module>.lint_surface TAG 3d6f31b2ac315ff7
 ci_lint/python_toolchain.py <module>.ruff_config RECORD aaeb4818c3bb7124
 ci_lint/python_toolchain.py <module>.ruff_import_check ARGV cd88240b66938466
 ci_lint/python_toolchain.py <module>.runner_commands TAG e0809688114e2f19
-ci_lint/queue_health.py <module> STRING_ENUM a856ff6ff7811ca8
 ci_lint/queue_health.py <module>.RunRecord FIELD 7102fe1a5cb06385
 ci_lint/queue_health.py <module>.RunRecord.measurable TAG 258b140b3f9f201b
 ci_lint/queue_health.py <module>._breaches TAG 00c90e961e881f8f
@@ -413,7 +397,6 @@ ci_lint/queue_health_fetch.py <module>._list_slices TAG 5ae8a2918a7aa98c
 ci_lint/queue_health_fetch.py <module>.gh_transport ARGV 57b1ef5b39fa8db2
 ci_lint/queue_health_fetch.py <module>.gh_transport LAUNCH a081f55b2c2116c0
 ci_lint/queue_health_fetch.py <module>.token_transport.send TAG abf5a0c6d798c8d4
-ci_lint/queue_health_issue.py <module> STRING_ENUM a856ff6ff7811ca8
 ci_lint/queue_health_issue.py <module>.apply_issue RECORD 40ea9e845c63abc7
 ci_lint/queue_health_issue.py <module>.apply_issue RECORD 597b23a3271f3647
 ci_lint/queue_health_issue.py <module>.apply_issue RECORD dc4ca608feb9222f
@@ -433,7 +416,6 @@ ci_lint/release_resume.py <module>._findings_json RECORD 5b8e8c628763477b
 ci_lint/release_resume.py <module>.decide RECORD c6830153d6429c74
 ci_lint/release_resume.py <module>.decide TAG 4943c0f77c74552d
 ci_lint/release_resume.py <module>.decide TAG 6c8d50b59c1dad60
-ci_lint/remote_only.py <module> STRING_ENUM 7102fe1a5cb06385
 ci_lint/remote_only.py <module> TAG 961b3ba4dd69a5e6
 ci_lint/remote_only.py <module>._required_from_rulesets TAG 0d0a58470137d6b8
 ci_lint/remote_only.py <module>._required_from_rulesets TAG 5b64140ef7dff906
@@ -621,7 +603,6 @@ ci_lint/rules/m2_22.py <module>._is_cargo_check_command TAG 2f38ab9388ca4c4d
 ci_lint/rules/m2_22.py <module>._is_cargo_check_command TAG 357fee2558ea4f38
 ci_lint/rules/m2_22.py <module>._is_cook_command TAG 357fee2558ea4f38
 ci_lint/rules/m2_22.py <module>._is_cook_command TAG e270ce716ec0605e
-ci_lint/rules/macos_signing.py <module> STRING_ENUM 7102fe1a5cb06385
 ci_lint/rules/needs_graph.py <module>._is_linux TAG 668689b789b99711
 ci_lint/rules/new_since_base.py <module>.Hit FIELD 7102fe1a5cb06385
 ci_lint/rules/new_since_base.py <module>._base_texts ARGV 1f9b0a7985b71415
@@ -682,7 +663,6 @@ ci_lint/rules/py_safety.py <module>._imported_subprocess_run_names TAG f3c9d8592
 ci_lint/rules/py_safety.py <module>._is_subprocess_run_call TAG 779503fcf62ac295
 ci_lint/rules/py_safety.py <module>.evaluate_regex_slice_sites ENUM_ESCAPE 1e8e6681be4c207c
 ci_lint/rules/py_safety.py <module>.evaluate_subprocess_timeout_sites ENUM_ESCAPE 613420a2b5dbf8eb
-ci_lint/rules/py_threads.py <module> STRING_ENUM a856ff6ff7811ca8
 ci_lint/rules/py_threads.py <module>.classify_threads_flag ARGV cd88240b66938466
 ci_lint/rules/py_threads.py <module>.evaluate_typecheck_invocation TAG bb33c6bf0bc64e29
 ci_lint/rules/release_forge_cache.py <module>._is_hardcoded_false TAG 6375eec7b2c8b102
@@ -848,7 +828,6 @@ ci_lint/rules/typed_plan.py <module>._dataclass_frozen_state TAG 35f64958be42126
 ci_lint/rules/typed_plan.py <module>._dataclass_frozen_state TAG f0a354d40851993f
 ci_lint/rules/typed_plan.py <module>._is_enum_class TAG 4aeb860f88c84da4
 ci_lint/rules/typed_plan.py <module>._unwrap_optional TAG 05ca3ea784edeb20
-ci_lint/rules/version_published.py <module> STRING_ENUM 7102fe1a5cb06385
 ci_lint/rules/version_published.py <module>.Versions.for_channel RECORD c4a2a0a68a73eb4c
 ci_lint/rules/version_published.py <module>.Versions.for_channel TAG 632addf00dd2ec85
 ci_lint/rules/version_published.py <module>.Versions.for_channel TAG 9d31e40779a8affc
@@ -1090,5 +1069,4 @@ ci_lint/workflow_scan.py <module>.load_workflows_at ARGV 0acb307fcef0298b
 ci_lint/workflow_scan.py <module>.load_workflows_at ARGV 7ab187fe3e42cfbf
 ci_lint/workflow_scan.py <module>.load_workflows_at LAUNCH 05882770ae2d608c
 ci_lint/workflow_scan.py <module>.load_workflows_at LAUNCH e7ea27988b19fde1
-ci_lint/yaml_io.py <module> STRING_ENUM 7102fe1a5cb06385
 ci_lint/yaml_io.py <module>._try_yq LAUNCH 118f194b2d9263f6

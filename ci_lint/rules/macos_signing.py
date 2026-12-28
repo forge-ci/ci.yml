@@ -78,7 +78,7 @@ _RELEASE_ONLY = (
 )
 
 
-class Gate(str, Enum):
+class Gate(Enum):
     NONE = "none"
     RELEASE_ONLY = "release-only"
     UNKNOWN = "unknown"

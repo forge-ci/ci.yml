@@ -60,6 +60,7 @@ from ci_lint.input_audit import check_gate_022
 from ci_lint.mini_yaml import MiniYamlError, parse
 from ci_lint.python_attestation import check_gate_020
 from ci_lint.shell_lint import check_gate_021
+from ci_lint.yaml_io import YamlValue
 
 RULE_PUSH = "GATE-014"
 RULE_LINT_FIRST = "GATE-017"
@@ -293,7 +294,7 @@ def _push_passes_test(repo_root: Path) -> list[Finding]:
     ]
 
 
-def _test_stage_lanes(doc: dict) -> list[Finding]:
+def _test_stage_lanes(doc: dict[str, YamlValue]) -> list[Finding]:
     lanes = doc.get("lanes")
     return [
         _finding(
@@ -307,7 +308,7 @@ def _test_stage_lanes(doc: dict) -> list[Finding]:
     ]
 
 
-def _local_test_gates(doc: dict) -> list[Finding]:
+def _local_test_gates(doc: dict[str, YamlValue]) -> list[Finding]:
     gates = doc.get("gates")
     findings: list[Finding] = []
     for gate, body in gates.items() if isinstance(gates, dict) else ():
@@ -364,7 +365,7 @@ def _cargo_soldr_targets(repo_root: Path) -> list[str]:
     return list(dict.fromkeys(str(t) for t in raw if isinstance(t, str) and t))
 
 
-def _lane_runs_soldr(doc: dict, lane: object) -> bool:
+def _lane_runs_soldr(doc: dict[str, YamlValue], lane: object) -> bool:
     lanes = doc.get("lanes")
     if not isinstance(lanes, dict) or not isinstance(lane, str):
         return False
@@ -378,12 +379,12 @@ def _lane_runs_soldr(doc: dict, lane: object) -> bool:
     return isinstance(run, list) and bool(run) and str(run[0]) == "soldr"
 
 
-def _rust_all_lint_soldr(doc: dict, gates: dict) -> bool:
+def _rust_all_lint_soldr(doc: dict[str, YamlValue], gates: dict[str, YamlValue]) -> bool:
     body = gates.get("rust/all/lint")
     return isinstance(body, dict) and _lane_runs_soldr(doc, body.get("lane"))
 
 
-def _missing_target_lint(repo_root: Path, doc: dict) -> list[Finding]:
+def _missing_target_lint(repo_root: Path, doc: dict[str, YamlValue]) -> list[Finding]:
     """Clause 9 (review): every declared target has local Clippy and Dylint gates.
 
     Recognizes `rust/all/lint` backed by `run: soldr` (PR #590) and targets

@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from enum import StrEnum
+from enum import Enum
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
@@ -51,7 +51,7 @@ _EXEMPT_FLAGS: frozenset[str] = frozenset(
 )
 
 
-class ThreadFlagKind(StrEnum):
+class ThreadFlagKind(Enum):
     """Parsed `--threads` mode on a single `basedpyright` / `pyrighter` argv."""
 
     OMITTED = "omitted"

@@ -32,6 +32,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.python_toolchain import (
     LEGACY_TOOLS,
     LINT_TOOLS,
+    TomlValue,
     lint_command,
     ruff_config,
     ruff_import_check,
@@ -821,7 +822,7 @@ _SOLDR_LINT_KIND: dict[str, str] = {
 }
 
 
-def _classify_lint_tokens(tokens: list[str], ruff_options: dict) -> str | None:
+def _classify_lint_tokens(tokens: list[str], ruff_options: dict[str, TomlValue]) -> str | None:
     command = lint_command(tokens)
     if not command:
         return None
@@ -836,7 +837,9 @@ def _classify_lint_tokens(tokens: list[str], ruff_options: dict) -> str | None:
     return None
 
 
-def _credit_command(command: tuple[str, ...], repo_root: Path, found: set[str], ruff_options: dict) -> None:
+def _credit_command(
+    command: tuple[str, ...], repo_root: Path, found: set[str], ruff_options: dict[str, TomlValue]
+) -> None:
     """Add the required checks `command` runs, directly or as `soldr lint`'s own steps."""
 
     kind = _classify_lint_tokens(list(command), ruff_options)
@@ -858,7 +861,7 @@ def _scan_commands_for_gen_004(  # noqa: C901
     repo_root: Path,
     *,
     found: set[str],
-    ruff_options: dict,
+    ruff_options: dict[str, TomlValue],
     legacy_hits: list[LintToolHit],
     unresolved: list[str],
     loc: str,
