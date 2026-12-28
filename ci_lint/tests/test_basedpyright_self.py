@@ -1,4 +1,4 @@
-"""Non-regressing basedpyright check for production ci_lint modules (forge-ci/ci.yml#762)."""
+"""Non-regressing pyrighter check for production ci_lint modules (forge-ci/ci.yml#762)."""
 
 from __future__ import annotations
 
@@ -13,13 +13,13 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 class BasedpyrightSelfTest(unittest.TestCase):
-    def test_basedpyright_passes_on_production_modules(self) -> None:
-        # The local gate runs selftest with basedpyright installed (local-gate.toml);
+    def test_pyrighter_passes_on_production_modules(self) -> None:
+        # The local gate runs selftest with pyrighter installed (scripts/lint.py);
         # ci_lint itself stays standard-library-only, so elsewhere this skips.
-        if importlib.util.find_spec("basedpyright") is None:
-            self.skipTest("basedpyright is not installed in this interpreter")
+        if importlib.util.find_spec("pyrighter") is None:
+            self.skipTest("pyrighter is not installed in this interpreter")
         proc = run_captured(
-            [sys.executable, "-m", "basedpyright", "--threads"],
+            [sys.executable, "-m", "pyrighter", "--baselinemode", "lock"],
             cwd=REPO_ROOT,
             timeout=120,
         )
