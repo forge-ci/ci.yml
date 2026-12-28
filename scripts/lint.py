@@ -15,7 +15,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_FILE = ROOT / ".cache" / "soldr-lint-fp.json"
-FP_EXTENSIONS = ("py", "pyi", "toml")
+FP_EXTENSIONS = ("py", "pyi", "toml", "json")
+PYRIGHTER_WHEEL = "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl"
 FP_EXCLUDES = (".cache", ".git", ".venv", "build", "__pycache__", ".pytest_cache", ".ruff_cache")
 
 
@@ -49,7 +50,23 @@ def run_soldr_lint(*, use_cache: bool) -> int:
         if fp_rc != 0:
             zccache = None  # fail open if daemon unavailable
 
-    rc = _run(["soldr", "lint", "python", "--check"], timeout=120)
+    rc = _run(["soldr", "lint", "python", "--check", "--skip", "python: basedpyright"], timeout=120)
+    if rc == 0:
+        rc = _run(
+            [
+                "uv",
+                "run",
+                "--no-project",
+                "--with",
+                "pyyaml",
+                "--with",
+                PYRIGHTER_WHEEL,
+                "pyrighter",
+                "--baselinemode",
+                "lock",
+            ],
+            timeout=120,
+        )
     if zccache is not None:
         _fp_mark(zccache, rc == 0)
     return rc
@@ -72,7 +89,7 @@ def main(argv: list[str]) -> int:
                 "--with",
                 "ruff==0.16.10",
                 "--with",
-                "basedpyright",
+                PYRIGHTER_WHEEL,
                 "python3",
                 "-m",
                 "ci_lint",

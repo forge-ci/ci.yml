@@ -32,8 +32,8 @@ ci_lint = ["data/*.toml", "tests/typed_records_baseline.json", "tests/typed_boun
 
 # GATE-020 (forge-ci/ci.yml#589/#603): Forge CI Python type-check configuration.
 # ci_lint/tests is excluded pending P2-6 cleanup (3027 pre-existing test-only errors);
-# all production ci_lint modules pass `basedpyright --threads` cleanly with 0 errors.
-[tool.basedpyright]
+# all production ci_lint modules pass `pyrighter` cleanly with 0 errors.
+[tool.pyrighter]
 typeCheckingMode = "basic"
 pythonVersion = "3.11"
 exclude = ["build", "ci_lint/tests", "**/__pycache__", "**/.*"]
