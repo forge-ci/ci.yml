@@ -52,6 +52,13 @@ def run_captured(
     temporary files (never pipes). Raises `subprocess.TimeoutExpired` like
     `subprocess.run` when `timeout` elapses (the child is killed first)."""
 
+    if env is None and input_text is None and timeout is None:
+        from ci_lint.git2_reader import parse_fixture_read
+
+        output = parse_fixture_read(argv, cwd)
+        if output is not None:
+            return Captured(returncode=0, stdout=output, stderr="")
+
     with (
         tempfile.TemporaryFile() as out,
         tempfile.TemporaryFile() as err,

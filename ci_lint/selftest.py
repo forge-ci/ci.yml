@@ -17,12 +17,19 @@ from concurrent.futures import ProcessPoolExecutor, as_completed
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint import git2_reader
+from ci_lint.git2_reader import GitBackend
 from ci_lint.yaml_io import yaml_tooling_available
 
 NEEDS_YAML = (
     "ci-lint selftest: PyYAML is not importable and yq is not on PATH, so results would be wrong (#503). "
     "Run: uv run --no-project --with pyyaml --with ruff==0.16.10 python3 -m ci_lint selftest"
 )
+
+
+def parse_cpu_limit(text: str) -> int | None:
+    quota, period = text.split()
+    return max(1, int(quota) // int(period)) if quota.isdecimal() else None
 
 
 def worker_count(jobs: int | None) -> int:
@@ -32,9 +39,9 @@ def worker_count(jobs: int | None) -> int:
     if hasattr(os, "sched_getaffinity"):
         available = min(available, len(os.sched_getaffinity(0)))
     try:
-        quota, period = Path("/sys/fs/cgroup/cpu.max").read_text().split()
-        if quota != "max":
-            available = min(available, max(1, int(quota) // int(period)))
+        limit = parse_cpu_limit(Path("/sys/fs/cgroup/cpu.max").read_text())
+        if limit is not None:
+            available = min(available, limit)
     except (OSError, ValueError, ZeroDivisionError):
         pass  # Not in a cgroup v2 container.
     return min(48, available)
@@ -74,6 +81,13 @@ def batches(suite: unittest.TestSuite) -> list[unittest.TestSuite]:
 
 
 @dataclass(frozen=True)
+class RunOptions:
+    verbosity: int
+    jobs: int
+    git_backend: GitBackend
+
+
+@dataclass(frozen=True)
 class BatchResult:
     assigned: int
     ran: int
@@ -81,6 +95,7 @@ class BatchResult:
     expected_failures: int
     successful: bool
     details: str
+    git2_reads: int
 
 
 class _Output(io.StringIO):
@@ -88,11 +103,13 @@ class _Output(io.StringIO):
         self.write((text or "") + "\n")
 
 
-def run_batch(suite: unittest.TestSuite, verbosity: int) -> BatchResult:
+def run_batch(suite: unittest.TestSuite, verbosity: int, *, git_backend: GitBackend = GitBackend.CLI) -> BatchResult:
     output = _Output()
     result = unittest.TextTestResult(output, False, verbosity)
     assigned = suite.countTestCases()
-    suite.run(result)
+    with git2_reader.using(git2_reader.select_reader(git_backend)):
+        suite.run(result)
+        reads = git2_reader.read_count()
     result.printErrors()
     return BatchResult(
         assigned=assigned,
@@ -101,6 +118,7 @@ def run_batch(suite: unittest.TestSuite, verbosity: int) -> BatchResult:
         expected_failures=len(result.expectedFailures),
         successful=result.wasSuccessful(),
         details=output.getvalue(),
+        git2_reads=reads,
     )
 
 
@@ -118,10 +136,13 @@ def summarize(results: list[BatchResult], *, expected: int, elapsed: float) -> i
     return 0 if success else 1
 
 
-# Modules containing the longest Git scenarios in the December 2026 profile.
-# Start them early instead of leaving one busy worker at the end. Stale hints
-# affect only ordering: discovery, not this set, determines coverage.
-_GIT_HEAVY = {
+# Start the long Git matrices and whole-tree scans early. With git2 enabled
+# the typed-record scan otherwise runs last on a single busy worker. Stale
+# hints affect only ordering: discovery, not this set, determines coverage.
+_SLOW_MODULES = {
+    "test_complexity",
+    "test_typed_records",
+    "test_lane_cache",
     "test_duplicate_attestation",
     "test_local_gate_trust",
     "test_proof_v3",
@@ -132,23 +153,27 @@ _GIT_HEAVY = {
 
 
 def _priority(group: unittest.TestSuite) -> bool:
-    return type(next(iter(group))).__module__.rsplit(".", 1)[-1] in _GIT_HEAVY
+    return type(next(iter(group))).__module__.rsplit(".", 1)[-1] in _SLOW_MODULES
 
 
-def run_parallel(suite: unittest.TestSuite, *, jobs: int, verbosity: int) -> int:
+def run_parallel(suite: unittest.TestSuite, options: RunOptions) -> int:
     started = time.monotonic()
     groups = sorted(batches(suite), key=_priority, reverse=True)
     results: list[BatchResult] = []
-    with ProcessPoolExecutor(max_workers=min(jobs, len(groups) or 1)) as pool:
-        pending = [pool.submit(run_batch, group, verbosity) for group in groups]
+    with ProcessPoolExecutor(max_workers=min(options.jobs, len(groups) or 1)) as pool:
+        pending = [
+            pool.submit(run_batch, group, options.verbosity, git_backend=options.git_backend) for group in groups
+        ]
         for completed in as_completed(pending):
             result = completed.result()
             sys.stderr.write(result.details)
             results.append(result)
+    if options.git_backend is GitBackend.GIT2:
+        print(f"git2: {sum(r.git2_reads for r in results)} in-process reads", file=sys.stderr)
     return summarize(results, expected=suite.countTestCases(), elapsed=time.monotonic() - started)
 
 
-def run_selftest(verbosity: int = 2, *, jobs: int | None = None) -> int:
+def run_selftest(verbosity: int = 2, *, jobs: int | None = None, git_backend: GitBackend = GitBackend.AUTO) -> int:
     if not yaml_tooling_available():
         print(NEEDS_YAML, file=sys.stderr)
         return 2
@@ -160,7 +185,16 @@ def run_selftest(verbosity: int = 2, *, jobs: int | None = None) -> int:
     repo_root = package_root.parent
     loader = unittest.TestLoader()
     suite = loader.discover(start_dir=str(package_root / "tests"), top_level_dir=str(repo_root))
+    try:
+        reader = git2_reader.select_reader(git_backend)
+    except RuntimeError as error:
+        print(f"ci-lint selftest: {error}", file=sys.stderr)
+        return 2
     if workers == 1 or loader.errors:
-        result = unittest.TextTestRunner(verbosity=verbosity).run(suite)
-        return 0 if result.wasSuccessful() else 1
-    return run_parallel(suite, jobs=workers, verbosity=verbosity)
+        with git2_reader.using(reader):
+            result = unittest.TextTestRunner(verbosity=verbosity).run(suite)
+            if reader:
+                print(f"git2: {git2_reader.read_count()} in-process reads", file=sys.stderr)
+            return 0 if result.wasSuccessful() else 1
+    options = RunOptions(verbosity=verbosity, jobs=workers, git_backend=GitBackend.GIT2 if reader else GitBackend.CLI)
+    return run_parallel(suite, options)
