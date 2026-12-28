@@ -1099,6 +1099,12 @@ Incident: obs-rust/obs-studio ran ASan on every PR that touched a ratcheted targ
 
 **Boundary with `GATE-019`:** `TEST-006` applies strictly to **CI-pool runners** (`forge-darling`, `forge-kvm`, `ubuntu-24.04`, `macos-15`). Local developer-machine `ci-attestations.yml` skip trailers for Darling/KVM/test lanes remain banned under `GATE-019` (`GATE-011` stays retired).
 
+## Evolving Proto-Policies (Advisory, Non-Blocking)
+
+Proto-Policies capture rapidly evolving field patterns from active fleet pilots while explicitly preserving repository freedom to experiment and iterate without waiting for policy updates or facing blocking lint rules.
+
+- **[High-Speed Test Execution & Anti-Log-Spam CI Ergonomics](proto-policy-test-speed-and-log-ergonomics.md)** *(Status: Proto-Policy — Evolving, Advisory, Non-Blocking; Pilot #1: [`forge-ci/soldr#5684`](https://github.com/forge-ci/soldr/issues/5684) / [`#5692`](https://github.com/forge-ci/soldr/issues/5692))* — explicit fast-path CLI allowlists, cheap binary identity & O(1) staging, fast-path test-wrapper isolation, two-tier Rust test execution & unified Cargo `--config` placement, bounded multi-step CI validation with compact logging + `$GITHUB_STEP_SUMMARY`, and per-crate Merkle verdict narrowing.
+
 ## Performance rule
 
 The initial candidate threshold is **at least five completed ordinary PR samples in a rolling 30-day window**, with either a **75th-percentile required job execution time over 10 minutes** or a **75th-percentile required PR critical path over 15 minutes** on two successive scans. These are policy starting points to calibrate against fleet data, not claims about current fleet performance. A single severe outlier can be sent for review, but should not automatically become a confirmed timing violation. This rule (`PERF-001`) is distinct from `ci_lint perf compare` (round-5, [docs/ci-toml.md](ci-toml.md#perf-compare-round-5)): that command compares one repository's own benchmark numbers between two runs (non-gating unless a suite opts in with a threshold); it does not compute or enforce a fleet-wide PR-timing percentile, so it does not implement `PERF-001`.
