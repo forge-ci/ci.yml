@@ -31,7 +31,7 @@ with (signals / "calls").open("a") as out:
 if not (signals / "ready").exists():
     (signals / "ready").touch()
     while not (signals / "release").exists():
-        time.sleep(0.01)
+        time.sleep(0.002)
 """,
         )
         target = repo
@@ -51,7 +51,7 @@ if not (signals / "ready").exists():
             try:
                 deadline = time.monotonic() + 10
                 while not (signals / "ready").exists() and child.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.01)
+                    time.sleep(0.002)
                 self.assertTrue((signals / "ready").exists(), "first gate never started")
                 second = run_gate(target, self.config(target), stamp=False)
             finally:
@@ -97,9 +97,9 @@ if not (signals / "ready").exists():
         lock = self.tmp / "run.lock"
         ready = self.tmp / "ready"
         script = (
-            "from pathlib import Path; from ci_lint.gate_run_lock import hold; import sys,time; "
+            "from pathlib import Path; from ci_lint.gate_run_lock import hold; import sys,threading; "
             "manager=hold(Path(sys.argv[1])); manager.__enter__(); "
-            "Path(sys.argv[2]).touch(); time.sleep(60)"
+            "Path(sys.argv[2]).touch(); threading.Event().wait()"
         )
         env = dict(os.environ)
         env["PYTHONPATH"] = str(Path(__file__).resolve().parents[2])
@@ -110,7 +110,7 @@ if not (signals / "ready").exists():
             try:
                 deadline = time.monotonic() + 10
                 while not ready.exists() and child.poll() is None and time.monotonic() < deadline:
-                    time.sleep(0.01)
+                    time.sleep(0.002)
                 self.assertTrue(ready.exists(), "lock holder never started")
             finally:
                 child.kill()

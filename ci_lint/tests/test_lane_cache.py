@@ -54,13 +54,21 @@ def _git(repo: Path, *args: str) -> str:
 
 
 GATE_PY = """\
-import pathlib, sys
+import pathlib, sys, time
 lane = sys.argv[sys.argv.index("--lane") + 1]
 log = pathlib.Path(sys.argv[sys.argv.index("--log") + 1])
 with log.open("a") as fh:  # append: concurrent lanes must not lose a line
     fh.write(lane + "\\n")
-import time
 start = time.monotonic()
+barrier = pathlib.Path("barrier")
+if barrier.exists():
+    expected = int(barrier.read_text().strip())
+    arrived = pathlib.Path(str(log) + ".barrier")
+    arrived.mkdir(exist_ok=True)
+    (arrived / lane).touch()
+    deadline = time.monotonic() + 10.0
+    while len(list(arrived.iterdir())) < expected and time.monotonic() < deadline:
+        time.sleep(0.005)
 if pathlib.Path("sleep").exists():
     time.sleep(float(pathlib.Path("sleep").read_text()))
 with pathlib.Path(str(log) + ".spans").open("a") as fh:
@@ -148,6 +156,7 @@ class LanedRepo(unittest.TestCase):
     def gate(self, **kw: bool) -> str:
         self.log.unlink(missing_ok=True)
         Path(str(self.log) + ".spans").unlink(missing_ok=True)
+        shutil.rmtree(Path(str(self.log) + ".barrier"), ignore_errors=True)
         outcome = run_gate(self.repo, self.config(), **kw)
         self.assertEqual(outcome.exit_code, 0, outcome.message)
         att = parse_attestation(_git(self.repo, "log", "-1", "--format=%B"))
@@ -323,7 +332,7 @@ class LaneRunTest(LanedRepo):
 class ParallelTest(LanedRepo):
     """Light lanes run alongside the heavy chain (#177, soldr follow-up)."""
 
-    def _three_lanes(self, *, light: bool) -> None:
+    def _three_lanes(self, *, light: bool, barrier: int | None = None) -> None:
         py = sys.executable
         weight = 'weight = "light"\n' if light else ""
         lanes = "".join(
@@ -332,11 +341,12 @@ class ParallelTest(LanedRepo):
             for lane in ("a", "b", "heavy")
         )
         (self.repo / "local-gate.toml").write_text(f'[gate]\nrun = ["{py}", "gate.py"]\n\n{lanes}', encoding="utf-8")
-        self.write("sleep", "1.5")
+        if barrier is not None:
+            self.write("barrier", str(barrier))
         self.commit("three lanes")
 
     def test_light_lanes_overlap_the_heavy_chain(self) -> None:
-        self._three_lanes(light=True)
+        self._three_lanes(light=True, barrier=3)
         self.assertEqual(self.gate(), "a:run,b:run,heavy:run")  # provenance keeps declared order
         self.assert_overlap("a", "heavy")
         self.assert_overlap("b", "heavy")
@@ -350,7 +360,6 @@ class ParallelTest(LanedRepo):
     def test_passing_lanes_are_cached_even_when_another_lane_fails(self) -> None:
         self._three_lanes(light=True)
         self.write("fail-b", "")
-        self.write("sleep", "0")
         self.commit("b fails")
         self.log.unlink(missing_ok=True)
         self.assertEqual(run_gate(self.repo, self.config()).exit_code, 4)
@@ -374,7 +383,7 @@ class ParallelTest(LanedRepo):
 class HeavyGroupTest(LanedRepo):
     """Heavy lanes in independent groups run as concurrent chains (#399)."""
 
-    def _lanes(self, groups: dict[str, str | None]) -> None:
+    def _lanes(self, groups: dict[str, str | None], *, barrier: int | None = None) -> None:
         py = sys.executable
         lanes = "".join(
             f'[gate.lanes.{lane}]\nrun = ["{py}", "gate.py", "--lane", "{lane}", "--log", "{self.log}"]\n'
@@ -382,7 +391,8 @@ class HeavyGroupTest(LanedRepo):
             for lane, group in groups.items()
         )
         (self.repo / "local-gate.toml").write_text(f'[gate]\nrun = ["{py}", "gate.py"]\n\n{lanes}', encoding="utf-8")
-        self.write("sleep", "1.5")
+        if barrier is not None:
+            self.write("barrier", str(barrier))
         self.commit("grouped lanes")
 
     def test_serial_heavy_groups_never_overlap_and_both_run(self) -> None:
@@ -411,7 +421,7 @@ class HeavyGroupTest(LanedRepo):
                 )
                 try:
                     self.assertTrue(first_started.wait(5))
-                    self.assertFalse(second_started.wait(0.2), "heavy groups overlapped")
+                    self.assertFalse(second_started.wait(0.05), "heavy groups overlapped")
                 finally:
                     release.set()
                 result = future.result(timeout=5)
@@ -455,7 +465,6 @@ class HeavyGroupTest(LanedRepo):
 
     def test_serial_failure_still_runs_the_other_group_and_does_not_attest(self) -> None:
         self._lanes({"rust": None, "cross": None, "tests": "isolated"})
-        self.write("sleep", "0")
         self.write("fail-rust", "")
         self.commit("fail rust lane")
         outcome = run_gate(self.repo, self.config(), serial_heavy=True)
@@ -470,7 +479,6 @@ class HeavyGroupTest(LanedRepo):
         command = f'run = ["{sys.executable}", "gate.py", "--lane", "rust", "--log", "{self.log}"]'
         self.assertIn(command, text)
         gate.write_text(text.replace(command, 'run = ["__ci_lint_missing_504__"]'), encoding="utf-8")
-        self.write("sleep", "0")
         self.commit("missing rust executable")
         outcome = run_gate(self.repo, self.config(), serial_heavy=True)
         self.assertNotEqual(outcome.exit_code, 0)
@@ -480,7 +488,7 @@ class HeavyGroupTest(LanedRepo):
         self.assertFalse(list((cache_dir(self.repo) / "rust").glob("*.json")))
 
     def test_independent_groups_overlap(self) -> None:
-        self._lanes({"rust": None, "tests": "isolated"})
+        self._lanes({"rust": None, "tests": "isolated"}, barrier=2)
         self.assertEqual(self.gate(), "rust:run,tests:run")
         self.assert_overlap("rust", "tests")
 
@@ -492,7 +500,6 @@ class HeavyGroupTest(LanedRepo):
     def test_a_failure_stops_only_its_own_group(self) -> None:
         self._lanes({"rust": None, "cross": None, "tests": "isolated"})
         self.write("fail-rust", "")
-        self.write("sleep", "0")
         self.commit("rust fails")
         self.log.unlink(missing_ok=True)
         self.assertEqual(run_gate(self.repo, self.config()).exit_code, 4)
