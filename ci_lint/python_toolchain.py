@@ -329,6 +329,6 @@ def commands(path: Path, tools: frozenset[str] = LINT_TOOLS) -> Iterator[tuple[s
 def ruff_import_check(command: tuple[str, ...], config: dict[str, TomlValue]) -> bool:
     options: dict[str, TomlValue] = {
         match.group(1): list(match.group(2).split(","))
-        for match in re.finditer(r"--(select|extend-select|ignore|extend-ignore)[ =]([^ ]+)", " ".join(command[2:]))
+        for match in re.finditer(r"--(select|extend-select|ignore|extend-ignore)[ =]([^ ]+)", shlex.join(command[2:]))
     }
     return selects_imports({**config, **options})

@@ -25,6 +25,7 @@ A `# ci-lint: allow GATE-018 <reason>` line in the test file excuses it.
 from __future__ import annotations
 
 import re
+import shlex
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
@@ -68,7 +69,7 @@ def _workflow_files(repo_root: Path) -> list[Path]:
 
 
 def _haystack(repo_root: Path, gate_runs: tuple[tuple[str, ...], ...]) -> str:
-    parts: list[str] = [" ".join(argv) for argv in gate_runs]
+    parts: list[str] = [shlex.join(argv) for argv in gate_runs]
     for argv in gate_runs:
         for tok in argv:
             if _SCRIPT.match(tok):

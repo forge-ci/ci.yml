@@ -48,6 +48,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -377,7 +378,7 @@ class PyModule:
                 if _is_watch(argv):
                     return PyRead(
                         call.lineno,
-                        "gh " + " ".join(argv[:2]) + " (watch)",
+                        "gh " + shlex.join(argv[:2]) + " (watch)",
                         False,
                         literal=True,
                     )

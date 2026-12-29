@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -160,7 +161,7 @@ _ALLOW_REASON_RE = re.compile(rf"ci-lint:\s*allow\s+{RUSTFLAGS_RULE}\s+(\S.*)")
 # repository sets has to carry the fleet flag itself (forge-ci/soldr#5346).
 REQUIRED_FLAGS: tuple[str, ...] = ("--cfg", "tokio_unstable")
 CARGO_CONFIG = ".cargo/config.toml"
-_REQUIRED_TEXT = " ".join(REQUIRED_FLAGS)
+_REQUIRED_TEXT = shlex.join(REQUIRED_FLAGS)
 _REQUIRED_TOML = ", ".join(f'"{flag}"' for flag in REQUIRED_FLAGS)
 # The separator is a space in RUSTFLAGS and 0x1f, however it is spelled, in
 # CARGO_ENCODED_RUSTFLAGS. `--cfg=tokio_unstable` is a different cache key.

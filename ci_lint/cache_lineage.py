@@ -29,6 +29,7 @@ the existing PR janitor (CACHE-013) already deletes a closed PR's entries.
 from __future__ import annotations
 
 import re
+import shlex
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -129,7 +130,7 @@ class LineageError(Exception):
 def _git(repo: Path, *args: str) -> str:
     out = run_captured(["git", "-C", str(repo), *args])
     if not out.ok:
-        raise LineageError(f"git {' '.join(args)}: {out.stderr.strip() or out.stdout.strip()}")
+        raise LineageError(f"git {shlex.join(args)}: {out.stderr.strip() or out.stdout.strip()}")
     return out.stdout.strip()
 
 
