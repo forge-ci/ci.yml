@@ -489,6 +489,14 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
             # administrative "not covered locally" notice, not a violation
             # an exception entry could legitimately waive.
             all_findings.extend(_local_skip_findings(live=live))
+    else:
+        # Repositories without `ci.toml` (or with an unparseable one) still
+        # enforce GATE-008 attested-PR leakage and GEN-039 `soldr lint` entry
+        # point checks alongside the missing/invalid `ci.toml` finding
+        # (forge-ci/soldr#5888).
+        all_findings.extend(check_gen_039(repo_root))
+        all_findings.extend(check_gate_008_repo(repo_root))
+        all_findings.extend(yaml_unavailable_findings(repo_root))
 
     elapsed = time.monotonic() - start
     return PrecheckResult(
