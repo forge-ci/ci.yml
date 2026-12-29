@@ -16,6 +16,12 @@ def _register_precheck(sub: argparse._SubParsersAction[argparse.ArgumentParser])
     p_precheck = sub.add_parser("precheck", help="run the static precheck")
     p_precheck.add_argument("--repo", default=".")
     p_precheck.add_argument("--local", action="store_true")
+    p_precheck.add_argument(
+        "--workflow-only",
+        action="store_true",
+        help="without ci.toml, check GEN-039 and GATE-008 without requiring a contract; "
+        "an existing contract still receives the full precheck",
+    )
     p_precheck.add_argument("--event", default=None)
     p_precheck.add_argument("--title", default=None)
     p_precheck.add_argument("--plan-out", default=None)

@@ -358,7 +358,7 @@ def _cmd_precheck(args: argparse.Namespace) -> int:
     event = _load_event(args.event)
     title = args.title if args.title is not None else (_title_from_event(event) or "")
 
-    result = run_precheck(repo_root, title=title, local=args.local, live=args.live)
+    result = run_precheck(repo_root, title=title, local=args.local, live=args.live, workflow_only=args.workflow_only)
     if args.live:
         extra = _live_cache_findings(result.ci, default_branch=args.default_branch)
         extra += _live_release_findings(repo_root, result.ci)
