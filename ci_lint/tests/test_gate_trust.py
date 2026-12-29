@@ -620,5 +620,358 @@ class StaticTest(TrustCase):
         self.assertEqual(len(rules), 2, rules)
 
 
+@requires_yaml_tooling
+class AttestedPrLintLeakageTest(TrustCase):
+    """GATE-008 Check A (`unskip-gated-lint-pool`) and Check B (`attested-pr-lint-leakage`,
+    `stage3-lint-coupling`, `attestation-bypass-clause`) static tests."""
+
+    def _write(self, rel: str, content: str) -> None:
+        target = self.repo / rel
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(content, encoding="utf-8")
+
+    def _gate_008_violations(self) -> list[str]:
+        loaded = load_gate_config(self.repo)
+        assert loaded.config is not None
+        return [
+            f"{f.path}:{f.line}:{f.message}"
+            for f in check_gate_static(loaded.config, self.repo)
+            if f.rule == "GATE-008" and f.status is Status.VIOLATION
+        ]
+
+    def _set_lint_only_trust(self, *, verify_job: str = "ci.yml:ci-mode") -> None:
+        trust = '[gate.trust]\nmode = "enforce"\nskip = ["ci.yml:lint"]\naudit-rate = 0\n'
+        self._write(
+            "local-gate.toml",
+            _gate(trust, lanes=True).replace('verify = "ci.yml:verify"', f'verify = "{verify_job}"'),
+        )
+
+    def _ci_plan_workflow(self, *, lint_pool_if: str | None, lint_if: str, extra_jobs: str = "") -> str:
+        pool_if_line = f"    if: {lint_pool_if}\n" if lint_pool_if is not None else ""
+        return (
+            "name: CI\n"
+            "on:\n"
+            "  push:\n"
+            "    branches: [main]\n"
+            "  pull_request:\n"
+            "jobs:\n"
+            "  # ci-plan: .github/scripts/ci_plan.py::CiPlan\n"
+            "  ci-mode:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "      skip_lint: ${{ fromJSON(steps.p.outputs.plan || '{}').skip_lint }}\n"
+            "    steps:\n"
+            "      - id: v\n"
+            "        run: python3 -m ci_lint local-gate verify --repo . --trust --github-output\n"
+            "      - id: p\n"
+            "        run: python3 .github/scripts/ci_plan.py\n"
+            "  lint-pool:\n"
+            "    needs: [ci-mode]\n"
+            f"{pool_if_line}"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      runs-on: '\"ubuntu-24.04\"'\n"
+            "    steps:\n"
+            "      - run: echo select\n"
+            "  lint:\n"
+            "    needs: [ci-mode, lint-pool]\n"
+            f"    if: {lint_if}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            f"      - run: {sys.executable} gate.py\n"
+            "  ci-summary:\n"
+            "    needs: [ci-mode, lint-pool, lint]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - run: echo summary\n"
+            "  queue-cache-janitor:\n"
+            "    needs: [ci-mode, lint-pool, lint]\n"
+            "    if: ${{ always() }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - run: echo janitor\n" + extra_jobs
+        )
+
+    def _clean_ci_plan_py(self) -> str:
+        return (
+            "from dataclasses import dataclass\n"
+            "from enum import Enum\n"
+            "class CiModeKind(Enum):\n"
+            "    MINIMAL = 'minimal'\n"
+            "    TEST = 'test'\n"
+            "    FULL = 'full'\n"
+            "class CiEventKind(Enum):\n"
+            "    PULL_REQUEST = 'pull_request'\n"
+            "    MERGE_GROUP = 'merge_group'\n"
+            "class AttestationVerdict(Enum):\n"
+            "    VERIFIED = 'true'\n"
+            "    UNATTESTED = 'false'\n"
+            "@dataclass(frozen=True)\n"
+            "class CiPlanInput:\n"
+            "    mode: CiModeKind\n"
+            "    event: CiEventKind\n"
+            "    owner_verdict: AttestationVerdict\n"
+            "    gate_skip_lint: bool\n"
+            "    is_external_pr: bool\n"
+            "    has_stage3_e2e: bool\n"
+            "    docs_only: bool\n"
+            "@dataclass(frozen=True)\n"
+            "class CiPlan:\n"
+            "    skip_lint: bool\n"
+            "    run_lint: bool\n"
+            "    run_lint_pool: bool\n"
+            "def compute_ci_plan(inp: CiPlanInput) -> CiPlan:\n"
+            "    is_closed = False\n"
+            "    draft_skip = False\n"
+            "    has_stage3_e2e = inp.has_stage3_e2e\n"
+            "    pr_attested_skip = (\n"
+            "        inp.event is CiEventKind.PULL_REQUEST\n"
+            "        and inp.owner_verdict is AttestationVerdict.VERIFIED\n"
+            "    )\n"
+            "    queue_attested_skip = inp.event is CiEventKind.MERGE_GROUP and inp.gate_skip_lint\n"
+            "    skip_lint = (\n"
+            "        (not is_closed)\n"
+            "        and (not draft_skip)\n"
+            "        and (inp.mode is not CiModeKind.FULL)\n"
+            "        and (not inp.is_external_pr)\n"
+            "        and (\n"
+            "            pr_attested_skip\n"
+            "            or ((inp.mode is CiModeKind.MINIMAL) and (not has_stage3_e2e) and queue_attested_skip)\n"
+            "        )\n"
+            "    )\n"
+            "    run_lint_docs = skip_lint or inp.docs_only\n"
+            "    run_lint = not run_lint_docs\n"
+            "    return CiPlan(skip_lint=skip_lint, run_lint=run_lint, run_lint_pool=run_lint)\n"
+        )
+
+    def test_check_a_unskip_gated_lint_pool_without_if_is_violation(self) -> None:
+        self._set_lint_only_trust()
+        self._write(".github/scripts/ci_plan.py", self._clean_ci_plan_py())
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if=None,
+                lint_if="${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan).run_lint && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+            ),
+        )
+        violations = self._gate_008_violations()
+        self.assertTrue(any("unskip-gated-lint-pool" in v and "'lint-pool'" in v for v in violations), violations)
+
+    def test_check_a_lint_pool_with_unrelated_if_is_violation(self) -> None:
+        self._set_lint_only_trust()
+        self._write(".github/scripts/ci_plan.py", self._clean_ci_plan_py())
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if="${{ github.event.action != 'closed' }}",
+                lint_if="${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+            ),
+        )
+        violations = self._gate_008_violations()
+        self.assertTrue(any("unskip-gated-lint-pool" in v and "'lint-pool'" in v for v in violations), violations)
+
+    def test_check_a_lint_pool_with_coupled_plan_or_direct_skip_is_clean(self) -> None:
+        self._set_lint_only_trust()
+        self._write(".github/scripts/ci_plan.py", self._clean_ci_plan_py())
+        for label, pool_if in (
+            ("plan-run-lint", "${{ fromJSON(needs.ci-mode.outputs.plan).run_lint }}"),
+            ("plan-run-lint-pool", "${{ fromJSON(needs.ci-mode.outputs.plan).run_lint_pool }}"),
+            ("direct-skip-lint", "${{ !cancelled() && needs.ci-mode.outputs.skip_lint != 'true' }}"),
+            ("direct-trusted", "${{ !cancelled() && needs.ci-mode.outputs.trusted != 'true' }}"),
+        ):
+            with self.subTest(case=label):
+                self._write(
+                    ".github/workflows/ci.yml",
+                    self._ci_plan_workflow(
+                        lint_pool_if=pool_if,
+                        lint_if="${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan).run_lint && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+                    ),
+                )
+                self.assertEqual(self._gate_008_violations(), [])
+
+    def test_check_a_shared_pool_feeding_non_skip_job_is_not_flagged(self) -> None:
+        self._set_lint_only_trust()
+        self._write(".github/scripts/ci_plan.py", self._clean_ci_plan_py())
+        extra = (
+            "  build-linux:\n"
+            "    needs: [ci-mode, lint-pool]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - run: echo build\n"
+        )
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if=None,
+                lint_if="${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+                extra_jobs=extra,
+            ),
+        )
+        self.assertEqual(self._gate_008_violations(), [])
+
+    def test_check_a_uncoupled_plan_run_lint_is_violation_on_helper_and_skip_job(self) -> None:
+        self._set_lint_only_trust()
+        uncoupled_py = self._clean_ci_plan_py().replace(
+            "run_lint_docs = skip_lint or inp.docs_only", "run_lint_docs = inp.docs_only"
+        )
+        self._write(".github/scripts/ci_plan.py", uncoupled_py)
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if="${{ fromJSON(needs.ci-mode.outputs.plan).run_lint }}",
+                lint_if="${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan).run_lint }}",
+            ),
+        )
+        violations = self._gate_008_violations()
+        self.assertTrue(any("unskip-gated-lint-pool" in v and "does not couple" in v for v in violations), violations)
+        self.assertTrue(any("attested-pr-lint-leakage" in v and "skip job 'lint'" in v for v in violations), violations)
+
+    def test_check_b_stage3_and_mode_minimal_coupling_in_ci_plan_are_violations(self) -> None:
+        self._set_lint_only_trust()
+        buggy_py = self._clean_ci_plan_py().replace(
+            "        and (inp.mode is not CiModeKind.FULL)\n"
+            "        and (not inp.is_external_pr)\n"
+            "        and (\n"
+            "            pr_attested_skip\n"
+            "            or ((inp.mode is CiModeKind.MINIMAL) and (not has_stage3_e2e) and queue_attested_skip)\n"
+            "        )\n",
+            "        and (inp.mode is CiModeKind.MINIMAL)\n"
+            "        and (not has_stage3_e2e)\n"
+            "        and (not inp.is_external_pr)\n"
+            "        and (pr_attested_skip or queue_attested_skip)\n",
+        )
+        self._write(".github/scripts/ci_plan.py", buggy_py)
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if="${{ fromJSON(needs.ci-mode.outputs.plan).run_lint }}",
+                lint_if="${{ !cancelled() && fromJSON(needs.ci-mode.outputs.plan).run_lint && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+            ),
+        )
+        violations = self._gate_008_violations()
+        self.assertTrue(any("stage3-lint-coupling" in v and "has_stage3_e2e" in v for v in violations), violations)
+        self.assertTrue(any("attestation-bypass-clause" in v and "MINIMAL" in v for v in violations), violations)
+
+    def test_check_b_ternary_and_helper_var_bypasses_are_caught(self) -> None:
+        self._set_lint_only_trust()
+        ternary_py = self._clean_ci_plan_py().replace(
+            "    skip_lint = (\n"
+            "        (not is_closed)\n"
+            "        and (not draft_skip)\n"
+            "        and (inp.mode is not CiModeKind.FULL)\n"
+            "        and (not inp.is_external_pr)\n"
+            "        and (\n"
+            "            pr_attested_skip\n"
+            "            or ((inp.mode is CiModeKind.MINIMAL) and (not has_stage3_e2e) and queue_attested_skip)\n"
+            "        )\n"
+            "    )\n",
+            "    pr_skip = False if has_stage3_e2e else ((not is_closed) and pr_attested_skip)\n"
+            "    skip_lint = pr_skip or queue_attested_skip\n",
+        )
+        self._write(".github/scripts/ci_plan.py", ternary_py)
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if="${{ fromJSON(needs.ci-mode.outputs.plan).run_lint }}",
+                lint_if="${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+            ),
+        )
+        violations = self._gate_008_violations()
+        self.assertTrue(any("stage3-lint-coupling" in v and "has_stage3_e2e" in v for v in violations), violations)
+
+    def test_check_gate_008_repo_catches_standalone_ci_attestations_and_local_gate(self) -> None:
+        from ci_lint.gate_trust import check_gate_008_repo
+
+        # Standalone ci-attestations.yml (no local-gate.toml) with unskip-gated pool-lint.
+        (self.repo / "local-gate.toml").unlink()
+        self._write(
+            "ci-attestations.yml",
+            "version: 1\nlanes:\n  rust:\n    run: soldr\n    stage: lint\n"
+            "gates:\n  rust/all/lint: {lane: rust}\njobs:\n  ci.yml:lint: [rust/all/lint]\n",
+        )
+        self._write(".github/scripts/ci_plan.py", self._clean_ci_plan_py())
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if=None,
+                lint_if="${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+            ),
+        )
+        found = [f for f in check_gate_008_repo(self.repo) if f.rule == "GATE-008" and f.status is Status.VIOLATION]
+        self.assertTrue(any("unskip-gated-lint-pool" in f.message for f in found), found)
+
+        # Fix lint-pool -> clean!
+        self._write(
+            ".github/workflows/ci.yml",
+            self._ci_plan_workflow(
+                lint_pool_if="${{ fromJSON(needs.ci-mode.outputs.plan).run_lint }}",
+                lint_if="${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.skip_lint) }}",
+            ),
+        )
+        self.assertEqual(check_gate_008_repo(self.repo), [])
+
+    def test_two_stage_pre_lint_gate_allow_lint_coupled_to_ci_plan_is_clean(self) -> None:
+        from ci_lint.gate_trust import check_gate_008_repo
+
+        (self.repo / "local-gate.toml").unlink()
+        self._write(
+            "ci-attestations.yml",
+            "version: 1\nlanes:\n  rust:\n    run: soldr\n    stage: lint\n"
+            "gates:\n  rust/all/lint: {lane: rust}\njobs:\n  ci.yml:lint: [rust/all/lint]\n",
+        )
+        self._write(
+            ".github/scripts/ci_plan.py",
+            self._clean_ci_plan_py()
+            + "\n@dataclass(frozen=True)\nclass PreLintGatePlan:\n    allow_lint: bool\n"
+            + "def evaluate_pre_lint_gate(plan: dict[str, object]) -> PreLintGatePlan:\n"
+            + "    allow = bool(plan.get('run_lint', False))\n"
+            + "    return PreLintGatePlan(allow_lint=allow)\n",
+        )
+        self._write(
+            ".github/workflows/ci.yml",
+            "name: CI\n"
+            "on:\n"
+            "  push:\n"
+            "    branches: [main]\n"
+            "  pull_request:\n"
+            "jobs:\n"
+            "  # ci-plan: .github/scripts/ci_plan.py::CiPlan\n"
+            "  ci-mode:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps:\n"
+            "      - id: v\n"
+            "        run: python3 -m ci_lint local-gate verify --repo . --trust --github-output\n"
+            "      - id: p\n"
+            "        run: python3 .github/scripts/ci_plan.py\n"
+            "  lint-pool:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ fromJSON(needs.ci-mode.outputs.plan).run_lint_pool }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - run: echo select\n"
+            "  # ci-plan: .github/scripts/ci_plan.py::PreLintGatePlan\n"
+            "  pre-lint-gate:\n"
+            "    needs: [ci-mode, lint-pool]\n"
+            "    if: ${{ always() && !cancelled() }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.g.outputs.plan }}\n"
+            "    steps:\n"
+            "      - id: g\n"
+            "        run: python3 .github/scripts/ci_plan.py\n"
+            "  lint:\n"
+            "    needs: [pre-lint-gate]\n"
+            "    if: ${{ always() && !cancelled() && needs.pre-lint-gate.result == 'success' && fromJSON(needs.pre-lint-gate.outputs.plan).allow_lint }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            f"      - run: {sys.executable} gate.py\n",
+        )
+        self.assertEqual(check_gate_008_repo(self.repo), [])
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -22,6 +22,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.gate_bare_tools import check_no_bare_rust
 from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes
 from ci_lint.gate_push_prooft import check_push_prooft
+from ci_lint.gate_trust import check_gate_008_repo
 from ci_lint.local_gate import GATE_FILE, check_gate_static
 from ci_lint.remote_only import check_gate_012
 from ci_lint.repo_files import list_repo_files, share_inventory
@@ -244,6 +245,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "CACHE-039",
     "GATE-001",
     "GATE-002",
+    "GATE-008",
     "GATE-012",
     "ACT-002",
     "ACT-003",
@@ -469,6 +471,8 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
                         fix="delete local-gate.toml; ci.toml's [local.gate] is the declaration",
                     )
                 )
+        else:
+            all_findings.extend(check_gate_008_repo(repo_root))
 
         # A profile's excluded rule families never apply (e.g. no RUST-*/PKG-*
         # for a `github-action` repository); drop them before exceptions.

@@ -1521,7 +1521,7 @@ def check_gate_static(config: GateConfig, repo_root: Path) -> list[Finding]:  # 
     findings.extend(_check_attestation_definition(config, repo_root))
     findings.extend(check_lanes_static(config.lanes, config.run, config.source, repo_root))
     wfs = _load_workflows(repo_root)
-    findings.extend(_check_trust(config, wfs))
+    findings.extend(_check_trust(config, wfs, repo_root))
     if not wfs.parsed and not wfs.unreadable and not config.mirrors and config.verify is None:
         # No remote CI at all (e.g. zackees/ci.yml itself): nothing to mirror
         # or verify; the pre-push hook is the whole enforcement.
@@ -1825,26 +1825,12 @@ def _push_triggered(wfs: _Workflows) -> frozenset[str]:
     return frozenset(triggered)
 
 
-def _check_trust(config: GateConfig, wfs: _Workflows) -> list[Finding]:
-    from ci_lint.gate_trust import WorkflowFacts, WorkflowJob, check_trust_static  # noqa: PLC0415
-    from ci_lint.workflow_scan import jobs_of  # noqa: PLC0415
+def _check_trust(config: GateConfig, wfs: _Workflows, repo_root: Path) -> list[Finding]:
+    from ci_lint.gate_trust import check_trust_static, load_workflow_facts  # noqa: PLC0415
 
     if config.trust is None:
         return []
-    jobs: list[WorkflowJob] = []
-    for wf in wfs.parsed:
-        for job_id, job in jobs_of(wf.doc).items():
-            cond = job.get("if")
-            steps = job.get("steps")
-            runs_verify = isinstance(steps, list) and any(
-                isinstance(step, dict) and isinstance(step.get("run"), str) and "local-gate verify" in str(step["run"])
-                for step in steps
-            )
-            jobs.append(WorkflowJob(wf.name, job_id, cond if isinstance(cond, str) else None, runs_verify))
-    facts = WorkflowFacts(
-        jobs=tuple(jobs),
-        push_triggered=_push_triggered(wfs),
-    )
+    facts = load_workflow_facts(repo_root, push_triggered=_push_triggered(wfs))
     return check_trust_static(
         config.trust,
         verify_job=str(config.verify) if config.verify else None,
@@ -1852,6 +1838,7 @@ def _check_trust(config: GateConfig, wfs: _Workflows) -> list[Finding]:
         lane_ids=tuple(lane.id for lane in config.lanes),
         source=config.source,
         workflows=facts,
+        repo_root=repo_root,
     )
 
 
