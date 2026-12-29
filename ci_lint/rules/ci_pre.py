@@ -32,6 +32,13 @@ from pathlib import Path
 
 from ci_lint import repo_identity
 from ci_lint.finding import Finding
+from ci_lint.gha_ast import (
+    OutputNamespace,
+    ScalarField,
+    SourceSpan,
+    extract_fromjson_accesses,
+    extract_template_exprs,
+)
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
     as_dict,
@@ -85,6 +92,15 @@ PR_KEY_INPUTS: tuple[PrKeyInput, ...] = (
     PrKeyInput("actions/cache/save", "key", ()),
 )
 PR_NUMBER_REFS: tuple[str, ...] = ("github.event.pull_request.number", "outputs.cache_key_pr")
+TYPED_PLAN_PR_KEY_FIELDS: frozenset[str] = frozenset(
+    {
+        "cache_key_pr",
+        "pr_cache_key",
+        "pr_cache_tag",
+        "pr_cache_suffix",
+        "lint_cache_suffix",
+    }
+)
 
 
 def _slug(uses: str) -> str:
@@ -230,10 +246,35 @@ def _iter_steps(doc: dict[str, YamlValue], is_composite: bool) -> list[_Step]:
     return out
 
 
+def _carries_typed_plan_pr_key(value: str) -> bool:
+    if "fromjson(" not in value.lower():
+        return False
+    scalar = ScalarField(
+        key="cache-key",
+        value=value,
+        span=SourceSpan(1, 1, 1),
+        inline_comment="",
+        raw_line=value,
+    )
+    for expr in extract_template_exprs(scalar, (value,)):
+        if expr.ast is None:
+            continue
+        for access in extract_fromjson_accesses(expr.ast):
+            if (
+                access.namespace is OutputNamespace.NEEDS
+                and access.fields
+                and access.fields[-1] in TYPED_PLAN_PR_KEY_FIELDS
+            ):
+                return True
+    return False
+
+
 def carries_pr_number(value: YamlValue, *, is_composite: bool) -> bool:
     if not isinstance(value, str):
         return False
     if any(ref in value for ref in PR_NUMBER_REFS):
+        return True
+    if _carries_typed_plan_pr_key(value):
         return True
     return is_composite and "inputs." in value
 
@@ -274,8 +315,8 @@ def check_cache_010(ci: CiToml, repo_root: Path) -> list[Finding]:  # noqa: C901
                         message=f"{loc}: {slug} can save a cache in PR context but '{key_input}' = {value!r} "
                         "has no 'pr-<N>' component",
                         fix=f"set '{key_input}' so PR saves carry a delimited pr-<N> key component, e.g. "
-                        "'${{ needs.precheck.outputs.cache_key_pr }}' (the plan's 'cache_key_pr' output: "
-                        "'pr-<N>' on pull_request, empty elsewhere) or "
+                        "'${{ fromJSON(needs.<planner>.outputs.plan).cache_key_pr }}' (preferred under "
+                        "GEN-043g), '${{ needs.precheck.outputs.cache_key_pr }}', or "
                         "\"${{ github.event.pull_request.number && format('pr-{0}', "
                         "github.event.pull_request.number) || '' }}\"; the janitor deletes a closed PR's "
                         "entries by that component",

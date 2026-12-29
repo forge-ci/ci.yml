@@ -68,6 +68,17 @@ class CarriesPrNumberTest(unittest.TestCase):
     def test_forms(self) -> None:
         self.assertTrue(carries_pr_number("${{ needs.precheck.outputs.cache_key_pr }}", is_composite=False))
         self.assertTrue(carries_pr_number("x-${{ github.event.pull_request.number }}", is_composite=False))
+        self.assertTrue(
+            carries_pr_number("${{ fromJSON(needs.static.outputs.plan).cache_key_pr }}", is_composite=False)
+        )
+        self.assertTrue(
+            carries_pr_number(
+                "${{ env.ACT && 'act-unpruned' || fromJSON(needs.pre-lint-gate.outputs.plan || '{}').lint_cache_suffix }}",
+                is_composite=False,
+            )
+        )
+        self.assertFalse(carries_pr_number("${{ fromJSON(needs.static.outputs.plan).source_ref }}", is_composite=False))
+        self.assertFalse(carries_pr_number("${{ fromJSON(steps.plan.outputs.plan).cache_key_pr }}", is_composite=False))
         self.assertTrue(carries_pr_number("${{ inputs.cache-key-suffix }}", is_composite=True))
         self.assertFalse(carries_pr_number("${{ inputs.cache-key-suffix }}", is_composite=False))
         self.assertFalse(carries_pr_number("${{ github.ref_name }}", is_composite=False))
