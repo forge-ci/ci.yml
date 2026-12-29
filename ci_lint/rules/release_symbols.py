@@ -5,6 +5,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
@@ -156,7 +157,7 @@ def _steps(root: Path, job: dict[str, YamlValue], matrix: dict[str, YamlValue]) 
             result.append(Step("", (), "", _uploads(step, (), matrix), env))
         for command in commands:
             args = tuple(command.tokens)
-            text = " ".join(args)
+            text = shlex.join(args)
             scripts = "\n".join(_read(root, match[1]) for match in _SCRIPT.finditer(text))
             result.append(Step(text, args, scripts, _uploads(step, args, matrix), env | dict(command.env)))
     return result

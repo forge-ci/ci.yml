@@ -8,6 +8,7 @@ unchanged trees skip in < 1s while warm lint runs stay well under 120s.
 from __future__ import annotations
 
 import os
+import shlex
 import shutil
 import subprocess
 import sys
@@ -16,12 +17,12 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CACHE_FILE = ROOT / ".cache" / "soldr-lint-fp.json"
 FP_EXTENSIONS = ("py", "pyi", "toml", "json")
-PYRIGHTER_WHEEL = "https://github.com/forge-ci/pyrighter/releases/download/v0.3.0/pyrighter-0.3.0-py3-none-any.whl"
+PYRIGHTER_WHEEL = "https://github.com/forge-ci/pyrighter/releases/download/v0.4.0/pyrighter-0.4.0-py3-none-any.whl"
 FP_EXCLUDES = (".cache", ".git", ".venv", "build", "__pycache__", ".pytest_cache", ".ruff_cache")
 
 
 def _run(cmd: list[str], *, timeout: int) -> int:
-    print(f"$ {' '.join(cmd)}", flush=True)
+    print(f"$ {shlex.join(cmd)}", flush=True)
     return subprocess.run(cmd, cwd=ROOT, timeout=timeout, check=False).returncode
 
 

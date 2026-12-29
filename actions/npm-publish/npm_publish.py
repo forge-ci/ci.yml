@@ -122,7 +122,13 @@ def run_streaming(argv: Sequence[str], env: Mapping[str, str]) -> CommandResult:
 
     lines: list[str] = []
     with subprocess.Popen(
-        list(argv), env=dict(env), stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True
+        list(argv),
+        env=dict(env),
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
     ) as proc:
         assert proc.stdout is not None
         for line in proc.stdout:
