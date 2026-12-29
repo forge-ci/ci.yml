@@ -5,14 +5,18 @@ allow-comment escape hatch, CLI wiring, and migrated soldr2 workflow smoke."""
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci_lint.cli import main as cli_main
 from ci_lint.finding import Finding, Status
+from ci_lint.gha_ast import WorkflowParseResult
 from ci_lint.precheck import YAML_DEPENDENT_RULES
 from ci_lint.proc import run_captured
+from ci_lint.rules.typed_plan import check_typed_plan_contract
 from ci_lint.rules.workflow_gates import (
     RULE,
     TransitiveSkipChain,
@@ -1470,6 +1474,47 @@ class ClauseGMandatoryTypedPlanConsumerTests(_Repo):
         )
         self.assertEqual(1, cli_main(["local-gate", "lint", "--repo", str(self.root)]))
         self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
+
+    def test_red_fails_closed_when_pyyaml_missing_or_ast_unavailable(self) -> None:
+        wf_text = (
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  worker:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo w}]\n"
+        )
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(".github/workflows/ci.yml", wf_text)
+
+        missing_pyyaml = WorkflowParseResult(None, "PyYAML is not installed")
+        with mock.patch("ci_lint.rules.typed_plan.parse_workflow_ast", return_value=missing_pyyaml):
+            found = [f for f in self.findings() if "GEN-043g" in f.message]
+            self.assertEqual(1, len(found), found)
+            self.assertEqual(Status.VIOLATION, found[0].status)
+            self.assertEqual(".github/workflows/ci.yml", found[0].path)
+            self.assertIn("PyYAML is not installed", found[0].message)
+            self.assertIn("PyYAML", found[0].fix)
+            self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
+
+        unexpected_none = WorkflowParseResult(None, None)
+        with mock.patch("ci_lint.rules.typed_plan.parse_workflow_ast", return_value=unexpected_none):
+            found_none = [f for f in self.findings() if "GEN-043g" in f.message]
+            self.assertEqual(1, len(found_none), found_none)
+            self.assertEqual(Status.VIOLATION, found_none[0].status)
+
+        with mock.patch.dict(sys.modules, {"yaml": None}):
+            direct = check_typed_plan_contract(self.root, ".github/workflows/ci.yml", {"jobs": {}}, wf_text)
+        g_direct = [f for f in direct if "GEN-043g" in f.message]
+        self.assertEqual(1, len(g_direct), direct)
+        self.assertEqual(Status.VIOLATION, g_direct[0].status)
+        self.assertIn("PyYAML is not installed", g_direct[0].message)
 
 
 class WiringAndLiveSmokeTests(unittest.TestCase):

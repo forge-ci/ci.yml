@@ -1552,6 +1552,23 @@ def _collect_ast_job_sites(workflow: WorkflowAst) -> tuple[_JobAstSites, ...]:
     return tuple(_JobAstSites(jid, tuple(items)) for jid, items in grouped.items())
 
 
+def _ast_unavailable_finding(wf_path: str, error: str | None) -> Finding:
+    detail = error or "workflow AST could not be constructed"
+    return Finding(
+        rule=RULE,
+        status=Status.VIOLATION,
+        path=wf_path,
+        message=(
+            f"{CLAUSE_G} (mandatory-typed-plan-consumer): cannot build workflow AST for '{wf_path}' "
+            f"({detail}); failing closed so {CLAUSE_G} cannot silently skip"
+        ),
+        fix=(
+            "install PyYAML (e.g. `uv run --no-project --with pyyaml ...` or packaged `ci-lint`) "
+            f"and ensure valid YAML syntax so {CLAUSE_G} AST analysis can run"
+        ),
+    )
+
+
 # --- Public entry point for `workflow_gates.py` -------------------------------
 
 
@@ -1610,4 +1627,6 @@ def check_typed_plan_contract(repo_root: Path, wf_path: str, doc: YamlValue, tex
     findings.extend(_check_rule4_flat_migration_notice(wf_path, lines, all_sites))
     if workflow is not None:
         findings.extend(check_mandatory_typed_plan_consumer(workflow))
+    else:
+        findings.append(_ast_unavailable_finding(wf_path, parsed.error))
     return findings
