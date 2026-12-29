@@ -515,6 +515,99 @@ class StaticTest(TrustCase):
         )
         self.assertTrue(any("never runs `local-gate verify`" in f for f in self.findings()), self.findings())
 
+    def test_typed_plan_run_and_skip_decisions_from_verify_job_are_clean(self) -> None:
+        gate = self.repo / "local-gate.toml"
+        gate.write_text(
+            gate.read_text(encoding="utf-8").replace('verify = "ci.yml:verify"', 'verify = "ci.yml:ci-mode"'),
+            encoding="utf-8",
+        )
+        wf = self.repo / ".github/workflows/ci.yml"
+        for label, lint_if, tests_if in (
+            (
+                "fallback-run-and-bare-skip",
+                "${{ always() && !cancelled() && fromJSON(needs.ci-mode.outputs.plan || '{}').run_lint }}",
+                "${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.plan).skip_tests }}",
+            ),
+            (
+                "bare-skip-lint-and-fallback-trusted",
+                "${{ !cancelled() && !fromJSON(needs.ci-mode.outputs.plan).skip_lint }}",
+                "${{ always() && !cancelled() && !fromJSON(needs.ci-mode.outputs.plan || '{}').trusted }}",
+            ),
+        ):
+            with self.subTest(case=label):
+                wf.write_text(
+                    "name: CI\n"
+                    "on:\n"
+                    "  push:\n"
+                    "    branches: [main]\n"
+                    "  pull_request:\n"
+                    "jobs:\n"
+                    "  ci-mode:\n"
+                    "    runs-on: ubuntu-24.04\n"
+                    "    outputs:\n"
+                    "      plan: ${{ steps.v.outputs.plan }}\n"
+                    "    steps:\n"
+                    "      - id: v\n"
+                    "        run: python3 -m ci_lint local-gate verify --repo . --trust --github-output\n"
+                    "  lint:\n"
+                    "    needs: [ci-mode]\n"
+                    f"    if: {lint_if}\n"
+                    "    runs-on: ubuntu-24.04\n"
+                    "    steps:\n"
+                    f"      - run: {sys.executable} gate.py\n"
+                    "  tests:\n"
+                    "    needs: [ci-mode]\n"
+                    f"    if: {tests_if}\n"
+                    "    uses: ./.github/workflows/_tests.yml\n",
+                    encoding="utf-8",
+                )
+                self.assertEqual(self.findings(), [])
+
+    def test_typed_plan_decision_from_non_verify_job_is_violation(self) -> None:
+        wf = self.repo / ".github/workflows/ci.yml"
+        wf.write_text(
+            "name: CI\n"
+            "on:\n"
+            "  push:\n"
+            "    branches: [main]\n"
+            "  pull_request:\n"
+            "jobs:\n"
+            "  verify:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      trusted: ${{ steps.v.outputs.trusted }}\n"
+            "    steps:\n"
+            "      - id: v\n"
+            "        run: python3 -m ci_lint local-gate verify --repo . --trust --github-output\n"
+            "  other:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps:\n"
+            "      - id: p\n"
+            "        run: echo plan\n"
+            "  lint:\n"
+            "    needs: [verify, other]\n"
+            "    if: ${{ !cancelled() && fromJSON(needs.other.outputs.plan).run_lint }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            f"      - run: {sys.executable} gate.py\n"
+            "  tests:\n"
+            "    needs: [verify]\n"
+            "    if: ${{ !cancelled() && needs.verify.outputs.trusted != 'true' }}\n"
+            "    uses: ./.github/workflows/_tests.yml\n",
+            encoding="utf-8",
+        )
+        found = self.findings()
+        self.assertTrue(
+            any(
+                f"GATE-008:{Status.VIOLATION.value}:skip job 'lint' consumes needs.other.outputs.*" in f
+                and "never runs `local-gate verify`" in f
+                for f in found
+            ),
+            found,
+        )
+
     def test_bad_mode_and_audit_rate(self) -> None:
         gate = self.repo / "local-gate.toml"
         gate.write_text(
