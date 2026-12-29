@@ -798,12 +798,12 @@ The live check runs in `ci-lint audit` and reuses the branch-protection and rule
 
 **One full run can seed multiple lane passes** when a repository declares `[gate.full-run]` (`lane-passes-v1`). This preserves a full runner's cold parallelism: the gate command writes a tree-bound receipt naming every required lane only after validating each actual job result. The checker accepts it only after a successful command and unchanged tree; missing, partial or mismatched receipts cache nothing. Optional host lanes must be explicitly passed or named as not applicable in the receipt; a not-applicable result is never cached or attested and cannot excuse a required lane. With only one cache miss, the named lane runs directly. See [ci-toml.md](ci-toml.md) for the receipt format. The gate command owns the honesty of its job claims, just as it owns its own successful exit status.
 
-**Split lanes along input boundaries, not by tool.** Replaying 150 soldr commits (`ci-lint local-gate lanes --simulate 150`), the three tool-shaped lanes (lint / rust / tests) were reusable only 0-3% of the time. Every commit touched `crates/` (which lint guards scan) or `.github/` (which `soldr lint ci` reads). Five input-shaped lanes reach:
+**Split lanes along input boundaries, not by tool.** Replaying 150 soldr commits (`ci-lint local-gate lanes --simulate 150`), the three tool-shaped lanes (lint / rust / tests) were reusable only 0-3% of the time. Every commit touched `crates/` (which lint guards scan) or `.github/` (which the automatic CI checks in `soldr lint` read). Five input-shaped lanes reach:
 - py-static: Python linters, 48%;
 - rust: fmt/Clippy/Dylint, 33%;
 - tests: nextest + doctests in bosn, 29%.
 
-Two lanes that read everything stay cheap or unexcludable: guards (repository scanners and the Python tests) and ci-lint (`soldr lint ci` plus dependency policy).
+Two lanes that read everything stay cheap or unexcludable: guards (repository scanners and the Python tests) and ci-lint (automatic CI checks in `soldr lint` plus dependency policy).
 
 **Some lanes legitimately read everything.** An audit of soldr's guards lane showed its Python tests read dozens of `docs/*.md` files: doc-contract tests for release checklists, zccache guardrails and path policy. So a docs-only change rightly reruns them, and excluding `docs/**` would have been an unsafe skip. Finer reuse there needs per-test selection, not a broader exclusion.
 
