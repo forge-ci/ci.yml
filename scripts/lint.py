@@ -51,23 +51,7 @@ def run_soldr_lint(*, use_cache: bool) -> int:
         if fp_rc != 0:
             zccache = None  # fail open if daemon unavailable
 
-    rc = _run(["soldr", "lint", "python", "--check", "--skip", "python: basedpyright"], timeout=120)
-    if rc == 0:
-        rc = _run(
-            [
-                "uv",
-                "run",
-                "--no-project",
-                "--with",
-                "pyyaml",
-                "--with",
-                PYRIGHTER_WHEEL,
-                "pyrighter",
-                "--baselinemode",
-                "lock",
-            ],
-            timeout=120,
-        )
+    rc = _run(["soldr", "lint", "python", "--check"], timeout=120)
     if zccache is not None:
         _fp_mark(zccache, rc == 0)
     return rc
