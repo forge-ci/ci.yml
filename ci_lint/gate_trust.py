@@ -37,6 +37,22 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ci_lint.finding import Finding, Status
+from ci_lint.gate_trust_leakage import (
+    BypassClauseKind as BypassClauseKind,
+)
+from ci_lint.gate_trust_leakage import (
+    PlannerBypassHit as PlannerBypassHit,
+)
+from ci_lint.gate_trust_leakage import (
+    check_gate_008_repo as check_gate_008_repo,
+)
+from ci_lint.gate_trust_leakage import (
+    check_workflow_leakage,
+    decision_producers,
+)
+from ci_lint.gate_trust_leakage import (
+    load_workflow_facts as load_workflow_facts,
+)
 from ci_lint.toml_cursor import Cursor, TomlValue
 
 if TYPE_CHECKING:
@@ -607,6 +623,12 @@ class WorkflowJob:
     job_id: str
     condition: str | None  # the job-level `if:`, when it is a string
     runs_verify: bool = False  # a step runs `local-gate verify`
+    needs: tuple[str, ...] = ()
+    is_planner: bool = False
+    is_terminal: bool = False
+    plan_script: str | None = None
+    plan_class: str | None = None
+    plan_output_key: str = "plan"
 
 
 @dataclass(frozen=True)
@@ -621,50 +643,6 @@ class WorkflowFacts:
         return None
 
 
-def _strip_expr_wrapper(condition: str) -> str:
-    text = condition.strip()
-    if text.startswith("${{") and text.endswith("}}"):
-        return text[3:-2].strip()
-    return text
-
-
-def _decision_producers(job: WorkflowJob) -> list[str]:
-    """Return every `needs.<producer>` job ID referenced as a trust/skip decision
-    in `job.condition`: flat `needs.<producer>.outputs.(trusted|skip_<job>)` or
-    typed JSON plan `fromJSON(needs.<producer>.outputs.plan [|| '{}']).(trusted|skip_<job>|run_<job>)`."""
-
-    condition = job.condition or ""
-    if not condition.strip():
-        return []
-    decision_re = re.compile(
-        rf"needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.(?:{TRUSTED_OUTPUT}|skip_{re.escape(job.job_id)})\b"
-    )
-    producers: set[str] = set(decision_re.findall(condition))
-    from ci_lint.gha_ast import OutputNamespace, extract_fromjson_accesses, parse_expression  # noqa: PLC0415
-
-    parsed = parse_expression(_strip_expr_wrapper(condition))
-    if parsed.node is not None:
-        norm_id = job.job_id.replace("-", "_")
-        accepted_fields = frozenset(
-            {
-                TRUSTED_OUTPUT,
-                f"skip_{job.job_id}",
-                f"run_{job.job_id}",
-                f"skip_{norm_id}",
-                f"run_{norm_id}",
-            }
-        )
-        for access in extract_fromjson_accesses(parsed.node):
-            if (
-                access.namespace is OutputNamespace.NEEDS
-                and access.output_key in _PLAN_OUTPUT_KEYS
-                and access.fields
-                and access.fields[0] in accepted_fields
-            ):
-                producers.add(access.producer_id)
-    return sorted(producers)
-
-
 def _decision_findings(
     job: WorkflowJob, workflow: str, workflows: WorkflowFacts, needle: str, per_job: str, path: str
 ) -> list[Finding]:
@@ -673,7 +651,7 @@ def _decision_findings(
     workflow that runs `local-gate verify`: `needs:` cannot cross workflow
     files, so a missing or non-verify producer leaves the decision empty."""
 
-    producers = _decision_producers(job)
+    producers = decision_producers(job)
     if not producers:
         return [
             Finding(
@@ -719,10 +697,12 @@ def check_trust_static(
     lane_ids: tuple[str, ...],
     source: str,
     workflows: WorkflowFacts,
+    repo_root: Path | None = None,
 ) -> list[Finding]:
     """GATE-008 static half: every skip job consumes the verify job's
-    `trusted` output, non-mirror skip jobs name their covering lanes, and
-    the workflow still runs on default-branch pushes (the post-merge catch)."""
+    `trusted` output, non-mirror skip jobs name their covering lanes,
+    exclusive upstream helpers and `# ci-plan:` planners do not leak hosted
+    lint on attested PRs, and the workflow still runs on default-branch pushes."""
 
     if trust is None or trust.mode == "never":
         return []
@@ -787,4 +767,5 @@ def check_trust_static(
                     fix="trigger the workflow on pushes to the default branch; that run is the post-merge catch",
                 )
             )
+    out.extend(check_workflow_leakage(trust.skip, workflows, verify_job=verify_job, repo_root=repo_root))
     return out
