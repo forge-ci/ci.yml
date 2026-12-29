@@ -84,8 +84,9 @@ def job_decisions(repo: Path, inp: TrustInput, head_trusted: bool) -> tuple[JobD
     decisions = decide_jobs(policy.definition, policy.skip_jobs, head_trusted=head_trusted, commit=commit)
     if not any(item.skip for item in decisions):
         return decisions
+    target_workflows = frozenset(item.job.split(":", 1)[0] for item in decisions if ":" in item.job)
     try:
-        remote = non_attestable_jobs(load_workflows_at(repo, inp.base_sha))
+        remote = non_attestable_jobs(load_workflows_at(repo, inp.base_sha, only_workflows=target_workflows))
     except (OSError, ValueError):
         return tuple(JobDecision(item.job, False, "base workflow provenance unavailable") for item in decisions)
     return tuple(
@@ -130,7 +131,7 @@ def _standalone_verify_job(repo: Path, workflow: str, base_sha: str) -> str | No
     if not any(job.startswith(workflow + ":") for job in loaded.definition.all_skip_jobs()):
         return None
     try:
-        workflows = load_workflows_at(repo, base_sha)
+        workflows = load_workflows_at(repo, base_sha, only_workflows=frozenset({workflow}))
     except (OSError, ValueError):
         return None
     target = f".github/workflows/{workflow}"

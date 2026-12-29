@@ -9,8 +9,10 @@ by hand instead of depending on it.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 
 
+@lru_cache(maxsize=1024)
 def glob_to_regex(pattern: str) -> re.Pattern[str]:
     out: list[str] = []
     i = 0

@@ -24,6 +24,8 @@ from ci_lint.workflow_replay_identity import identity_part
 from ci_lint.workflow_replay_maintenance import non_attestable_jobs, prove_maintenance
 from ci_lint.workflow_replay_runtime import run_checked_command
 from ci_lint.workflow_replay_static import check_replay_static
+from ci_lint.workflow_scan import load_workflows_at
+from ci_lint.yaml_io import yaml_tooling_available
 
 
 class MaintenanceDependencyTest(unittest.TestCase):
@@ -385,3 +387,174 @@ class MaintenanceDependencyTest(unittest.TestCase):
             )
             with self.assertRaises(ValueError):
                 prove_replay(self.raw, replace(self.expected, required_jobs=(self.expected.required_jobs[0], required)))
+
+
+class StdlibBaseWorkflowProvenanceTest(unittest.TestCase):
+    """GATE-010 base workflow provenance in stdlib-only environments (no PyYAML, no yq)."""
+
+    @staticmethod
+    def _without_yaml_tooling():
+        return (
+            patch.dict(sys.modules, {"yaml": None}),
+            patch("ci_lint.yaml_io.shutil.which", return_value=None),
+        )
+
+    def _make_attested_repo(self, extra_files: dict[str, str]):
+        fixture = trust_fixtures.TrustCase()
+        fixture.setUp()
+        self.addCleanup(fixture.tearDown)
+        definition = "version: 1\ngates:\n  rust/all/lint: {lane: lint}\njobs:\n  ci.yml:lint: [rust/all/lint]\n"
+        base_files = {
+            "local-gate.toml": trust_fixtures._gate(trust_fixtures.TRUST, lanes=True),
+            "ci-attestations.yml": definition,
+            **extra_files,
+        }
+        base = fixture.commit("base", base_files, lanes=None)
+        fixture.commit("feature", {"src.txt": "changed"})
+        tree = trust_fixtures._git(fixture.repo, "rev-parse", "HEAD^{tree}")
+        trailer = make("rust/all/lint", tree=tree, parents=(base,), lane="lint", key="k", via="run", secs=1).trailer()
+        trust_fixtures._git(fixture.repo, "commit", "-q", "--amend", "-m", "feature\n\n" + trailer)
+        head = trust_fixtures._git(fixture.repo, "rev-parse", "HEAD")
+        return fixture.repo, base, head
+
+    def test_normal_attestable_ci_lint_skips_in_stdlib_only_mode_and_scopes_workflows(self):
+        ci_workflow = (
+            "name: CI\n"
+            "on: [pull_request, merge_group]\n"
+            "jobs:\n"
+            "  verify:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - name: Verify\n"
+            "        run: |\n"
+            "          python3 -m ci_lint local-gate verify --trust --repo .\n"
+            "  lint:\n"
+            "    needs: verify\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - uses: actions/checkout@v4\n"
+            "      - name: Lint\n"
+            "        # CI_REMOTE_ONLY: comment must not false-positive\n"
+            "        run: |\n"
+            "          echo 'CI_REMOTE_ONLY: inside run scalar must not false-positive'\n"
+            "          soldr lint\n"
+        )
+        repo, base, head = self._make_attested_repo(
+            {
+                ".github/workflows/ci.yml": ci_workflow,
+                # Unrelated workflow with unparseable content must not be loaded when scoped to ci.yml.
+                ".github/workflows/unrelated-broken.yml": ":::not valid workflow yaml:::\n",
+            }
+        )
+        inp = TrustInput("pull_request", head, base, "OWNER", "o/r", "o/r", ())
+        no_yaml, no_yq = self._without_yaml_tooling()
+        with no_yaml, no_yq:
+            self.assertFalse(yaml_tooling_available())
+            scoped = load_workflows_at(repo, base, only_workflows=frozenset({"ci.yml"}))
+            self.assertEqual([wf.path for wf in scoped], [".github/workflows/ci.yml"])
+            decisions = {item.job: item for item in _job_decisions(repo, inp, True)}
+        self.assertTrue(decisions["ci.yml:lint"].skip, decisions["ci.yml:lint"])
+
+    def test_direct_and_transitive_remote_only_still_fail_closed_in_stdlib_only_mode(self):
+        direct_block = (
+            "name: CI\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  lint:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      CI_REMOTE_ONLY: live service\n"
+            "    steps:\n"
+            "      - run: |\n"
+            "          echo audit\n"
+        )
+        direct_flow = (
+            "name: CI\n"
+            "on: pull_request\n"
+            "jobs:\n"
+            "  lint:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env: {CI_REMOTE_ONLY: live service}\n"
+            "    steps:\n"
+            "      - run: |\n"
+            "          echo audit\n"
+        )
+        for label, wf_text in (("block-env", direct_block), ("flow-env", direct_flow)):
+            with self.subTest(case=label):
+                repo, base, head = self._make_attested_repo({".github/workflows/ci.yml": wf_text})
+                inp = TrustInput("pull_request", head, base, "OWNER", "o/r", "o/r", ())
+                no_yaml, no_yq = self._without_yaml_tooling()
+                with no_yaml, no_yq:
+                    decisions = {item.job: item for item in _job_decisions(repo, inp, True)}
+                self.assertFalse(decisions["ci.yml:lint"].skip)
+                self.assertIn("remote-only work", decisions["ci.yml:lint"].reason)
+
+        # Transitive local reusable workflow chain: ci.yml -> middle.yml -> child.yml (with CI_REMOTE_ONLY).
+        parent = "name: CI\non: pull_request\njobs:\n  lint:\n    uses: ./.github/workflows/middle.yml\n"
+        middle = "name: Middle\non: workflow_call\njobs:\n  call:\n    uses: ./.github/workflows/child.yml\n"
+        child = (
+            "name: Child\n"
+            "on: workflow_call\n"
+            "jobs:\n"
+            "  budget:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      CI_REMOTE_ONLY: live cache budget\n"
+            "    steps:\n"
+            "      - run: |\n"
+            "          python3 -P -m ci_lint cache budget --repo .\n"
+        )
+        repo, base, head = self._make_attested_repo(
+            {
+                ".github/workflows/ci.yml": parent,
+                ".github/workflows/middle.yml": middle,
+                ".github/workflows/child.yml": child,
+                ".github/workflows/unrelated.yml": "name: U\non: push\njobs:\n  u:\n    runs-on: ubuntu-24.04\n    steps:\n      - run: echo u\n",
+            }
+        )
+        inp = TrustInput("pull_request", head, base, "OWNER", "o/r", "o/r", ())
+        no_yaml, no_yq = self._without_yaml_tooling()
+        with no_yaml, no_yq:
+            scoped = load_workflows_at(repo, base, only_workflows=frozenset({"ci.yml"}))
+            self.assertEqual(
+                [wf.path for wf in scoped],
+                [
+                    ".github/workflows/ci.yml",
+                    ".github/workflows/middle.yml",
+                    ".github/workflows/child.yml",
+                ],
+            )
+            decisions = {item.job: item for item in _job_decisions(repo, inp, True)}
+        self.assertFalse(decisions["ci.yml:lint"].skip)
+        self.assertIn("remote-only work", decisions["ci.yml:lint"].reason)
+
+    def test_unreadable_git_ref_and_unparseable_workflow_fail_closed_in_stdlib_only_mode(self):
+        repo, base, head = self._make_attested_repo(
+            {
+                ".github/workflows/ci.yml": "name: CI\non: pull_request\njobs:\n  lint:\n    steps:\n      - run: echo ok\n"
+            }
+        )
+        no_yaml, no_yq = self._without_yaml_tooling()
+        with no_yaml, no_yq:
+            with self.assertRaises(ValueError):
+                load_workflows_at(repo, "not-a-sha")
+            with self.assertRaises(ValueError):
+                load_workflows_at(repo, "0" * 40, only_workflows=frozenset({"ci.yml"}))
+
+        # Unparseable / anchor-aliasing base workflow fails closed on _job_decisions.
+        for label, bad_wf in (
+            ("missing-jobs", "name: CI\non: pull_request\nnot_yaml_without_jobs\n"),
+            ("tab-indent", "name: CI\njobs:\n\tlint:\n\t\truns-on: ubuntu-24.04\n"),
+            ("yaml-merge", "name: CI\njobs:\n  lint:\n    <<: *hidden\n    steps:\n      - run: echo x\n"),
+        ):
+            with self.subTest(case=label):
+                bad_repo, bad_base, bad_head = self._make_attested_repo({".github/workflows/ci.yml": bad_wf})
+                inp = TrustInput("pull_request", bad_head, bad_base, "OWNER", "o/r", "o/r", ())
+                no_yaml_sub, no_yq_sub = self._without_yaml_tooling()
+                with no_yaml_sub, no_yq_sub:
+                    with self.assertRaises(ValueError):
+                        load_workflows_at(bad_repo, bad_base, only_workflows=frozenset({"ci.yml"}))
+                    decisions = {item.job: item for item in _job_decisions(bad_repo, inp, True)}
+                self.assertFalse(decisions["ci.yml:lint"].skip)
+                self.assertIn("provenance unavailable", decisions["ci.yml:lint"].reason)

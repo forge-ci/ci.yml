@@ -4,7 +4,10 @@ recursive-descent `${{ ... }}` Expression Parser, and `ConsumerSlot` AST walker.
 
 from __future__ import annotations
 
+import sys
+import types
 import unittest
+from unittest import mock
 
 from ci_lint.gha_ast import (
     DOWNSTREAM_GATED_SLOTS,
@@ -20,6 +23,7 @@ from ci_lint.gha_ast import (
     PropAccessNode,
     UnaryOp,
     UnaryOpNode,
+    WorkflowParseResult,
     expr_calls_status_override,
     expr_guarantees_need_success,
     extract_fromjson_accesses,
@@ -207,6 +211,35 @@ class WorkflowAstTests(unittest.TestCase):
         self.assertEqual(walked[1].expr.line, 32)
         assert walked[1].expr.ast is not None
         self.assertEqual(prop_chain(walked[1].expr.ast), ("github", "event", "merge_group", "base_sha"))
+
+
+class WorkflowAstFailClosedTests(unittest.TestCase):
+    def test_missing_pyyaml_fails_closed(self) -> None:
+        with mock.patch.dict(sys.modules, {"yaml": None}):
+            res = parse_workflow_ast(".github/workflows/ci.yml", "name: CI\njobs:\n  lint:\n    steps: []\n")
+        self.assertEqual(res, WorkflowParseResult(None, "PyYAML is not installed"))
+
+    def test_malformed_yaml_fails_closed(self) -> None:
+        try:
+            import yaml as _yaml  # noqa: F401  # pyright: ignore[reportMissingTypeStubs]
+        except ImportError:
+
+            class _FakeYamlError(Exception):
+                pass
+
+            fake_yaml = types.SimpleNamespace(
+                YAMLError=_FakeYamlError,
+                SafeLoader=object,
+                compose=mock.Mock(side_effect=_FakeYamlError("expected ',' or ']', got '<stream end>'")),
+            )
+            with mock.patch.dict(sys.modules, {"yaml": fake_yaml}):
+                res = parse_workflow_ast(".github/workflows/ci.yml", "jobs:\n  lint: [unclosed\n")
+        else:
+            res = parse_workflow_ast(".github/workflows/ci.yml", "jobs:\n  lint: [unclosed\n")
+        self.assertIsNone(res.workflow)
+        self.assertIsNotNone(res.error)
+        assert res.error is not None
+        self.assertTrue(res.error.startswith("PyYAML compose error: "), res.error)
 
 
 if __name__ == "__main__":
