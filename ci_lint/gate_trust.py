@@ -62,6 +62,7 @@ STANDALONE_SURFACES: tuple[str, ...] = (
 # change one of these and be judged by receipts alone.
 OWNER_FIXED_SURFACES: frozenset[str] = frozenset({"ci-attestations.yml", "local-gate.toml"})
 TRUSTED_OUTPUT = "trusted"
+_PLAN_OUTPUT_KEYS: frozenset[str] = frozenset({"plan"})
 _JOB_REF = re.compile(r"^[^/:]+:[^:]+$")
 _LOCAL_USES = re.compile(r"""uses:\s*['"]?\./(?P<path>[^\s'"@]+)""")
 
@@ -620,6 +621,50 @@ class WorkflowFacts:
         return None
 
 
+def _strip_expr_wrapper(condition: str) -> str:
+    text = condition.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        return text[3:-2].strip()
+    return text
+
+
+def _decision_producers(job: WorkflowJob) -> list[str]:
+    """Return every `needs.<producer>` job ID referenced as a trust/skip decision
+    in `job.condition`: flat `needs.<producer>.outputs.(trusted|skip_<job>)` or
+    typed JSON plan `fromJSON(needs.<producer>.outputs.plan [|| '{}']).(trusted|skip_<job>|run_<job>)`."""
+
+    condition = job.condition or ""
+    if not condition.strip():
+        return []
+    decision_re = re.compile(
+        rf"needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.(?:{TRUSTED_OUTPUT}|skip_{re.escape(job.job_id)})\b"
+    )
+    producers: set[str] = set(decision_re.findall(condition))
+    from ci_lint.gha_ast import OutputNamespace, extract_fromjson_accesses, parse_expression  # noqa: PLC0415
+
+    parsed = parse_expression(_strip_expr_wrapper(condition))
+    if parsed.node is not None:
+        norm_id = job.job_id.replace("-", "_")
+        accepted_fields = frozenset(
+            {
+                TRUSTED_OUTPUT,
+                f"skip_{job.job_id}",
+                f"run_{job.job_id}",
+                f"skip_{norm_id}",
+                f"run_{norm_id}",
+            }
+        )
+        for access in extract_fromjson_accesses(parsed.node):
+            if (
+                access.namespace is OutputNamespace.NEEDS
+                and access.output_key in _PLAN_OUTPUT_KEYS
+                and access.fields
+                and access.fields[0] in accepted_fields
+            ):
+                producers.add(access.producer_id)
+    return sorted(producers)
+
+
 def _decision_findings(
     job: WorkflowJob, workflow: str, workflows: WorkflowFacts, needle: str, per_job: str, path: str
 ) -> list[Finding]:
@@ -628,10 +673,7 @@ def _decision_findings(
     workflow that runs `local-gate verify`: `needs:` cannot cross workflow
     files, so a missing or non-verify producer leaves the decision empty."""
 
-    decision_re = re.compile(
-        rf"needs\.([A-Za-z_][A-Za-z0-9_-]*)\.outputs\.(?:{TRUSTED_OUTPUT}|skip_{re.escape(job.job_id)})\b"
-    )
-    producers = sorted(set(decision_re.findall(job.condition or "")))
+    producers = _decision_producers(job)
     if not producers:
         return [
             Finding(
