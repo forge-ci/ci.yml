@@ -332,10 +332,20 @@ def is_local_run(local_flag: bool) -> bool:
     return local_flag or os.environ.get("ACT") == "true"
 
 
-def run_precheck(repo_root: Path, *, title: str = "", local: bool = False, live: bool = False) -> PrecheckResult:
+def run_precheck(
+    repo_root: Path, *, title: str = "", local: bool = False, live: bool = False, workflow_only: bool = False
+) -> PrecheckResult:
     start = time.monotonic()
     with share_inventory(repo_root):
+        contract = repo_root / "ci.toml"
+        if workflow_only and repo_root.is_dir() and not contract.exists() and not contract.is_symlink():
+            findings = _workflow_findings(repo_root)
+            return PrecheckResult(tuple(findings), time.monotonic() - start, None, None, local=is_local_run(local))
         return _run_precheck(repo_root, title=title, local=local, live=live, start=start)
+
+
+def _workflow_findings(repo_root: Path) -> list[Finding]:
+    return check_gen_039(repo_root) + check_gate_008_repo(repo_root) + yaml_unavailable_findings(repo_root)
 
 
 def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start: float) -> PrecheckResult:
@@ -494,9 +504,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         # enforce GATE-008 attested-PR leakage and GEN-039 `soldr lint` entry
         # point checks alongside the missing/invalid `ci.toml` finding
         # (forge-ci/soldr#5888).
-        all_findings.extend(check_gen_039(repo_root))
-        all_findings.extend(check_gate_008_repo(repo_root))
-        all_findings.extend(yaml_unavailable_findings(repo_root))
+        all_findings.extend(_workflow_findings(repo_root))
 
     elapsed = time.monotonic() - start
     return PrecheckResult(

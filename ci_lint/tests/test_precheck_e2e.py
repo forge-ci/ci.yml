@@ -8,14 +8,17 @@ a non-expired exception).
 
 from __future__ import annotations
 
+import io
 import os
 import shutil
 import subprocess
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
+from ci_lint.cli import main as cli_main
 from ci_lint.finding import Status
 from ci_lint.precheck import LOCAL_SKIPPED_CHECKS, has_violations, render_text, run_precheck
 from ci_lint.proc import run_captured
@@ -181,6 +184,50 @@ class MissingCiTomlRulesTest(unittest.TestCase):
     """forge-ci/soldr#5888: repositories without `ci.toml` must still run
     GATE-008 (`check_gate_008_repo`) and GEN-039 (`check_gen_039`) under
     `ci-lint precheck` alongside the missing-`ci.toml` finding."""
+
+    @requires_yaml_tooling
+    def test_workflow_only_is_opt_in_and_never_masks_invalid_contracts(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo_with_origin_main(root)
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "ci.yml").write_text(
+                _NO_CITOML_WORKFLOW.replace("cargo clippy --workspace", "soldr lint"), encoding="utf-8"
+            )
+            assert run_captured(["git", "-C", str(root), "add", "-A"]).ok
+            args = ["precheck", "--local", "--repo", str(root)]
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(1, cli_main(args))
+            self.assertIn("CT-002", output.getvalue())
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(0, cli_main([*args, "--workflow-only"]))
+            self.assertNotIn("CT-002", output.getvalue())
+            (root / "ci.toml").write_text("schema = [", encoding="utf-8")
+            with redirect_stdout(io.StringIO()) as output:
+                self.assertEqual(1, cli_main([*args, "--workflow-only"]))
+            self.assertIn("CT-002", output.getvalue())
+
+    @requires_yaml_tooling
+    def test_contractless_commands_report_both_rules_once(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _init_repo_with_origin_main(root)
+            (root / "local-gate.toml").write_text(
+                '[gate]\nmode = "shadow"\nrun = ["soldr", "lint"]\n', encoding="utf-8"
+            )
+            (root / "ci-attestations.yml").write_text(_NO_CITOML_ATTESTATIONS, encoding="utf-8")
+            workflows = root / ".github" / "workflows"
+            workflows.mkdir(parents=True)
+            (workflows / "ci.yml").write_text(_NO_CITOML_WORKFLOW, encoding="utf-8")
+            assert run_captured(["git", "-C", str(root), "add", "-A"]).ok
+            for command in (["local-gate", "lint"], ["precheck", "--workflow-only", "--local"]):
+                with self.subTest(command=command), redirect_stdout(io.StringIO()) as output:
+                    self.assertEqual(1, cli_main([*command, "--repo", str(root)]))
+                    report = output.getvalue()
+                    self.assertNotIn("CT-002", report)
+                    for rule in ("GEN-039", "GATE-008"):
+                        self.assertEqual(1, report.count(f"[{rule}] VIOLATION"), report)
 
     @requires_yaml_tooling
     def test_precheck_runs_gate_008_and_gen_039_without_ci_toml(self) -> None:

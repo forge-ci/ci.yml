@@ -774,10 +774,12 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.gate_bare_tools import check_no_bare_rust  # noqa: PLC0415
     from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes  # noqa: PLC0415
     from ci_lint.gate_push_prooft import check_push_prooft  # noqa: PLC0415
+    from ci_lint.gate_trust import check_gate_008_repo  # noqa: PLC0415
     from ci_lint.local_gate import check_gate_static, load_gate_config  # noqa: PLC0415
     from ci_lint.remote_only import check_gate_012  # noqa: PLC0415
     from ci_lint.rules.cpp_ctest import check_cpp_001  # noqa: PLC0415
     from ci_lint.rules.host_sweeps import check_gen_030  # noqa: PLC0415
+    from ci_lint.rules.lint_entrypoint import check_gen_039  # noqa: PLC0415
     from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011  # noqa: PLC0415
     from ci_lint.rules.pkg_sdist_pax import check_pkg_012  # noqa: PLC0415
     from ci_lint.rules.pool_select_faults import check_gen_040  # noqa: PLC0415
@@ -805,6 +807,11 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = (
             findings + check_gate_static(config, repo) + check_no_bare_rust(repo, config.run) + check_gate_012(repo)
         )
+        findings = findings + check_gen_039(repo)
+        # check_gate_static already checks declared trust. Standalone
+        # ci-attestations.yml can also declare skippable jobs.
+        if config.trust is None:
+            findings = findings + check_gate_008_repo(repo)
         findings = findings + check_cache_025(repo)
         findings = findings + check_act_002(repo, (config.run, *(lane.run for lane in config.lanes)))
         findings = findings + check_act_003(repo)
