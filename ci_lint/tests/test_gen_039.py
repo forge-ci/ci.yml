@@ -332,3 +332,21 @@ class NewCallTests(_Repo):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RetiredCiCommands(_Repo):
+    def test_reject_retired_commands_but_keep_native_lint_and_verification(self) -> None:
+        self.write(
+            "ci/check.sh",
+            "soldr ci-lint\n"
+            "env CI=1 soldr lint ci --check\n"
+            "soldr lint gate run\n"
+            "soldr lint\n"
+            "soldr lint --ci-only\n"
+            "soldr lint gate verify --trust\n"
+            "ci-lint local-gate verify --trust\n",
+        )
+        self.assertEqual(
+            self.hits(),
+            ["ci/check.sh:1 soldr ci-lint", "ci/check.sh:2 soldr lint ci", "ci/check.sh:3 soldr lint gate run"],
+        )
