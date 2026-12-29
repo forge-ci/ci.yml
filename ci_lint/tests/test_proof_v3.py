@@ -1237,6 +1237,31 @@ class TestEmbeddedRustBatchScan(_ProofRepoCase):
                 with self.assertRaises(RuntimeError):
                     _parse_cat_file_batch(raw, (sha,))
 
+    def test_compute_domain_digest_sha_memoization_and_glob_to_regex_cache(self) -> None:
+        from ci_lint.globs import glob_to_regex
+
+        glob_to_regex.cache_clear()
+        first_re = glob_to_regex("crates/**/*.rs")
+        second_re = glob_to_regex("crates/**/*.rs")
+        self.assertIs(first_re, second_re)
+        self.assertGreaterEqual(glob_to_regex.cache_info().hits, 1)
+
+        _defn, policy = self._policy()
+        rust_dom = policy.domain("rust")
+        assert rust_dom is not None
+
+        clear_proof_v3_caches()
+        d1 = compute_domain_digest(self.repo, self.base, rust_dom)
+        with mock.patch("ci_lint.proof_v3._digest_domain_entries", side_effect=AssertionError("expected cache hit")):
+            d2 = compute_domain_digest(self.repo, self.base, rust_dom)
+        self.assertEqual(d1, d2)
+
+        # Mutable ref 'HEAD' must bypass SHA-keyed memoization across commits.
+        head_before = compute_domain_digest(self.repo, "HEAD", rust_dom)
+        self._commit("modify rust file", {"crates/app/src/lib.rs": "pub fn changed() -> i32 { 2 }\n"})
+        head_after = compute_domain_digest(self.repo, "HEAD", rust_dom)
+        self.assertNotEqual(head_before, head_after)
+
 
 if __name__ == "__main__":
     unittest.main()

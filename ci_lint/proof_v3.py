@@ -491,20 +491,29 @@ class _PathBlobKey:
     blob_sha: str
 
 
+@dataclass(frozen=True)
+class _DomainDigestKey:
+    repo: Path
+    rev: str
+    domain_def: DomainDef
+
+
 class _RustScanCaches:
-    """Process-local bounded caches for git tree listings and Rust `include_str!` scans."""
+    """Process-local bounded caches for git tree listings, Rust `include_str!` scans, and domain digests."""
 
     def __init__(self) -> None:
         self.ls_tree: dict[_RepoRevKey, tuple[_TreeBlob, ...]] = {}
         self.embedded_by_rev: dict[_EmbeddedCacheKey, frozenset[str]] = {}
         self.no_include_blobs: set[_RepoBlobKey] = set()
         self.path_blob_includes: dict[_PathBlobKey, tuple[str, ...]] = {}
+        self.domain_digests: dict[_DomainDigestKey, str] = {}
 
     def clear(self) -> None:
         self.ls_tree.clear()
         self.embedded_by_rev.clear()
         self.no_include_blobs.clear()
         self.path_blob_includes.clear()
+        self.domain_digests.clear()
 
 
 _MAX_SCAN_CACHE_ENTRIES = 4096
@@ -1277,13 +1286,23 @@ def _digest_domain_entries(entries: tuple[_TreeBlob, ...], domain_def: DomainDef
 
 def compute_domain_digest(repo: Path, rev: str, domain_def: DomainDef) -> str:
     """Compute canonical 32-hex SHA-256 digest of all inputs of `domain_def` at `rev`."""
+    cache_key = _DomainDigestKey(repo.resolve(), rev, domain_def) if _SHA40.fullmatch(rev) is not None else None
+    if cache_key is not None:
+        cached = _SCAN_CACHES.domain_digests.get(cache_key)
+        if cached is not None:
+            return cached
     entries = _ls_tree(repo, rev)
     embedded: frozenset[str] = (
         _embedded_rust_paths_at(repo, rev, entries)
         if domain_def.include_mandatory is DomainClassifier.RUST_WORKSPACE
         else frozenset()
     )
-    return _digest_domain_entries(entries, domain_def, embedded)
+    digest = _digest_domain_entries(entries, domain_def, embedded)
+    if cache_key is not None:
+        if len(_SCAN_CACHES.domain_digests) >= _MAX_SCAN_CACHE_ENTRIES:
+            _SCAN_CACHES.domain_digests.clear()
+        _SCAN_CACHES.domain_digests[cache_key] = digest
+    return digest
 
 
 def compute_policy_digests(repo: Path, rev: str, policy: ProofPolicy) -> tuple[DomainDigest, ...]:

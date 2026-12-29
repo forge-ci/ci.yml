@@ -179,7 +179,7 @@ _TERMINAL_EXACT: frozenset[str] = frozenset(
         "release-completeness",
     }
 )
-_TERMINAL_SUFFIXES: tuple[str, ...] = ("-gate", "-summary", "-janitor")
+_TERMINAL_SUFFIXES: tuple[str, ...] = ("-gate", "-summary", "-janitor", "-notify", "-notifier")
 
 _CONFIG_EXACT: frozenset[str] = frozenset(
     {

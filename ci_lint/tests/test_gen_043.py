@@ -300,6 +300,36 @@ class ClauseCTests(_Repo):
         found = self.findings()
         self.assertFalse(any("GEN-043c" in f.message for f in found), found)
 
+    def test_terminal_notify_and_notifier_exempt_from_clause_c(self) -> None:
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo plan}]\n"
+            "  build:\n"
+            "    needs: plan\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo build}]\n"
+            "  test:\n"
+            "    needs: plan\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo test}]\n"
+            "  main-red-notify:\n"
+            "    needs: [plan, build, test]\n"
+            "    if: ${{ always() && !cancelled() && fromJSON(needs.plan.outputs.plan || '{}').run_main_red_notify }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo notify}]\n"
+            "  main-red-notifier:\n"
+            "    needs: [plan, build, test]\n"
+            "    if: ${{ always() && !cancelled() && fromJSON(needs.plan.outputs.plan || '{}').run_main_red_notify }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo notifier}]\n",
+        )
+        found = self.findings()
+        self.assertEqual([], [f for f in found if "GEN-043c" in f.message], found)
+        self.assertEqual([], found, found)
+
 
 @requires_yaml_tooling
 class ClauseDTests(_Repo):
