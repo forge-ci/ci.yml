@@ -18,6 +18,7 @@ import argparse
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from enum import Enum
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
@@ -106,6 +107,25 @@ def _extras(repo_root: Path) -> Extras:
     )
 
 
+class _RetiredCiCommand(Enum):
+    CI_LINT = ("ci-lint",)
+    LINT_CI = ("lint", "ci")
+    LINT_GATE_RUN = ("lint", "gate", "run")
+
+    def __init__(self, *prefix: str) -> None:
+        self.prefix = prefix
+
+    @classmethod
+    def parse(cls, program: Program) -> _RetiredCiCommand | None:
+        if not program.via_soldr:
+            return None
+        argv = (program.name, *program.args)
+        return next((cmd for cmd in cls if argv[: len(cmd.prefix)] == cmd.prefix), None)
+
+    def display(self) -> str:
+        return "soldr " + " ".join(self.prefix)
+
+
 def banned_tool(program: Program) -> str | None:
     """The banned invocation `program` is, as display text, else None."""
 
@@ -116,6 +136,8 @@ def banned_tool(program: Program) -> str | None:
         return f"{prefix} {sub.name}" if sub.name in banned and not _is_probe(sub.args) else None
     if _is_probe(program.args):
         return None
+    if retired := _RetiredCiCommand.parse(program):
+        return retired.display()
     if program.name in _TOOLS:
         return program.name
     if program.name == "ty" and program.args[:1] == ("check",):
@@ -175,7 +197,7 @@ def _allowed(raw: str) -> bool:
 def _excused(command: Command, tool: str, program: Program, extras: Extras) -> bool:
     if _allowed(command.raw) or _is_tool_name_list(command) or _is_gate_id(command):
         return True
-    if _COVERED_RE.search(tool):
+    if _COVERED_RE.search(tool) or _RetiredCiCommand.parse(program) is not None:
         return False
     return command.path in extras.scripts or program in extras.commands
 
