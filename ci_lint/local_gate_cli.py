@@ -785,6 +785,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.rules.release_forge_cache import check_rel_012  # noqa: PLC0415
     from ci_lint.rules.release_sdist_gate import check_rel_011  # noqa: PLC0415
     from ci_lint.rules.script_tests import check_gate_018  # noqa: PLC0415
+    from ci_lint.rules.setup_soldr_pins import check_rust_045  # noqa: PLC0415
     from ci_lint.rules.swatinem_ban import check_cache_025  # noqa: PLC0415
     from ci_lint.rules.tools import CI_SCRIPT_RE  # noqa: PLC0415
     from ci_lint.rules.version_published import check_rel_014  # noqa: PLC0415
@@ -829,6 +830,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = findings + check_pkg_012(repo)
         findings = findings + check_rel_011(repo)
         findings = findings + check_rel_012(repo)
+        findings = findings + check_rust_045(repo)
         ci = load_ci_toml(repo).ci
         if ci is not None:
             findings = findings + check_rel_014(repo, ci.publish.release)

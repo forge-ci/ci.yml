@@ -2280,6 +2280,12 @@ def _register_workflow_gates(sub: argparse._SubParsersAction[argparse.ArgumentPa
     register(sub)
 
 
+def _register_setup_soldr_pins(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.setup_soldr_pins import register  # noqa: PLC0415
+
+    register(sub)
+
+
 def _register_agent_docs(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     from ci_lint.rules.agent_docs import register  # noqa: PLC0415
 
@@ -2323,47 +2329,58 @@ _ALL_REGISTRARS: tuple[_Registrar, ...] = (
     _register_env_registry,
     _register_lint_entrypoint,
     _register_workflow_gates,
+    _register_setup_soldr_pins,
     _register_agent_docs,
     _register_queue_health,
 )
 
-_COMMAND_REGISTRAR: dict[str, _Registrar] = {
-    "precheck": _register_precheck,
-    "plan": _register_plan,
-    "units": _register_units,
-    "tests": _register_tests,
-    "suite": _register_suite,
-    "dylint": _register_dylint,
-    "example": _register_example,
-    "fbuild": _register_fbuild,
-    "wheel": _register_wheel,
-    "gate": _register_gate,
-    "selftest": _register_selftest,
-    "cache": _register_cache,
-    "audit": _register_audit,
-    "merge-policy": _register_merge_policy,
-    "publish": _register_publish,
-    "release": _register_release,
-    "perf": _register_perf,
-    "act": _register_act,
-    "rust": _register_rust,
-    "fleet": _register_fleet,
-    "sync-issues": _register_fleet,
-    "history": _register_fleet,
-    "gh-cache": _register_gh_cache,
-    "reuse-check": _register_reuse,
-    "reuse-report": _register_reuse,
-    "local-gate": _register_local_gate,
-    "attest": _register_attest,
-    "py": _register_py,
-    "remote-only": _register_remote_only,
-    "complexity": _register_complexity,
-    "env-registry": _register_env_registry,
-    "lint-entrypoint": _register_lint_entrypoint,
-    "workflow-gates": _register_workflow_gates,
-    "agent-docs": _register_agent_docs,
-    "queue-health": _register_queue_health,
-}
+
+@dataclass(frozen=True)
+class _CommandBinding:
+    name: str
+    registrar: _Registrar
+
+
+_COMMAND_BINDINGS: tuple[_CommandBinding, ...] = (
+    _CommandBinding("precheck", _register_precheck),
+    _CommandBinding("plan", _register_plan),
+    _CommandBinding("units", _register_units),
+    _CommandBinding("tests", _register_tests),
+    _CommandBinding("suite", _register_suite),
+    _CommandBinding("dylint", _register_dylint),
+    _CommandBinding("example", _register_example),
+    _CommandBinding("fbuild", _register_fbuild),
+    _CommandBinding("wheel", _register_wheel),
+    _CommandBinding("gate", _register_gate),
+    _CommandBinding("selftest", _register_selftest),
+    _CommandBinding("cache", _register_cache),
+    _CommandBinding("audit", _register_audit),
+    _CommandBinding("merge-policy", _register_merge_policy),
+    _CommandBinding("publish", _register_publish),
+    _CommandBinding("release", _register_release),
+    _CommandBinding("perf", _register_perf),
+    _CommandBinding("act", _register_act),
+    _CommandBinding("rust", _register_rust),
+    _CommandBinding("fleet", _register_fleet),
+    _CommandBinding("sync-issues", _register_fleet),
+    _CommandBinding("history", _register_fleet),
+    _CommandBinding("gh-cache", _register_gh_cache),
+    _CommandBinding("reuse-check", _register_reuse),
+    _CommandBinding("reuse-report", _register_reuse),
+    _CommandBinding("local-gate", _register_local_gate),
+    _CommandBinding("attest", _register_attest),
+    _CommandBinding("py", _register_py),
+    _CommandBinding("remote-only", _register_remote_only),
+    _CommandBinding("complexity", _register_complexity),
+    _CommandBinding("env-registry", _register_env_registry),
+    _CommandBinding("lint-entrypoint", _register_lint_entrypoint),
+    _CommandBinding("workflow-gates", _register_workflow_gates),
+    _CommandBinding("setup-soldr-pins", _register_setup_soldr_pins),
+    _CommandBinding("agent-docs", _register_agent_docs),
+    _CommandBinding("queue-health", _register_queue_health),
+)
+
+_COMMAND_REGISTRAR: dict[str, _Registrar] = {binding.name: binding.registrar for binding in _COMMAND_BINDINGS}
 
 
 def _build_parser(command: str | None = None) -> argparse.ArgumentParser:
