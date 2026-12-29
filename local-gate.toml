@@ -5,3 +5,8 @@
 [gate]
 mode = "shadow"
 run = ["python3", "scripts/lint.py", "--selftest"]
+
+# Keep the optional prooft lane and the legacy local gate equivalent.
+[gate.lanes.py-static]
+run = ["python3", "scripts/lint.py", "--selftest"]
+tools = ["python3", "uv", "soldr"]
