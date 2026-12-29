@@ -789,6 +789,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.rules.swatinem_ban import check_cache_025  # noqa: PLC0415
     from ci_lint.rules.tools import CI_SCRIPT_RE  # noqa: PLC0415
     from ci_lint.rules.version_published import check_rel_014  # noqa: PLC0415
+    from ci_lint.rules.workflow_gates import check_gen_043  # noqa: PLC0415
     from ci_lint.schema import load_ci_toml  # noqa: PLC0415
 
     repo = Path(args.repo).resolve()
@@ -826,6 +827,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = findings + check_gen_030(repo)
         findings = findings + check_gen_034(repo)
         findings = findings + check_gen_040(repo)
+        findings = findings + check_gen_043(repo)
         findings = findings + check_pkg_011(repo)
         findings = findings + check_pkg_012(repo)
         findings = findings + check_rel_011(repo)

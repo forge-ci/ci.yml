@@ -5,14 +5,18 @@ allow-comment escape hatch, CLI wiring, and migrated soldr2 workflow smoke."""
 from __future__ import annotations
 
 import json
+import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from ci_lint.cli import main as cli_main
 from ci_lint.finding import Finding, Status
+from ci_lint.gha_ast import WorkflowParseResult
 from ci_lint.precheck import YAML_DEPENDENT_RULES
 from ci_lint.proc import run_captured
+from ci_lint.rules.typed_plan import check_typed_plan_contract
 from ci_lint.rules.workflow_gates import (
     RULE,
     TransitiveSkipChain,
@@ -1181,6 +1185,338 @@ class ClauseFTypedPlanContractTests(_Repo):
         self.assertEqual([], self.findings())
 
 
+@requires_yaml_tooling
+class ClauseGMandatoryTypedPlanConsumerTests(_Repo):
+    """GEN-043g (`mandatory-typed-plan-consumer`): direct `violation` (zero baseline)
+    enforced purely via GitHub Actions YAML + `${{ ... }}` Expression AST crawling."""
+
+    def test_red_catches_soldr_ci_665_666_and_auto_release_1462_repros(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request, merge_group]\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  ci-mode:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.decide.outputs.plan }}\n"
+            "    steps:\n"
+            "      - id: decide\n"
+            "        env:\n"
+            "          BASE_SHA: ${{ github.event.merge_group.base_sha }}\n"
+            "          IS_PUSH: ${{ github.event_name == 'push' }}\n"
+            "        run: echo plan\n"
+            "  lint:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ fromJSON(needs.ci-mode.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - name: Local gate (lint lane)\n"
+            "        env:\n"
+            "          SOLDR_SIGNED_MAIN_LINT: ${{ github.event_name == 'push' }}\n"
+            "          BASE_SHA: ${{ github.event.merge_group.base_sha }}\n"
+            "        run: echo lint\n",
+        )
+        self.write(
+            ".github/workflows/auto-release.yml",
+            "name: Auto Release\non: [workflow_dispatch]\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  prepare:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.decide.outputs.plan }}\n"
+            "    steps: [{id: decide, run: echo prepare}]\n"
+            "  publish-npm:\n"
+            "    needs: [prepare]\n"
+            "    if: ${{ fromJSON(needs.prepare.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - name: Validate immutable npm recovery release\n"
+            "        if: github.event_name == 'workflow_dispatch' && inputs.npm_release_ref != ''\n"
+            "        run: echo validate\n",
+        )
+        g_violations = [f for f in self.findings() if "GEN-043g" in f.message]
+        self.assertEqual(3, len(g_violations), [f.render() for f in g_violations])
+        self.assertTrue(all(f.status == Status.VIOLATION for f in g_violations), g_violations)
+        msgs = [f.message for f in g_violations]
+        self.assertTrue(
+            any("'lint'" in m and "SOLDR_SIGNED_MAIN_LINT" in m and "github.event_name ==" in m for m in msgs), msgs
+        )
+        self.assertTrue(
+            any("'lint'" in m and "BASE_SHA" in m and "github.event.merge_group.base_sha" in m for m in msgs), msgs
+        )
+        self.assertTrue(
+            any("'publish-npm'" in m and "step.if:" in m and "github.event_name ==" in m for m in msgs), msgs
+        )
+
+    def test_red_catches_all_slots_payloads_predicates_and_bracket_notation(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(".github/workflows/ci-pre.yml", _REUSABLE_CI_PRE)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: [push, pull_request, workflow_run, workflow_dispatch]\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  mid:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo mid}]\n"
+            "  downstream-all-slots:\n"
+            "    needs: [mid]\n"
+            "    if: ${{ always() && github.ref == 'refs/heads/main' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      out_ref: ${{ github.event.push.after }}\n"
+            "    env:\n"
+            "      PR_HEAD: ${{ github.event.pull_request.head.sha }}\n"
+            "      BRACKET_MG: ${{ github.event['merge_group'].base_sha }}\n"
+            "    steps:\n"
+            "      - name: checkout\n"
+            "        uses: actions/checkout@v4\n"
+            "        with:\n"
+            "          ref: ${{ github.event.inputs.sha }}\n"
+            "      - name: run-step\n"
+            "        if: ${{ 'main' != github.ref_name }}\n"
+            "        run: |\n"
+            "          echo ok\n"
+            "          echo ${{ github.event.workflow_run.id }}\n"
+            "  reusable-caller:\n"
+            "    needs: plan\n"
+            "    uses: ./.github/workflows/ci-pre.yml\n"
+            "    with:\n"
+            "      run-janitor: ${{ github.event_name != 'pull_request' }}\n",
+        )
+        g_violations = [f for f in self.findings() if "GEN-043g" in f.message]
+        msgs = [f.message for f in g_violations]
+        self.assertEqual(8, len(g_violations), [f.render() for f in g_violations])
+        self.assertTrue(any("`if:`" in m and "github.ref ==" in m for m in msgs), msgs)
+        self.assertTrue(any("`outputs.out_ref`" in m and "github.event.push.after" in m for m in msgs), msgs)
+        self.assertTrue(any("`env.PR_HEAD`" in m and "github.event.pull_request.head.sha" in m for m in msgs), msgs)
+        self.assertTrue(any("`env.BRACKET_MG`" in m and "github.event.merge_group.base_sha" in m for m in msgs), msgs)
+        self.assertTrue(any("`step.with.ref`" in m and "github.event.inputs.sha" in m for m in msgs), msgs)
+        self.assertTrue(any("`step.if:`" in m and "github.ref_name !=" in m for m in msgs), msgs)
+        self.assertTrue(any("`step.run:`" in m and "github.event.workflow_run.id" in m for m in msgs), msgs)
+        self.assertTrue(any("`with.run-janitor`" in m and "github.event_name !=" in m for m in msgs), msgs)
+
+    def test_green_exemptions_runs_on_planner_top_level_root_job_strings_and_allow_with_reason(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\n"
+            "run-name: ${{ github.event_name == 'workflow_run' && format('id={0}', github.event.workflow_run.id) || 'CI' }}\n"
+            "concurrency:\n"
+            "  group: ci-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.ref }}\n"
+            "  cancel-in-progress: ${{ github.event_name == 'pull_request' }}\n"
+            "env:\n"
+            "  PR_CACHE_TAG: ${{ github.event_name == 'pull_request' && format('-pr-{0}', github.event.pull_request.number) || '' }}\n"
+            "on: [push, pull_request]\n"
+            "jobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    if: ${{ github.event_name != 'pull_request' }}\n"
+            "    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps:\n"
+            "      - id: p\n"
+            "        env:\n"
+            "          PR_SHA: ${{ github.event.pull_request.head.sha }}\n"
+            "        run: echo plan\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  chained-planner:\n"
+            "    needs: [plan]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.g.outputs.plan }}\n"
+            "    steps:\n"
+            "      - id: g\n"
+            "        env:\n"
+            "          IS_PUSH: ${{ github.event_name == 'push' }}\n"
+            "        run: echo gate\n"
+            "  unrelated-root:\n"
+            "    if: ${{ github.event_name == 'pull_request' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - env:\n"
+            "          PR_NUM: ${{ github.event.pull_request.number }}\n"
+            "        run: echo root\n"
+            "  clean-consumer:\n"
+            "    needs: [plan]\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ${{ vars.FORGE_QUICK_LABELS != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}\n"
+            "    env:\n"
+            "      PASSIVE_EVENT: ${{ github.event_name }}\n"
+            "      PASSIVE_REF: ${{ github.ref }}\n"
+            "      SHA: ${{ github.sha }}\n"
+            "      LITERAL_ONLY: ${{ 'github.event.pull_request.head.sha github.event_name == push' }}\n"
+            "      ALLOWED_LINE: ${{ github.event.merge_group.base_sha }}  # ci-lint: allow GEN-043g staged shim\n"
+            "    steps:\n"
+            "      - run: echo clean\n"
+            "  bare-allow-rejected:\n"
+            "    needs: [plan]\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_janitor }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      BAD1: ${{ github.event.merge_group.base_sha }}  # ci-lint: allow GEN-043g\n"
+            "      BAD2: ${{ github.event_name == 'push' }}  # ci-lint: allow GEN-043g ---\n"
+            "    steps:\n"
+            "      - run: echo bad\n",
+        )
+        g_violations = [f for f in self.findings() if "GEN-043g" in f.message]
+        self.assertEqual(2, len(g_violations), [f.render() for f in g_violations])
+        self.assertTrue(all("'bare-allow-rejected'" in f.message for f in g_violations), g_violations)
+        self.assertTrue(any("BAD1" in f.message for f in g_violations), g_violations)
+        self.assertTrue(any("BAD2" in f.message for f in g_violations), g_violations)
+
+    def test_red_unknown_dataclass_field_in_env_with_and_bare_step_if(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(".github/workflows/ci-pre.yml", _REUSABLE_CI_PRE)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  consumer:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      BOGUS_ENV: ${{ fromJSON(needs.plan.outputs.plan).no_such_env_field }}\n"
+            "    steps:\n"
+            "      - name: bare-step-if\n"
+            "        if: fromJSON(needs.plan.outputs.plan).no_such_step_if_field\n"
+            "        uses: actions/checkout@v4\n"
+            "        with:\n"
+            "          ref: ${{ fromJSON(needs.plan.outputs.plan || '{}').no_such_with_field }}\n"
+            "  reusable:\n"
+            "    needs: plan\n"
+            "    uses: ./.github/workflows/ci-pre.yml\n"
+            "    with:\n"
+            "      run-janitor: ${{ fromJSON(needs.plan.outputs.plan).no_such_job_with }}\n",
+        )
+        violations = [f for f in self.findings() if f.status == Status.VIOLATION]
+        msgs = [f.message for f in violations]
+        self.assertTrue(any("unknown field `no_such_env_field`" in m for m in msgs), msgs)
+        self.assertTrue(any("unknown field `no_such_step_if_field`" in m for m in msgs), msgs)
+        self.assertTrue(any("unknown field `no_such_with_field`" in m for m in msgs), msgs)
+        self.assertTrue(any("unknown field `no_such_job_with`" in m for m in msgs), msgs)
+
+    def test_direct_enforcement_zero_baseline_even_when_preexisting_at_merge_base(self) -> None:
+        identity = ("-c", "user.name=t", "-c", "user.email=t@example.invalid", "-c", "commit.gpgsign=false")
+
+        def git(*args: str) -> str:
+            done = run_captured(["git", *identity, "-c", "core.hooksPath=/dev/null", *args], cwd=self.root)
+            self.assertTrue(done.ok, done.stderr)
+            return done.stdout.strip()
+
+        git("init", "-q", "-b", "main")
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  worker:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      BASE: ${{ github.event.merge_group.base_sha }}\n"
+            "    steps: [{run: echo w}]\n",
+        )
+        git("add", "-A")
+        git("commit", "-q", "-m", "base")
+        base_sha = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/main", base_sha)
+        git("checkout", "-q", "-b", "topic")
+        self.write("README.md", "touch\n")
+        git("add", "-A")
+        git("commit", "-q", "-m", "unrelated")
+
+        found = check_gen_043(self.root, env={})
+        g_findings = [f for f in found if "GEN-043g" in f.message]
+        self.assertEqual(1, len(g_findings), found)
+        self.assertEqual(Status.VIOLATION, g_findings[0].status)
+        self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
+
+    def test_wired_into_local_gate_lint_and_precheck(self) -> None:
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write("local-gate.toml", '[gate]\nrun = ["true"]\n')
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  worker:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      BASE: ${{ github.event.merge_group.base_sha }}\n"
+            "    steps: [{run: echo w}]\n",
+        )
+        self.assertEqual(1, cli_main(["local-gate", "lint", "--repo", str(self.root)]))
+        self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
+
+    def test_red_fails_closed_when_pyyaml_missing_or_ast_unavailable(self) -> None:
+        wf_text = (
+            "name: CI\non: push\njobs:\n"
+            "  # ci-plan: .github/scripts/plan.py::WorkflowPlan\n"
+            "  plan:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.p.outputs.plan }}\n"
+            "    steps: [{id: p, run: echo p}]\n"
+            "  worker:\n"
+            "    needs: plan\n"
+            "    if: ${{ fromJSON(needs.plan.outputs.plan).run_ci_pre }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo w}]\n"
+        )
+        self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
+        self.write(".github/workflows/ci.yml", wf_text)
+
+        missing_pyyaml = WorkflowParseResult(None, "PyYAML is not installed")
+        with mock.patch("ci_lint.rules.typed_plan.parse_workflow_ast", return_value=missing_pyyaml):
+            found = [f for f in self.findings() if "GEN-043g" in f.message]
+            self.assertEqual(1, len(found), found)
+            self.assertEqual(Status.VIOLATION, found[0].status)
+            self.assertEqual(".github/workflows/ci.yml", found[0].path)
+            self.assertIn("PyYAML is not installed", found[0].message)
+            self.assertIn("PyYAML", found[0].fix)
+            self.assertEqual(1, cli_main(["workflow-gates", "--repo", str(self.root)]))
+
+        unexpected_none = WorkflowParseResult(None, None)
+        with mock.patch("ci_lint.rules.typed_plan.parse_workflow_ast", return_value=unexpected_none):
+            found_none = [f for f in self.findings() if "GEN-043g" in f.message]
+            self.assertEqual(1, len(found_none), found_none)
+            self.assertEqual(Status.VIOLATION, found_none[0].status)
+
+        with mock.patch.dict(sys.modules, {"yaml": None}):
+            direct = check_typed_plan_contract(self.root, ".github/workflows/ci.yml", {"jobs": {}}, wf_text)
+        g_direct = [f for f in direct if "GEN-043g" in f.message]
+        self.assertEqual(1, len(g_direct), direct)
+        self.assertEqual(Status.VIOLATION, g_direct[0].status)
+        self.assertIn("PyYAML is not installed", g_direct[0].message)
+
+
 class WiringAndLiveSmokeTests(unittest.TestCase):
     def test_registered_in_yaml_dependent_rules(self) -> None:
         self.assertIn(RULE, YAML_DEPENDENT_RULES)
@@ -1190,10 +1526,22 @@ class WiringAndLiveSmokeTests(unittest.TestCase):
         if not (SOLDR2_ROOT / ".git").exists():
             self.skipTest("local soldr2 checkout not present")
         findings = check_gen_043(SOLDR2_ROOT, env={})
-        migrated_violations = [
-            f for f in findings if f.path in MIGRATED_SOLDR2_WORKFLOWS and f.status == Status.VIOLATION
+        # GEN-043a..f remain clean across all four migrated workflows; GEN-043g is
+        # clean across ci-pre/cache-budget/_build-and-test while auto-release.yml:1462
+        # awaits forge-ci/soldr#5798 migration.
+        gen_af_violations = [
+            f
+            for f in findings
+            if f.path in MIGRATED_SOLDR2_WORKFLOWS and f.status == Status.VIOLATION and "GEN-043g" not in f.message
         ]
-        self.assertEqual([], migrated_violations, [f.render() for f in migrated_violations])
+        self.assertEqual([], gen_af_violations, [f.render() for f in gen_af_violations])
+        gen_g_clean_workflows = MIGRATED_SOLDR2_WORKFLOWS - {".github/workflows/auto-release.yml"}
+        gen_g_violations = [
+            f
+            for f in findings
+            if f.path in gen_g_clean_workflows and f.status == Status.VIOLATION and "GEN-043g" in f.message
+        ]
+        self.assertEqual([], gen_g_violations, [f.render() for f in gen_g_violations])
 
 
 if __name__ == "__main__":

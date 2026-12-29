@@ -48,6 +48,16 @@ Five static clauses are enforced with merge-base ratchet semantics
   (forge-ci/soldr#5798), verifies missing `needs:` and `# ci-plan: <script.py>::<DataclassName>`
   frozen `@dataclass` field/type/Enum contracts via static Python `ast`, and flags orphaned
   outputs plus `>= 3` flat `== 'true'` migration notices as `needs_review`.
+- GEN-043g (`mandatory-typed-plan-consumer`, `ci_lint.rules.typed_plan` + `ci_lint.gha_ast`):
+  direct `violation` (zero baseline) enforced purely via GitHub Actions YAML + `${{ ... }}`
+  Expression AST crawling (`ci_lint.gha_ast.walk_workflow`/`walk_expr`). On every downstream job
+  transitively depending on a `# ci-plan:` planner job (across `if:`, `outputs:`, `env:`, `with:`,
+  and every step's `if:`, `env:`, `with:`, `run:`; cleanly exempting `# ci-plan:` planner jobs,
+  top-level `run-name:`/`concurrency:`/`env:`, and `runs-on:` for `RUN-004`), bans raw single-event
+  payload references (`github.event.{pull_request,merge_group,push,inputs,workflow_run}.*`) and
+  raw event/ref decision predicates (`github.event_name ==/!=`, `github.ref ==/!=`,
+  `github.ref_name ==/!=`), while validating `fromJSON(needs.<planner>.outputs.plan).<field>`
+  against the Python `*Plan` dataclass AST.
 
 A violation added since the git merge base is `violation`; one already present
 at the merge base is `needs_review`. A same-line `# ci-lint: allow GEN-043
@@ -87,6 +97,7 @@ class GateClause(Enum):
     DUPLICATED_GATE = "GEN-043d"
     TRANSITIVE_SKIP = "GEN-043e"
     TYPED_PLAN_CONTRACT = "GEN-043f"
+    MANDATORY_TYPED_PLAN_CONSUMER = "GEN-043g"
 
 
 class TransitiveSkipKind(Enum):
@@ -1148,7 +1159,8 @@ def check_gen_043(
     env: Mapping[str, str] | None = None,
 ) -> list[Finding]:
     """GEN-043: enforce two-stage typed workflow decision gates (a..e with merge-base
-    ratchet, plus GEN-043f static typed-plan contract verification)."""
+    ratchet, plus direct GEN-043f typed-plan contract and GEN-043g mandatory typed-plan
+    consumer AST verification)."""
 
     hits: list[Hit] = []
     contract_findings: list[Finding] = []

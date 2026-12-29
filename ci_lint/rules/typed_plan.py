@@ -37,15 +37,44 @@ from enum import Enum
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
+from ci_lint.gha_ast import (
+    DOWNSTREAM_GATED_SLOTS,
+    BinaryOp,
+    BinaryOpNode,
+    ConsumerSlot,
+    ExprNode,
+    FromJsonAccess,
+    OutputNamespace,
+    PlanBinding,
+    StepAst,
+    WalkedExpr,
+    WorkflowAst,
+    expr_calls_status_override,
+    expr_guarantees_need_success,
+    extract_fromjson_accesses,
+    maximal_prop_chains,
+    parse_expression,
+    parse_workflow_ast,
+    prop_chain,
+    walk_expr,
+    walk_workflow,
+)
 from ci_lint.workflow_scan import as_dict, get_on_section, jobs_of
 from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 
 RULE = "GEN-043"
 CLAUSE_F = "GEN-043f"
+CLAUSE_G = "GEN-043g"
 FLAT_MIGRATION_THRESHOLD = 3
 _DIAGNOSTIC_OUTPUT_NAMES: frozenset[str] = frozenset({"reason", "summary"})
 
 _ALLOW_RE = re.compile(rf"ci-lint:\s*allow\s+{RULE}\s+(?P<reason>.*)")
+_ALLOW_G_RE = re.compile(rf"ci-lint:\s*allow\s+{RULE}g?\s+(?P<reason>.*)")
+_GITHUB_ROOTS: frozenset[str] = frozenset({"github"})
+_EVENT_SEGMENTS: frozenset[str] = frozenset({"event"})
+_BANNED_SINGLE_EVENT_KEYS: frozenset[str] = frozenset({"pull_request", "merge_group", "push", "inputs", "workflow_run"})
+_BANNED_DECISION_ATTRS: frozenset[str] = frozenset({"event_name", "ref", "ref_name"})
+_DECISION_OPS: frozenset[BinaryOp] = frozenset({BinaryOp.EQ, BinaryOp.NE})
 _CI_PLAN_RE = re.compile(r"#\s*ci-plan:\s*(?P<script>[^\s#:]+)::(?P<cls>[A-Za-z_][A-Za-z0-9_]*)")
 _EXPR_BLOCK_RE = re.compile(r"\$\{\{(.*?)\}\}", re.DOTALL)
 _NE_FALSE_RE = re.compile(
@@ -191,6 +220,10 @@ class _ExprSite:
     with_input_name: str | None = None
     uses_workflow: str | None = None
     output_key_name: str | None = None
+    expr_ast: ExprNode | None = None
+    slot: ConsumerSlot | None = None
+    step_header_raw: str = ""
+    step_bridged: bool = False
 
 
 @dataclass(frozen=True)
@@ -203,6 +236,7 @@ class _FromJsonMatch:
     cmp_op: str | None
     cmp_literal: str | None
     start: int
+    ast_guarded: bool = False
 
 
 @dataclass(frozen=True)
@@ -236,6 +270,76 @@ class _WorkflowCallConsumed:
 
 def _allowed(raw: str) -> bool:
     return any(re.search(r"\w", m.group("reason")) for m in _ALLOW_RE.finditer(raw))
+
+
+def _allowed_g(raw: str) -> bool:
+    return any(re.search(r"\w", m.group("reason")) for m in _ALLOW_G_RE.finditer(raw))
+
+
+def _slot_to_context(slot: ConsumerSlot) -> AccessContext:
+    if slot is ConsumerSlot.JOB_IF:
+        return AccessContext.IF_BARE
+    if slot is ConsumerSlot.JOB_TIMEOUT_MINUTES:
+        return AccessContext.TIMEOUT_MINUTES
+    if slot is ConsumerSlot.JOB_RUNS_ON:
+        return AccessContext.RUNS_ON
+    if slot is ConsumerSlot.JOB_WITH:
+        return AccessContext.WITH_INPUT
+    if slot is ConsumerSlot.JOB_OUTPUTS:
+        return AccessContext.JOB_OUTPUT
+    return AccessContext.OTHER
+
+
+def _step_is_bridged(step: StepAst | None) -> bool:
+    if step is None or step.if_field is None:
+        return False
+    raw = step.if_field.value.strip()
+    body = _strip_gha_wrapper(raw)
+    parsed = parse_expression(body)
+    return parsed.node is not None and expr_calls_status_override(parsed.node)
+
+
+def _walked_to_site(walked: WalkedExpr) -> _ExprSite:
+    ctx = _slot_to_context(walked.slot)
+    uses_wf = walked.job.uses.value if walked.job.uses is not None else None
+    with_name = walked.scalar.key if walked.slot is ConsumerSlot.JOB_WITH else None
+    out_name = walked.scalar.key if walked.slot is ConsumerSlot.JOB_OUTPUTS else None
+    step_hdr = walked.step.raw_header_line if walked.step is not None else ""
+    return _ExprSite(
+        job_id=walked.job.job_id,
+        context=ctx,
+        expr=walked.expr.raw,
+        line=walked.expr.line,
+        raw_line=walked.expr.raw_line,
+        with_input_name=with_name,
+        uses_workflow=uses_wf,
+        output_key_name=out_name,
+        expr_ast=walked.expr.ast,
+        slot=walked.slot,
+        step_header_raw=step_hdr,
+        step_bridged=_step_is_bridged(walked.step),
+    )
+
+
+def _fromjson_from_ast(access: FromJsonAccess) -> _FromJsonMatch:
+    src = FromJsonSourceKind.NEEDS if access.namespace is OutputNamespace.NEEDS else FromJsonSourceKind.STEPS
+    return _FromJsonMatch(
+        source_kind=src,
+        producer_job=access.producer_id,
+        output_key=access.output_key,
+        fields=access.fields,
+        has_fallback=access.has_fallback,
+        cmp_op=str(access.cmp_op) if access.cmp_op is not None else None,
+        cmp_literal=access.cmp_literal,
+        start=0,
+        ast_guarded=access.guarded_by_result_success,
+    )
+
+
+def _site_fromjson_matches(site: _ExprSite) -> tuple[_FromJsonMatch, ...]:
+    if site.expr_ast is not None:
+        return tuple(_fromjson_from_ast(item) for item in extract_fromjson_accesses(site.expr_ast))
+    return _parse_fromjson_matches(site.expr)
 
 
 def _line_indent(line: str) -> int:
@@ -756,7 +860,7 @@ def _format_fromjson_ref(fj: _FromJsonMatch) -> str:
 def _check_job_output_fromjson(wf_path: str, job_id: str, site: _ExprSite) -> list[Finding]:
     findings: list[Finding] = []
     out_label = site.output_key_name or "<output>"
-    for fj in _parse_fromjson_matches(site.expr):
+    for fj in _site_fromjson_matches(site):
         if fj.has_fallback:
             continue
         ref = _format_fromjson_ref(fj)
@@ -777,19 +881,35 @@ def _check_job_output_fromjson(wf_path: str, job_id: str, site: _ExprSite) -> li
     return findings
 
 
-def _check_bridged_site_fromjson(wf_path: str, job_id: str, cond_body: str, site: _ExprSite) -> list[Finding]:
+def _is_bridged_need_guarded(site: _ExprSite, fj: _FromJsonMatch, cond_body: str, cond_ast: ExprNode | None) -> bool:
+    if site.context is AccessContext.IF_BARE:
+        return (
+            fj.ast_guarded
+            if site.expr_ast is not None
+            else _has_preceding_result_success(site.expr, fj.producer_job, fj.start)
+        )
+    if cond_ast is not None:
+        return expr_guarantees_need_success(cond_ast, fj.producer_job)
+    return _has_preceding_result_success(cond_body, fj.producer_job, None)
+
+
+def _check_bridged_site_fromjson(
+    wf_path: str,
+    job_id: str,
+    cond_body: str,
+    cond_ast: ExprNode | None,
+    site: _ExprSite,
+    *,
+    steps_only: bool = False,
+) -> list[Finding]:
     findings: list[Finding] = []
-    for fj in _parse_fromjson_matches(site.expr):
+    for fj in _site_fromjson_matches(site):
         if fj.has_fallback:
             continue
-        if fj.source_kind is FromJsonSourceKind.NEEDS:
-            guarded = (
-                _has_preceding_result_success(site.expr, fj.producer_job, fj.start)
-                if site.context is AccessContext.IF_BARE
-                else _has_preceding_result_success(cond_body, fj.producer_job, None)
-            )
-            if guarded:
-                continue
+        if steps_only and fj.source_kind is not FromJsonSourceKind.STEPS:
+            continue
+        if fj.source_kind is FromJsonSourceKind.NEEDS and _is_bridged_need_guarded(site, fj, cond_body, cond_ast):
+            continue
         ref = _format_fromjson_ref(fj)
         fix = (
             f"guard with `needs.{fj.producer_job}.result == 'success' &&` before `fromJSON(...)` "
@@ -824,16 +944,23 @@ def _check_rule2_unguarded_fromjson(
     if _allowed(header_raw):
         return []
     cond = job.get("if")
-    is_bridged = isinstance(cond, str) and _OVERRIDES_STATUS_RE.search(_strip_quotes(cond)) is not None
     cond_body = _strip_gha_wrapper(cond) if isinstance(cond, str) else ""
+    cond_ast = parse_expression(cond_body).node if cond_body else None
+    is_bridged = (
+        expr_calls_status_override(cond_ast)
+        if cond_ast is not None
+        else (isinstance(cond, str) and _OVERRIDES_STATUS_RE.search(_strip_quotes(cond)) is not None)
+    )
     findings: list[Finding] = []
     for site in sites:
-        if _allowed(site.raw_line):
+        if _allowed(site.raw_line) or _allowed(site.step_header_raw):
             continue
         if site.context is AccessContext.JOB_OUTPUT:
             findings.extend(_check_job_output_fromjson(wf_path, job_id, site))
         elif is_bridged:
-            findings.extend(_check_bridged_site_fromjson(wf_path, job_id, cond_body, site))
+            findings.extend(_check_bridged_site_fromjson(wf_path, job_id, cond_body, cond_ast, site))
+        elif site.step_bridged:
+            findings.extend(_check_bridged_site_fromjson(wf_path, job_id, cond_body, cond_ast, site, steps_only=True))
     return findings
 
 
@@ -1023,9 +1150,9 @@ def _check_directive_consumers(
     available = ", ".join(f.name for f in schema.fields)
 
     for site in all_sites:
-        if _allowed(site.raw_line):
+        if _allowed(site.raw_line) or _allowed(site.step_header_raw):
             continue
-        for fj in _parse_fromjson_matches(site.expr):
+        for fj in _site_fromjson_matches(site):
             if (
                 fj.source_kind is not FromJsonSourceKind.NEEDS
                 or fj.producer_job != directive.job_id
@@ -1259,30 +1386,228 @@ def _check_one_directive(
     return findings
 
 
+# --- GEN-043g (`mandatory-typed-plan-consumer`): pure AST crawl ---------------
+
+
+def _slot_label(walked: WalkedExpr) -> str:
+    slot = walked.slot
+    key = walked.scalar.key
+    if slot is ConsumerSlot.JOB_IF:
+        return "if:"
+    if slot is ConsumerSlot.JOB_OUTPUTS:
+        return f"outputs.{key}"
+    if slot is ConsumerSlot.JOB_ENV:
+        return f"env.{key}"
+    if slot is ConsumerSlot.JOB_WITH:
+        return f"with.{key}"
+    if slot is ConsumerSlot.STEP_IF:
+        return "step.if:"
+    if slot is ConsumerSlot.STEP_ENV:
+        return f"step.env.{key}"
+    if slot is ConsumerSlot.STEP_WITH:
+        return f"step.with.{key}"
+    return "step.run:"
+
+
+def _walked_allowed_g(walked: WalkedExpr) -> bool:
+    if _allowed_g(walked.job.raw_header_line) or _allowed_g(walked.scalar.raw_line) or _allowed_g(walked.expr.raw_line):
+        return True
+    return walked.step is not None and _allowed_g(walked.step.raw_header_line)
+
+
+def _check_g_single_event_payloads(
+    wf_path: str,
+    walked: WalkedExpr,
+    expr_ast: ExprNode,
+    planner_hint: str,
+    seen: set[str],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    label = _slot_label(walked)
+    for chain in maximal_prop_chains(expr_ast):
+        if len(chain) < 3:
+            continue
+        if (
+            chain[0].lower() not in _GITHUB_ROOTS
+            or chain[1].lower() not in _EVENT_SEGMENTS
+            or chain[2].lower() not in _BANNED_SINGLE_EVENT_KEYS
+        ):
+            continue
+        dotted = ".".join(chain)
+        dedup = f"payload:{walked.job.job_id}:{walked.expr.line}:{dotted.lower()}"
+        if dedup in seen:
+            continue
+        seen.add(dedup)
+        findings.append(
+            Finding(
+                rule=RULE,
+                status=Status.VIOLATION,
+                path=wf_path,
+                line=walked.expr.line,
+                message=(
+                    f"{CLAUSE_G} (mandatory-typed-plan-consumer): downstream job '{walked.job.job_id}' `{label}` "
+                    f"reads raw single-event payload `{dotted}` instead of a typed plan field from [{planner_hint}]"
+                ),
+                fix=(
+                    f"project `{dotted}` once inside a Stage-1 `# ci-plan:` planner job ({planner_hint}) and "
+                    "consume it via `fromJSON(needs.<planner>.outputs.plan).<field>` "
+                    "(or add a same-line `# ci-lint: allow GEN-043g <reason>`)"
+                ),
+            )
+        )
+    return findings
+
+
+def _banned_decision_attr(node: ExprNode) -> str | None:
+    chain = prop_chain(node)
+    if chain is None or len(chain) != 2:
+        return None
+    if chain[0].lower() in _GITHUB_ROOTS and chain[1].lower() in _BANNED_DECISION_ATTRS:
+        return f"{chain[0]}.{chain[1]}"
+    return None
+
+
+def _check_g_decision_predicates(
+    wf_path: str,
+    walked: WalkedExpr,
+    expr_ast: ExprNode,
+    planner_hint: str,
+    seen: set[str],
+) -> list[Finding]:
+    findings: list[Finding] = []
+    label = _slot_label(walked)
+    for sub in walk_expr(expr_ast):
+        if not isinstance(sub, BinaryOpNode) or sub.op not in _DECISION_OPS:
+            continue
+        target = _banned_decision_attr(sub.left) or _banned_decision_attr(sub.right)
+        if target is None:
+            continue
+        op_str = str(sub.op)
+        dedup = f"pred:{walked.job.job_id}:{walked.expr.line}:{target.lower()}:{op_str}"
+        if dedup in seen:
+            continue
+        seen.add(dedup)
+        findings.append(
+            Finding(
+                rule=RULE,
+                status=Status.VIOLATION,
+                path=wf_path,
+                line=walked.expr.line,
+                message=(
+                    f"{CLAUSE_G} (mandatory-typed-plan-consumer): downstream job '{walked.job.job_id}' `{label}` "
+                    f"evaluates raw event/ref decision predicate `{target} {op_str} ...` instead of a typed plan "
+                    f"field from [{planner_hint}]"
+                ),
+                fix=(
+                    f"compute a typed boolean/Enum field for `{target}` once in a Stage-1 `# ci-plan:` planner job "
+                    f"({planner_hint}) and consume `fromJSON(needs.<planner>.outputs.plan).<field>` "
+                    "(or add a same-line `# ci-lint: allow GEN-043g <reason>`)"
+                ),
+            )
+        )
+    return findings
+
+
+def check_mandatory_typed_plan_consumer(workflow: WorkflowAst) -> list[Finding]:
+    """Evaluate `GEN-043g` (`mandatory-typed-plan-consumer`) purely by crawling the
+    GHA YAML + Expression AST on every job transitively downstream of a `# ci-plan:` job."""
+
+    planners = workflow.planner_job_ids()
+    if not planners:
+        return []
+    downstream = workflow.downstream_of_planners()
+    if not downstream:
+        return []
+    planner_hint = ", ".join(sorted(planners))
+    findings: list[Finding] = []
+    seen: set[str] = set()
+    for walked in walk_workflow(workflow, slots=DOWNSTREAM_GATED_SLOTS, job_ids=downstream):
+        if _walked_allowed_g(walked) or walked.expr.ast is None:
+            continue
+        findings.extend(_check_g_single_event_payloads(workflow.path, walked, walked.expr.ast, planner_hint, seen))
+        findings.extend(_check_g_decision_predicates(workflow.path, walked, walked.expr.ast, planner_hint, seen))
+    return findings
+
+
+def _binding_to_directive(binding: PlanBinding) -> PlanDirective:
+    return PlanDirective(
+        job_id=binding.job_id,
+        script_path=binding.script_path,
+        dataclass_name=binding.dataclass_name,
+        output_key=binding.output_key,
+        line=binding.line,
+    )
+
+
+@dataclass(frozen=True)
+class _JobAstSites:
+    job_id: str
+    sites: tuple[_ExprSite, ...]
+
+
+def _collect_ast_job_sites(workflow: WorkflowAst) -> tuple[_JobAstSites, ...]:
+    grouped: dict[str, list[_ExprSite]] = {job.job_id: [] for job in workflow.jobs}
+    for walked in walk_workflow(workflow):
+        grouped.setdefault(walked.job.job_id, []).append(_walked_to_site(walked))
+    return tuple(_JobAstSites(jid, tuple(items)) for jid, items in grouped.items())
+
+
+def _ast_unavailable_finding(wf_path: str, error: str | None) -> Finding:
+    detail = error or "workflow AST could not be constructed"
+    return Finding(
+        rule=RULE,
+        status=Status.VIOLATION,
+        path=wf_path,
+        message=(
+            f"{CLAUSE_G} (mandatory-typed-plan-consumer): cannot build workflow AST for '{wf_path}' "
+            f"({detail}); failing closed so {CLAUSE_G} cannot silently skip"
+        ),
+        fix=(
+            "install PyYAML (e.g. `uv run --no-project --with pyyaml ...` or packaged `ci-lint`) "
+            f"and ensure valid YAML syntax so {CLAUSE_G} AST analysis can run"
+        ),
+    )
+
+
 # --- Public entry point for `workflow_gates.py` -------------------------------
 
 
 def check_typed_plan_contract(repo_root: Path, wf_path: str, doc: YamlValue, text: str) -> list[Finding]:
-    """Evaluate all four `GEN-043f` (`typed-plan-contract`) rules for one workflow."""
+    """Evaluate `GEN-043f` (`typed-plan-contract`) and `GEN-043g`
+    (`mandatory-typed-plan-consumer`) for one workflow."""
 
     doc_dict = as_dict(doc)
     all_jobs = jobs_of(doc_dict)
     known_job_ids = frozenset(all_jobs)
     lines = text.splitlines()
+    parsed = parse_workflow_ast(wf_path, text)
+    workflow = parsed.workflow
+    ast_sites_map: dict[str, tuple[_ExprSite, ...]] | None = (
+        {entry.job_id: entry.sites for entry in _collect_ast_job_sites(workflow)} if workflow is not None else None
+    )
     findings: list[Finding] = []
     all_sites_list: list[_ExprSite] = []
 
     for job_id, job in all_jobs.items():
-        sites = _collect_job_expr_sites(lines, job_id, job)
+        if ast_sites_map is not None:
+            sites = ast_sites_map.get(job_id, ())
+            job_ast = workflow.job_by_id(job_id) if workflow is not None else None
+            header_raw = job_ast.raw_header_line if job_ast is not None else ""
+        else:
+            sites = _collect_job_expr_sites(lines, job_id, job)
+            header_idx = _find_job_header(lines, job_id)
+            header_raw = lines[header_idx] if header_idx is not None else ""
         all_sites_list.extend(sites)
-        header_idx = _find_job_header(lines, job_id)
-        header_raw = lines[header_idx] if header_idx is not None else ""
         findings.extend(_check_rule1_ne_false(wf_path, job_id, header_raw, sites))
         findings.extend(_check_rule2_unguarded_fromjson(wf_path, job_id, header_raw, job, sites))
         findings.extend(_check_rule3_missing_needs(wf_path, job_id, header_raw, job, known_job_ids, sites))
 
     all_sites = tuple(all_sites_list)
-    directives = extract_plan_directives(lines, tuple(all_jobs))
+    directives = (
+        tuple(_binding_to_directive(b) for b in workflow.plan_bindings())
+        if workflow is not None
+        else extract_plan_directives(lines, tuple(all_jobs))
+    )
     reusable_cache: dict[str, _ReusableInputs] = {}
     wf_call = _collect_workflow_call_consumed_outputs(doc_dict)
     has_tojson_needs = "tojson(needs)" in text.lower()
@@ -1300,4 +1625,8 @@ def check_typed_plan_contract(repo_root: Path, wf_path: str, doc: YamlValue, tex
         )
     )
     findings.extend(_check_rule4_flat_migration_notice(wf_path, lines, all_sites))
+    if workflow is not None:
+        findings.extend(check_mandatory_typed_plan_consumer(workflow))
+    else:
+        findings.append(_ast_unavailable_finding(wf_path, parsed.error))
     return findings
