@@ -958,6 +958,80 @@ class ClauseFTypedPlanContractTests(_Repo):
         self.assertTrue(any("'bad_unguarded'" in f.message for f in violations), violations)
         self.assertTrue(any("'bad_wrong_order'" in f.message for f in violations), violations)
 
+    def test_rule2_red_bans_unguarded_fromjson_in_job_outputs_and_steps_and_green_fallback(self) -> None:
+        """forge-ci/soldr#5798 (PR #5800): job `outputs:` always evaluate even after step failure/OOM."""
+        self.write(
+            ".github/workflows/ci.yml",
+            "name: CI\non: push\njobs:\n"
+            "  ci-mode:\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      plan: ${{ steps.plan.outputs.plan }}\n"
+            "      skip_lint: ${{ fromJSON(steps.plan.outputs.plan).skip_lint }}\n"
+            "      docs_only: ${{ fromJSON(steps.plan.outputs.plan || '{}').docs_only }}\n"
+            "      allowed_out: ${{ fromJSON(steps.plan.outputs.plan).ok }}  # ci-lint: allow GEN-043 intentional\n"
+            "    steps: [{id: plan, run: echo plan}]\n"
+            "  downstream:\n"
+            "    needs: [ci-mode]\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    outputs:\n"
+            "      bad_needs_out: ${{ fromJSON(needs.ci-mode.outputs.plan).docs_only }}\n"
+            "      good_needs_out: ${{ fromJSON(needs.ci-mode.outputs.plan || '{}').docs_only }}\n"
+            "    steps: [{run: echo downstream}]\n"
+            "  bridged-failure:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ failure() && fromJSON(needs.ci-mode.outputs.plan).docs_only }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo fail}]\n"
+            "  bridged-cancelled:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ cancelled() && fromJSON(needs.ci-mode.outputs.plan).docs_only }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps: [{run: echo cancel}]\n"
+            "  bridged-steps-env:\n"
+            "    needs: [ci-mode]\n"
+            "    if: ${{ always() && needs.ci-mode.result == 'success' }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    steps:\n"
+            "      - id: s\n"
+            "        run: echo s\n"
+            "      - env:\n"
+            "          VAL: ${{ fromJSON(steps.s.outputs.data).x }}\n"
+            "          SAFE: ${{ fromJSON(steps.s.outputs.data || '{}').x }}\n"
+            "        run: echo use\n"
+            "  consumer:\n"
+            "    needs: [ci-mode, downstream]\n"
+            "    if: ${{ fromJSON(needs.ci-mode.outputs.plan).docs_only }}\n"
+            "    runs-on: ubuntu-24.04\n"
+            "    env:\n"
+            "      A: ${{ needs.ci-mode.outputs.skip_lint }}\n"
+            "      B: ${{ needs.ci-mode.outputs.docs_only }}\n"
+            "      C: ${{ needs.ci-mode.outputs.allowed_out }}\n"
+            "      D: ${{ needs.downstream.outputs.bad_needs_out }}\n"
+            "      E: ${{ needs.downstream.outputs.good_needs_out }}\n"
+            "    steps: [{run: echo ok}]\n",
+        )
+        violations = [f for f in self.findings() if f.status == Status.VIOLATION and "GEN-043f" in f.message]
+        msgs = [f.message for f in violations]
+        self.assertEqual(5, len(violations), msgs)
+        self.assertTrue(
+            any("'ci-mode'" in m and "outputs.skip_lint" in m and "steps.plan.outputs.plan" in m for m in msgs),
+            msgs,
+        )
+        self.assertTrue(
+            any(
+                "'downstream'" in m and "outputs.bad_needs_out" in m and "needs.ci-mode.outputs.plan" in m for m in msgs
+            ),
+            msgs,
+        )
+        self.assertTrue(any("'bridged-failure'" in m and "needs.ci-mode.outputs.plan" in m for m in msgs), msgs)
+        self.assertTrue(any("'bridged-cancelled'" in m and "needs.ci-mode.outputs.plan" in m for m in msgs), msgs)
+        self.assertTrue(any("'bridged-steps-env'" in m and "steps.s.outputs.data" in m for m in msgs), msgs)
+        self.assertFalse(any("docs_only" in m and "outputs.docs_only" in m for m in msgs), msgs)
+        self.assertFalse(any("allowed_out" in m for m in msgs), msgs)
+        self.assertFalse(any("good_needs_out" in m for m in msgs), msgs)
+        self.assertFalse(any("'consumer'" in m for m in msgs), msgs)
+
     def test_rule3_red_typo_field_non_bool_if_invalid_enum_timeout_with_and_missing_needs(self) -> None:
         self.write(".github/scripts/plan.py", _SAMPLE_PLAN_SCRIPT)
         self.write(".github/workflows/ci-pre.yml", _REUSABLE_CI_PRE)

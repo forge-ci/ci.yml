@@ -73,7 +73,6 @@ ci_lint/cache_lineage.py <module>.resolve LAUNCH 7739475fb0e86e8f
 ci_lint/cache_lineage.py <module>.resolve LAUNCH 82570b7b26722280
 ci_lint/cargo_messages.py <module>.parse_compiler_artifacts TAG e8896c7f156c0a61
 ci_lint/cargo_scan.py <module>.ExpectedTarget FIELD 7102fe1a5cb06385
-ci_lint/cli.py <module> RECORD 8796fe9dbe37e51e
 ci_lint/cli.py <module>._branch_exists ARGV b45112ab03477e3d
 ci_lint/cli.py <module>._branch_exists LAUNCH 889d58b634a85a13
 ci_lint/cli.py <module>._cmd_cache_budget RECORD a55b2eb33c44c0b4

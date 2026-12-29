@@ -43,11 +43,11 @@ Five static clauses are enforced with merge-base ratchet semantics
   ... -> C`), causing implicit `success()` on `C` to be silently poisoned by
   `A`'s skip even after `B` runs and succeeds.
 - GEN-043f (`typed-plan-contract`, `ci_lint.rules.typed_plan`): bans fail-open
-  `needs.<job>.outputs.<k> != 'false'`, bans unguarded `fromJSON(needs.<job>.outputs.<k>)`
-  on bridged `always()`/`!cancelled()` jobs, verifies missing `needs:` and
-  `# ci-plan: <script.py>::<DataclassName>` frozen `@dataclass` field/type/Enum
-  contracts via static Python `ast`, and flags orphaned outputs plus `>= 3`
-  flat `== 'true'` migration notices as `needs_review`.
+  `needs.<job>.outputs.<k> != 'false'`, bans unguarded `fromJSON(steps/needs.<id>.outputs.<k>)`
+  in job `outputs:` blocks and on bridged `always()`/`failure()`/`!cancelled()` jobs
+  (forge-ci/soldr#5798), verifies missing `needs:` and `# ci-plan: <script.py>::<DataclassName>`
+  frozen `@dataclass` field/type/Enum contracts via static Python `ast`, and flags orphaned
+  outputs plus `>= 3` flat `== 'true'` migration notices as `needs_review`.
 
 A violation added since the git merge base is `violation`; one already present
 at the merge base is `needs_review`. A same-line `# ci-lint: allow GEN-043

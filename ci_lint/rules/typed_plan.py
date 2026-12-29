@@ -6,10 +6,12 @@ Pure static analysis (zero user-code execution) enforcing four rules:
 
 1. (`violation`) Ban fail-open string-boolean comparisons
    `needs.<job>.outputs.<k> != 'false'` across `.github/workflows/*.yml`.
-2. (`violation`) On bridged `always()` / `!cancelled()` jobs, ban unguarded
-   `fromJSON(needs.<job>.outputs.<k>)` unless guarded by a preceding
-   `needs.<job>.result == 'success' &&` (or job `if:` requiring `needs.<job>.result == 'success'`)
-   or an inline `|| <fallback>` inside `fromJSON(...)`.
+2. (`violation`) Ban unguarded `fromJSON(steps/needs.<id>.outputs.<k>)` in
+   EVERY job `outputs:` block (GitHub Actions always evaluates `jobs.<id>.outputs`
+   even after step failure or OOM-kill, crashing with `JsonReader` on `""`,
+   `forge-ci/soldr#5798`), AND on bridged `always()` / `failure()` / `!cancelled()`
+   jobs unless guarded by a preceding `needs.<job>.result == 'success' &&` (for
+   `needs.*` outputs) or an inline `|| <fallback>` inside `fromJSON(...)`.
 3. (`violation`) Verify missing `needs:` for `needs.<job>.outputs.*` consumers,
    and when a job declares `# ci-plan: <script.py>::<DataclassName>`, statically
    parse `<script.py>` via Python `ast` to verify:
@@ -55,6 +57,7 @@ _EQ_TRUE_RE = re.compile(
     re.IGNORECASE,
 )
 _NEEDS_OUT_RE = re.compile(r"\bneeds\.(?P<job>[A-Za-z0-9_-]+)\.outputs\.(?P<key>[A-Za-z0-9_-]+)\b")
+_STEPS_OUT_RE = re.compile(r"\bsteps\.(?P<step>[A-Za-z0-9_-]+)\.outputs\.(?P<key>[A-Za-z0-9_-]+)\b")
 _JOBS_OUT_RE = re.compile(r"\bjobs\.(?P<job>[A-Za-z0-9_-]+)\.outputs\.(?P<key>[A-Za-z0-9_-]+)\b")
 _FROMJSON_CALL_RE = re.compile(
     r"(?P<neg>!\s*)?fromJSON\s*\(\s*(?P<inner>[^()]*?)\s*\)"
@@ -87,10 +90,18 @@ class AccessContext(Enum):
 
     IF_BARE = "if-bare"
     IF_CMP = "if-cmp"
+    JOB_OUTPUT = "job-output"
     TIMEOUT_MINUTES = "timeout-minutes"
     WITH_INPUT = "with-input"
     RUNS_ON = "runs-on"
     OTHER = "other"
+
+
+class FromJsonSourceKind(Enum):
+    """Output namespace referenced inside `fromJSON(...)`."""
+
+    NEEDS = "needs"
+    STEPS = "steps"
 
 
 @dataclass(frozen=True)
@@ -179,10 +190,12 @@ class _ExprSite:
     raw_line: str
     with_input_name: str | None = None
     uses_workflow: str | None = None
+    output_key_name: str | None = None
 
 
 @dataclass(frozen=True)
 class _FromJsonMatch:
+    source_kind: FromJsonSourceKind
     producer_job: str
     output_key: str
     fields: tuple[str, ...]
@@ -525,9 +538,18 @@ def _parse_fromjson_matches(expr: str) -> tuple[_FromJsonMatch, ...]:
     matches: list[_FromJsonMatch] = []
     for match in _FROMJSON_CALL_RE.finditer(expr):
         inner = match.group("inner").strip()
-        ref = _NEEDS_OUT_RE.search(inner)
-        if ref is None:
-            continue
+        needs_ref = _NEEDS_OUT_RE.search(inner)
+        if needs_ref is not None:
+            source_kind = FromJsonSourceKind.NEEDS
+            producer = needs_ref.group("job")
+            out_key = needs_ref.group("key")
+        else:
+            steps_ref = _STEPS_OUT_RE.search(inner)
+            if steps_ref is None:
+                continue
+            source_kind = FromJsonSourceKind.STEPS
+            producer = steps_ref.group("step")
+            out_key = steps_ref.group("key")
         fields_raw = match.group("fields")
         fields = tuple(fields_raw.split(".")) if fields_raw else ()
         lit_raw = match.group("lit")
@@ -536,8 +558,9 @@ def _parse_fromjson_matches(expr: str) -> tuple[_FromJsonMatch, ...]:
             lit = lit_raw[1:-1].replace("''", "'") if lit_raw.startswith("'") else lit_raw
         matches.append(
             _FromJsonMatch(
-                producer_job=ref.group("job"),
-                output_key=ref.group("key"),
+                source_kind=source_kind,
+                producer_job=producer,
+                output_key=out_key,
                 fields=fields,
                 has_fallback="||" in inner,
                 cmp_op=match.group("op"),
@@ -589,6 +612,42 @@ def _append_scalar_site(
         sites.append(_ExprSite(job_id, context, expr, loc.line, loc.raw))
 
 
+@dataclass(frozen=True)
+class _JobOutputEntry:
+    key: str
+    value: str
+
+
+def _parse_job_outputs(job: dict[str, YamlValue]) -> tuple[_JobOutputEntry, ...]:
+    return tuple(
+        _JobOutputEntry(out_key, out_val)
+        for out_key, out_val in as_dict(job.get("outputs")).items()
+        if isinstance(out_val, str)
+    )
+
+
+def _append_output_sites(
+    sites: list[_ExprSite],
+    lines: list[str],
+    span: _LineSpan,
+    job_id: str,
+    entries: tuple[_JobOutputEntry, ...],
+) -> None:
+    for entry in entries:
+        loc = _find_line_matching(lines, span, f"{entry.key}:")
+        for expr in _extract_exprs(entry.value):
+            sites.append(
+                _ExprSite(
+                    job_id,
+                    AccessContext.JOB_OUTPUT,
+                    expr,
+                    loc.line,
+                    loc.raw,
+                    output_key_name=entry.key,
+                )
+            )
+
+
 def _collect_job_expr_sites(lines: list[str], job_id: str, job: dict[str, YamlValue]) -> tuple[_ExprSite, ...]:
     header_idx = _find_job_header(lines, job_id)
     span = _job_line_span(lines, header_idx) if header_idx is not None else _LineSpan(0, len(lines))
@@ -608,7 +667,9 @@ def _collect_job_expr_sites(lines: list[str], job_id: str, job: dict[str, YamlVa
             for expr in _extract_exprs(inp_val):
                 sites.append(_ExprSite(job_id, AccessContext.WITH_INPUT, expr, loc.line, loc.raw, inp_key, uses_wf))
 
-    for key in ("outputs", "strategy", "env", "steps"):
+    _append_output_sites(sites, lines, span, job_id, _parse_job_outputs(job))
+
+    for key in ("strategy", "env", "steps"):
         val = job.get(key)
         if val is None:
             continue
@@ -683,7 +744,74 @@ def _check_rule1_ne_false(
     return findings
 
 
-# --- Rule 2: Ban unguarded `fromJSON(needs.<job>.outputs.<k>)` on bridged jobs
+# --- Rule 2: Ban unguarded `fromJSON(steps/needs.<id>.outputs.<k>)` in job
+# `outputs:` and on bridged `always()`/`failure()`/`cancelled()` jobs ----------
+
+
+def _format_fromjson_ref(fj: _FromJsonMatch) -> str:
+    prefix = "needs" if fj.source_kind is FromJsonSourceKind.NEEDS else "steps"
+    return f"{prefix}.{fj.producer_job}.outputs.{fj.output_key}"
+
+
+def _check_job_output_fromjson(wf_path: str, job_id: str, site: _ExprSite) -> list[Finding]:
+    findings: list[Finding] = []
+    out_label = site.output_key_name or "<output>"
+    for fj in _parse_fromjson_matches(site.expr):
+        if fj.has_fallback:
+            continue
+        ref = _format_fromjson_ref(fj)
+        findings.append(
+            Finding(
+                rule=RULE,
+                status=Status.VIOLATION,
+                path=wf_path,
+                line=site.line,
+                message=(
+                    f"{CLAUSE_F} (typed-plan-contract): job '{job_id}' `outputs.{out_label}` evaluates "
+                    f"unguarded `fromJSON({ref})` without an empty-string fallback, which crashes output "
+                    "evaluation with a JsonReader error if the step or upstream job fails or is OOM-killed"
+                ),
+                fix=f"add an inline fallback `fromJSON({ref} || '{{}}')` in `jobs.{job_id}.outputs.{out_label}`",
+            )
+        )
+    return findings
+
+
+def _check_bridged_site_fromjson(wf_path: str, job_id: str, cond_body: str, site: _ExprSite) -> list[Finding]:
+    findings: list[Finding] = []
+    for fj in _parse_fromjson_matches(site.expr):
+        if fj.has_fallback:
+            continue
+        if fj.source_kind is FromJsonSourceKind.NEEDS:
+            guarded = (
+                _has_preceding_result_success(site.expr, fj.producer_job, fj.start)
+                if site.context is AccessContext.IF_BARE
+                else _has_preceding_result_success(cond_body, fj.producer_job, None)
+            )
+            if guarded:
+                continue
+        ref = _format_fromjson_ref(fj)
+        fix = (
+            f"guard with `needs.{fj.producer_job}.result == 'success' &&` before `fromJSON(...)` "
+            f"(e.g. `workflow_dsl.when_gated(...)`) or add an inline fallback `fromJSON({ref} || '{{}}')`"
+            if fj.source_kind is FromJsonSourceKind.NEEDS
+            else f"add an inline fallback `fromJSON({ref} || '{{}}')`"
+        )
+        findings.append(
+            Finding(
+                rule=RULE,
+                status=Status.VIOLATION,
+                path=wf_path,
+                line=site.line,
+                message=(
+                    f"{CLAUSE_F} (typed-plan-contract): bridged job '{job_id}' evaluates unguarded "
+                    f"`fromJSON({ref})` under `always()`/`failure()`/`!cancelled()`, "
+                    f"which crashes with a JsonReader error if '{fj.producer_job}' skips or fails"
+                ),
+                fix=fix,
+            )
+        )
+    return findings
 
 
 def _check_rule2_unguarded_fromjson(
@@ -696,41 +824,16 @@ def _check_rule2_unguarded_fromjson(
     if _allowed(header_raw):
         return []
     cond = job.get("if")
-    if not isinstance(cond, str) or not _OVERRIDES_STATUS_RE.search(_strip_quotes(cond)):
-        return []
-    cond_body = _strip_gha_wrapper(cond)
+    is_bridged = isinstance(cond, str) and _OVERRIDES_STATUS_RE.search(_strip_quotes(cond)) is not None
+    cond_body = _strip_gha_wrapper(cond) if isinstance(cond, str) else ""
     findings: list[Finding] = []
     for site in sites:
         if _allowed(site.raw_line):
             continue
-        for fj in _parse_fromjson_matches(site.expr):
-            if fj.has_fallback:
-                continue
-            guarded = (
-                _has_preceding_result_success(site.expr, fj.producer_job, fj.start)
-                if site.context is AccessContext.IF_BARE
-                else _has_preceding_result_success(cond_body, fj.producer_job, None)
-            )
-            if guarded:
-                continue
-            findings.append(
-                Finding(
-                    rule=RULE,
-                    status=Status.VIOLATION,
-                    path=wf_path,
-                    line=site.line,
-                    message=(
-                        f"{CLAUSE_F} (typed-plan-contract): bridged job '{job_id}' evaluates unguarded "
-                        f"`fromJSON(needs.{fj.producer_job}.outputs.{fj.output_key})` under `always()`/`!cancelled()`, "
-                        f"which crashes with a JsonReader error if '{fj.producer_job}' skips or fails"
-                    ),
-                    fix=(
-                        f"guard with `needs.{fj.producer_job}.result == 'success' &&` before `fromJSON(...)` "
-                        f"(e.g. `workflow_dsl.when_gated(...)`) or add an inline fallback "
-                        f"`fromJSON(needs.{fj.producer_job}.outputs.{fj.output_key} || '{{}}')`"
-                    ),
-                )
-            )
+        if site.context is AccessContext.JOB_OUTPUT:
+            findings.extend(_check_job_output_fromjson(wf_path, job_id, site))
+        elif is_bridged:
+            findings.extend(_check_bridged_site_fromjson(wf_path, job_id, cond_body, site))
     return findings
 
 
@@ -753,7 +856,9 @@ def _check_rule3_missing_needs(
     for site in sites:
         if _allowed(site.raw_line):
             continue
-        fromjson_deps = {fj.producer_job for fj in _parse_fromjson_matches(site.expr)}
+        fromjson_deps = {
+            fj.producer_job for fj in _parse_fromjson_matches(site.expr) if fj.source_kind is FromJsonSourceKind.NEEDS
+        }
         for ref in _NEEDS_OUT_RE.finditer(_strip_quotes(site.expr)):
             dep = ref.group("job")
             if dep in declared_needs or dep in reported:
@@ -921,7 +1026,12 @@ def _check_directive_consumers(
         if _allowed(site.raw_line):
             continue
         for fj in _parse_fromjson_matches(site.expr):
-            if fj.producer_job != directive.job_id or fj.output_key != directive.output_key or not fj.fields:
+            if (
+                fj.source_kind is not FromJsonSourceKind.NEEDS
+                or fj.producer_job != directive.job_id
+                or fj.output_key != directive.output_key
+                or not fj.fields
+            ):
                 continue
             consumed_top_fields.add(fj.fields[0])
             spec = _resolve_field_path(schema, fj.fields)

@@ -94,6 +94,7 @@ from ci_lint.rules.rust_units import check_group7
 from ci_lint.rules.sanitizer_lanes import check_test_005
 from ci_lint.rules.script_tests import check_gate_018
 from ci_lint.rules.secrets_rules import check_group5
+from ci_lint.rules.setup_soldr_pins import check_rust_045
 from ci_lint.rules.shell import check_group3
 from ci_lint.rules.status_badges import check_gen_026
 from ci_lint.rules.swatinem_ban import check_cache_025
@@ -227,6 +228,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "RUST-024",
     "RUST-025",
     "RUST-027",
+    "RUST-045",
     "CACHE-001",
     "CACHE-002",
     "CACHE-007",
@@ -407,6 +409,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_rust_037(repo_root))
         all_findings.extend(check_rust_038(repo_root))
         all_findings.extend(check_rust_040(repo_root))
+        all_findings.extend(check_rust_045(repo_root))
         all_findings.extend(check_rust_035(repo_root))
         all_findings.extend(check_rust_036_toolchain_conformance(repo_root))
         all_findings.extend(check_rust_037_integration_tests(repo_root, repo_files=repo_files))
