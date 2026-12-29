@@ -120,5 +120,126 @@ class LocalModeTest(unittest.TestCase):
         self.assertTrue(any(f.rule == "CACHE-005" for f in result.findings))
 
 
+_NO_CITOML_ATTESTATIONS = """\
+version: 1
+lanes:
+  rust:
+    run: [soldr, lint]
+    stage: lint
+gates:
+  rust/all/lint: {lane: rust}
+jobs:
+  ci.yml:lint:
+    - rust/all/lint
+"""
+
+_NO_CITOML_WORKFLOW = """\
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    outputs:
+      skip_lint: ${{ steps.verify.outputs.skip_lint }}
+    steps:
+      - id: verify
+        run: python3 -m ci_lint local-gate verify --repo . --trust --github-output
+  select-pool:
+    runs-on: ubuntu-24.04
+    outputs:
+      runs-on: ${{ steps.pool.outputs.runs-on }}
+    steps:
+      - id: pool
+        run: echo "runs-on=ubuntu-24.04" >> "$GITHUB_OUTPUT"
+  lint:
+    needs: [verify, select-pool]
+    if: ${{ !cancelled() && needs.verify.outputs.skip_lint != 'true' }}
+    runs-on: ubuntu-24.04
+    steps:
+      - run: cargo clippy --workspace
+"""
+
+
+def _init_repo_with_origin_main(root: Path) -> None:
+    (root / "README.md").write_text("# demo\n", encoding="utf-8")
+    for args in (
+        ["init", "-q", "-b", "main"],
+        ["config", "user.name", "Test"],
+        ["config", "user.email", "test@example.com"],
+        ["add", "README.md"],
+        ["commit", "-q", "-m", "base"],
+    ):
+        assert run_captured(["git", "-C", str(root), *args]).ok
+    head = run_captured(["git", "-C", str(root), "rev-parse", "HEAD"]).stdout.strip()
+    assert run_captured(["git", "-C", str(root), "update-ref", "refs/remotes/origin/main", head]).ok
+
+
+class MissingCiTomlRulesTest(unittest.TestCase):
+    """forge-ci/soldr#5888: repositories without `ci.toml` must still run
+    GATE-008 (`check_gate_008_repo`) and GEN-039 (`check_gen_039`) under
+    `ci-lint precheck` alongside the missing-`ci.toml` finding."""
+
+    @requires_yaml_tooling
+    def test_precheck_runs_gate_008_and_gen_039_without_ci_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            root.mkdir()
+            _init_repo_with_origin_main(root)
+            (root / "ci-attestations.yml").write_text(_NO_CITOML_ATTESTATIONS, encoding="utf-8")
+            wf_dir = root / ".github" / "workflows"
+            wf_dir.mkdir(parents=True)
+            (wf_dir / "ci.yml").write_text(_NO_CITOML_WORKFLOW, encoding="utf-8")
+            assert run_captured(["git", "-C", str(root), "add", "-A"]).ok
+
+            result = run_precheck(root, local=True)
+
+        self.assertIsNone(result.ci)
+        self.assertTrue(
+            any(f.rule == "CT-002" and f.path == "ci.toml" for f in result.findings),
+            msg=render_text(result),
+        )
+        gate_008 = [
+            f
+            for f in result.findings
+            if f.rule == "GATE-008" and f.status == Status.VIOLATION and "unskip-gated-lint-pool" in f.message
+        ]
+        self.assertEqual(1, len(gate_008), msg=render_text(result))
+        gen_039 = [
+            f
+            for f in result.findings
+            if f.rule == "GEN-039" and f.status == Status.VIOLATION and "`cargo clippy`" in f.message
+        ]
+        self.assertEqual(1, len(gen_039), msg=render_text(result))
+
+    @requires_yaml_tooling
+    def test_precheck_does_not_duplicate_gate_008_or_gen_039_with_ci_toml(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "repo"
+            shutil.copytree(fixture("_e2e", "green"), root)
+            _init_repo_with_origin_main(root)
+            (root / "ci-attestations.yml").write_text(_NO_CITOML_ATTESTATIONS, encoding="utf-8")
+            (root / ".github" / "workflows" / "ci.yml").write_text(_NO_CITOML_WORKFLOW, encoding="utf-8")
+            assert run_captured(["git", "-C", str(root), "add", "-A"]).ok
+
+            result = run_precheck(root, local=True)
+
+        self.assertIsNotNone(result.ci)
+        gate_008 = [
+            f
+            for f in result.findings
+            if f.rule == "GATE-008" and f.status == Status.VIOLATION and "unskip-gated-lint-pool" in f.message
+        ]
+        self.assertEqual(1, len(gate_008), msg=render_text(result))
+        gen_039 = [
+            f
+            for f in result.findings
+            if f.rule == "GEN-039" and f.status == Status.VIOLATION and "`cargo clippy`" in f.message
+        ]
+        self.assertEqual(1, len(gen_039), msg=render_text(result))
+
+
 if __name__ == "__main__":
     unittest.main()
