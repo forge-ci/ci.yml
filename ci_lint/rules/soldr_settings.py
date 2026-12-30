@@ -155,7 +155,7 @@ def explicitly_off(value: str) -> bool:
 _MAPPING = re.compile(
     r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
 )
-_ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)=(.*)")
+_ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)\+?=(.*)")
 _UNSET_FLAGS = frozenset({"-u", "--unset"})
 _PREFIX = frozenset({"if", "then", "else", "env", "export", "set", "local", "declare", "readonly", "exec", "do"})
 
@@ -419,7 +419,12 @@ def _python_value(node: ast.expr) -> str:
     return "<dynamic>"
 
 
-def _environment(node: ast.expr) -> bool:
+_COPY = "copy"
+
+
+def _environment(node: ast.expr, copies: set[str]) -> bool:
+    if isinstance(node, ast.Name) and node.id in copies:
+        return True
     return bool(re.search(r"(?:^|_)(?:env|environb?|environment)(?:_|$)", call_name(node), re.I))
 
 
@@ -442,13 +447,32 @@ def _mapping_entries(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
                 yield Setting(src.path, key.lineno, _python_value(key), _python_value(value))
 
 
-def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign) -> Iterator[Setting]:
+def _environment_source(node: ast.expr, copies: set[str]) -> bool:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        return _environment_source(node.left, copies) or _environment_source(node.right, copies)
+    if isinstance(node, ast.Call):
+        if isinstance(node.func, ast.Attribute) and node.func.attr == _COPY:
+            return _environment_source(node.func.value, copies)
+        return call_name(node.func) == _DICT and any(_environment_source(arg, copies) for arg in node.args)
+    return isinstance(node, (ast.Name, ast.Attribute)) and _environment(node, copies)
+
+
+def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign, copies: set[str]) -> Iterator[Setting]:
     if node.value is None:
         return
     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-        if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and _environment(target.value):
+        if isinstance(target, ast.Name):
+            if _environment_source(node.value, copies):
+                copies.add(target.id)
+            else:
+                copies.discard(target.id)
+        if (
+            isinstance(target, ast.Subscript)
+            and isinstance(target.slice, ast.Constant)
+            and _environment(target.value, copies)
+        ):
             yield Setting(src.path, node.lineno, _python_value(target.slice), _python_value(node.value))
-        elif _environment(target):
+        elif _environment(target, copies):
             yield from _dict_settings(src, node.value)
 
 
@@ -466,30 +490,37 @@ def _putenv_names(tree: ast.Module) -> set[str]:
     return names
 
 
-def _writes_env(func: ast.expr, putenv: set[str]) -> bool:
+def _writes_env(func: ast.expr, putenv: set[str], copies: set[str]) -> bool:
     if isinstance(func, ast.Name):
         return func.id in putenv
     if not isinstance(func, ast.Attribute):
         return False
     if func.attr == _PUTENV:
         return isinstance(func.value, ast.Name) and f"{func.value.id}.putenv" in putenv
-    return func.attr in _ENV_METHODS and _environment(func.value)
+    return func.attr in _ENV_METHODS and _environment(func.value, copies)
 
 
 def _python_settings(src: SourceFile) -> Iterator[Setting]:
     tree = parse_python(src.text)
     if tree is None:
         return
-    putenv = _putenv_names(tree)
-    for node in ast.walk(tree):
-        if isinstance(node, (ast.Assign, ast.AnnAssign)):
-            yield from _assignment_settings(src, node)
-        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr) and _environment(node.target):
-            yield from _dict_settings(src, node.value)
-        elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
-            yield from _dict_settings(src, node.value)
-        elif isinstance(node, ast.Call) and _writes_env(node.func, putenv):
-            yield from _method_settings(src, node)
+    yield from _visit_settings(src, tree, _putenv_names(tree), set())
+
+
+def _visit_settings(src: SourceFile, node: ast.AST, putenv: set[str], copies: set[str]) -> Iterator[Setting]:
+    """Process writes in source order. Keep local bindings within their lexical scope."""
+    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+        copies = set()
+    if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        yield from _assignment_settings(src, node, copies)
+    elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr) and _environment(node.target, copies):
+        yield from _dict_settings(src, node.value)
+    elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
+        yield from _dict_settings(src, node.value)
+    elif isinstance(node, ast.Call) and _writes_env(node.func, putenv, copies):
+        yield from {entry.name: entry for entry in _method_settings(src, node)}.values()
+    for child in ast.iter_child_nodes(node):
+        yield from _visit_settings(src, child, putenv, copies)
 
 
 def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:

@@ -481,7 +481,6 @@ ci_lint/rules/command_scan.py <module>._strip_one TAG b0f217f262001ec0
 ci_lint/rules/command_scan.py <module>._strip_one TAG b22e5303f9cafdf9
 ci_lint/rules/command_scan.py <module>._strip_one TAG c1a6d849b3ca8cfa
 ci_lint/rules/command_scan.py <module>.cargo_subcommand ARGV cd88240b66938466
-ci_lint/rules/command_scan.py <module>.inline_shell TAG e99e3bec1ac05b9f
 ci_lint/rules/command_scan.py <module>.python_source TAG 4ed31e08663f4ebb
 ci_lint/rules/command_scan.py <module>.resolve_program TAG 11ecf049f15d4519
 ci_lint/rules/complexity.py <module>._covers TAG 21700cb8dcf1f282

@@ -37,7 +37,7 @@ PINNED_VARS = frozenset(
         "SOLDR_LINT_PARALLELISM",
     }
 )
-_THREADS = re.compile(r"(?:^|\s)-Z\s*threads(?:=|\s+)\S+")
+_THREADS = re.compile(r"(?:^|\s)(?:-Z\s*threads|--jobs-frontend)(?:=|\s+)\S+")
 _JOBS = re.compile(r"--jobs(?:-frontend)?(?:=.+)?|-j(?:[=$%0-9<+-].*)?")
 
 

@@ -585,18 +585,49 @@ def cargo_subcommand(args: tuple[str, ...]) -> Program:
     return Program(args[index], args[index + 1 :]) if index < len(args) else Program("", ())
 
 
-def inline_shell(program: Program, *, keep_assignments: bool = False) -> list[tuple[str, ...]]:
-    """The commands of `bash -c "..."`, else nothing."""
+_SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh", "ash"})
+_SHELL_FILES = frozenset({"--rcfile", "--init-file"})
 
-    if program.name not in ("bash", "sh", "zsh"):
-        return []
-    for index, arg in enumerate(program.args[:-1]):
-        if arg.startswith("-") and arg.endswith("c"):
-            bodies = shell_bodies(program.args[index + 1])
-            if keep_assignments:
-                return [tokens for body in bodies for tokens in split_with_assignments(body)]
-            return [tuple(tokens) for body in bodies for tokens in split_commands(body)]
-    return []
+
+def _command_string(program: Program) -> str:
+    """Only -c in the option prefix selects an executable string, in any cluster order."""
+    if program.name not in _SHELLS:
+        return ""
+    execute = False
+    options = iter(program.args)
+    for option in options:
+        if option in ("--", "-"):
+            return next(options, "") if execute else ""
+        if option in _SHELL_FILES:
+            next(options, None)
+        elif option.startswith("--"):
+            continue
+        elif option.startswith(("-", "+")):
+            if "n" in option and option.startswith("-"):
+                return ""
+            execute |= option.startswith("-") and "c" in option
+            if "o" in option or "O" in option:
+                next(options, None)
+        else:
+            return option if execute else ""
+    return ""
+
+
+def inline_shell(program: Program, *, keep_assignments: bool = False) -> list[tuple[str, ...]]:
+    """Follow nested shell command strings, never script arguments."""
+    pending = [program]
+    out: list[tuple[str, ...]] = []
+    while pending:
+        text = _command_string(pending.pop())
+        if not text:
+            continue
+        for line in text.splitlines():
+            for body in shell_bodies(line):
+                commands = split_with_assignments(body) if keep_assignments else split_commands(body)
+                for tokens in commands:
+                    out.append(tuple(tokens))
+                    pending.append(resolve_program(tuple(tokens)))
+    return out
 
 
 def _expanded(source: SourceFile) -> list[Command]:
