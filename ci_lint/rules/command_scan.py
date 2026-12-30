@@ -151,13 +151,17 @@ def source_files(repo_root: Path) -> list[SourceFile]:
     return out
 
 
+_CAT = "cat"
+_BUILD = "build"
+
+
 def _document_destination(producer: str, consumer: str) -> str | None:
     """None means executable stdin. Otherwise preserve cat's output destination."""
     records = split_with_assignments(producer)
     if not records:
         return OTHER_OUTPUT
     program = resolve_program(records[0])
-    if program.name != "cat":
+    if program.name != _CAT:
         return None if _shell_source(program) is None else OTHER_OUTPUT
     destination = records[0][-1]
     if not consumer or destination in (OTHER_OUTPUT, ENV_DESTINATION):
@@ -776,7 +780,7 @@ def build_arguments(tokens: tuple[str, ...]) -> tuple[str, ...]:
     if "--" in tokens:
         index = tokens.index("--")
         program = resolve_program(tokens[:index])
-        if program.via_soldr and program.name == "build":
+        if program.via_soldr and program.name == _BUILD:
             return tokens[:index] + tokens[index + 1 :]
     return tokens
 
