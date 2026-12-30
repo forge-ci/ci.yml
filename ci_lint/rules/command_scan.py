@@ -90,7 +90,7 @@ def _is_yaml_source(rel: str) -> bool:
         return False
     if rel.startswith(".github/workflows/") or rel in ("action.yml", "action.yaml"):
         return True
-    return rel.startswith(".github/actions/") and Path(rel).stem == "action"
+    return rel.startswith((".github/actions/", "actions/")) and Path(rel).stem == "action"
 
 
 def _script_kind(rel: str, text: str) -> str:
@@ -235,6 +235,8 @@ def _docker_commands(source: SourceFile) -> list[Command]:
 def element_token(node: ast.expr) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else DYNAMIC for part in node.values)
     if isinstance(node, ast.Starred):
         return SPLAT
     if isinstance(node, ast.Name):

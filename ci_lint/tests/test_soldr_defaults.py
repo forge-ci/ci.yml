@@ -1,0 +1,145 @@
+"""Consumer regressions for #810, including alternate CI entrypoints."""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from ci_lint.rules.build_parallelism import check_gen_012
+from ci_lint.rules.cache_static import check_cache_010
+from ci_lint.schema import load_ci_toml
+from ci_lint.tests.helpers import fixture
+
+
+class SoldrDefaultsTest(unittest.TestCase):
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.ci = load_ci_toml(fixture("CACHE-010", "red")).ci
+
+    def write(self, path: str, text: str) -> None:
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(text, encoding="utf-8")
+
+    def workflow(self, cmd: str) -> None:
+        self.write(
+            ".github/workflows/release.yml", "jobs:\n  release:\n    steps:\n      - run: |\n          " + cmd + "\n"
+        )
+
+    def test_scheduler_and_frontend(self) -> None:
+        for cmd in (
+            'soldr --jobs "${{ inputs.jobs }}" lint',
+            'soldr cargo build -j"$JOBS"',
+            "soldr build -- --jobs=$(nproc)",
+            "bash -lc 'soldr build --jobs=$N'",
+            'echo "SOLDR_JOBS=$count" >> "$GITHUB_ENV"',
+            "$env:CARGO_BUILD_JOBS = $count",
+            'export RUSTFLAGS="-Zthreads=1"',
+            "soldr rustc -Z threads=1",
+            "export ZCCACHE_MAX_PARALLEL_COMPILES=2",
+            "SOLDR_ADAPTIVE_ADMISSION=0 soldr lint",
+            'soldr cargo build \\\n            --jobs "$count"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.workflow(cmd)
+                self.assertTrue(check_gen_012(self.root))
+
+    def test_cache_shell(self) -> None:
+        for cmd in (
+            "env ZCCACHE_DISABLE=true soldr lint",
+            "export SOLDR_CACHE_ENABLED=0",
+            'echo "SOLDR_NO_CACHE=1" >> "$GITHUB_ENV"',
+            '$env:SOLDR_DYLINT_NO_CACHE = "yes"',
+            'bash -c "soldr --no-cache build"',
+        ):
+            with self.subTest(cmd=cmd):
+                self.workflow(cmd)
+                self.assertTrue(check_cache_010(self.ci, self.root))
+
+    def test_python_argv_and_assignments(self) -> None:
+        self.write(
+            "ci/build.py",
+            """run(["soldr", "cargo", "build", "--jobs", str(jobs)])
+run(["soldr", "lint", f"-j{jobs}"])
+env["SOLDR_JOBS"] = str(n)
+env["ZCCACHE_DISABLE"] = "1"
+run(["soldr", "--no-cache", "lint"])
+""",
+        )
+        self.assertEqual([1, 2, 3], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([4, 5], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_gate_and_delegated_script(self) -> None:
+        self.write("local-gate.toml", '[gate]\nrun = ["soldr", "lint", "--jobs", "2"]')
+        self.workflow("bash tools/release.sh")
+        self.write("tools/release.sh", "soldr cargo build -j$N\nexport SOLDR_NO_CACHE=1")
+        self.assertEqual({"local-gate.toml", "tools/release.sh"}, {f.path for f in check_gen_012(self.root)})
+        self.assertTrue(check_cache_010(self.ci, self.root))
+
+    def test_config_overrides(self) -> None:
+        self.write(
+            ".cargo/config.toml", '[build]\njobs = 4\nrustflags = ["-Zthreads=1"]\n[env]\nSOLDR_CACHE_ENABLED = "0"'
+        )
+        self.write(".soldr/config.toml", "[jobs]\nadaptive = false\nmax_parallel_compiles = 1")
+        self.assertEqual(4, len(check_gen_012(self.root)))
+        self.assertEqual(1, len(check_cache_010(self.ci, self.root)))
+
+    def test_alternate_argv(self) -> None:
+        self.write(
+            "scripts/release.py",
+            """output(soldr, "build", "--jobs", jobs)
+run(["soldr", "cargo", "build", *["--jobs", str(n)]])
+run(["soldr", "cargo", "rustc", "--", "-Zthreads=1"])
+""",
+        )
+        self.assertEqual([1, 2, 3], [f.line for f in check_gen_012(self.root)])
+
+    def test_composite(self) -> None:
+        self.write(
+            "actions/build/action.yml",
+            """runs:
+  using: composite
+  steps:
+    - env: {SOLDR_CACHE_ENABLED: 'false', SOLDR_JOBS: '${{ inputs.jobs }}'}
+      run: soldr build
+      shell: bash
+""",
+        )
+        self.assertEqual(1, len(check_gen_012(self.root)))
+        self.assertEqual(1, len(check_cache_010(self.ci, self.root)))
+
+    def test_controls(self) -> None:
+        self.write(
+            "ci/build.py",
+            """env.pop("SOLDR_JOBS", None)
+env["SOLDR_CACHE_ENABLED"] = "1"
+run(["uv", "pip", "install", "--no-cache", "soldr"])
+run(["make", "-j2"])
+""",
+        )
+        for cmd in (
+            "soldr lint && make -j2",
+            'echo "SOLDR_JOBS=4"',
+            'echo "SOLDR_CACHE_ENABLED=0"',
+            "soldr --no-cache-states lint",
+            "soldr cargo test -- --jobs=1",
+            "python3 tool.py --jobs=1",
+            'export NOT_RUSTFLAGS="-Zthreads=1"',
+            "soldr build --jobs 1 # ci-lint: allow GEN-012 benchmark requires one core",
+            'echo "soldr --no-cache build --jobs 2"',
+            "soldr cargo run -- --jobs 1 --no-cache",
+            "unset SOLDR_JOBS ZCCACHE_DISABLE",
+            'export SOLDR_JOBS=""',
+            "env -u CARGO_BUILD_JOBS soldr build",
+            "ZCCACHE_DISABLE=0 soldr --no-cache-states lint",
+            "soldr cargo test -- --test-threads=1 # ci-lint: allow RUST-017 shared port",
+            'RUSTFLAGS="-Zthreads=12" soldr build',
+            'RUSTFLAGS="-Zthreads=1" soldr dylint # ci-lint: allow GEN-012 Dylint 6.6.0 crash',
+        ):
+            with self.subTest(cmd=cmd):
+                self.workflow(cmd)
+                self.assertFalse(check_gen_012(self.root))
+                self.assertFalse(check_cache_010(self.ci, self.root))

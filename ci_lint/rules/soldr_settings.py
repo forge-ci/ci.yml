@@ -1,0 +1,273 @@
+"""Static environment writes in CI command and configuration sources."""
+
+from __future__ import annotations
+
+import ast
+import re
+from collections.abc import Iterator
+from dataclasses import dataclass
+from enum import Enum
+from pathlib import Path
+
+from ci_lint.repo_files import list_repo_files, read_source_text
+from ci_lint.rules.command_scan import (
+    Command,
+    Scan,
+    SourceFile,
+    call_name,
+    commands_in,
+    element_token,
+    excluded_dir,
+    parse_python,
+    resolve_program,
+    scan_repo,
+    shell_lines,
+    yaml_command_lines,
+)
+from ci_lint.rules.test_invocations import split_with_assignments
+
+
+class SourceKind(Enum):
+    PYTHON = "python"
+    YAML = "yaml"
+    TOML = "toml"
+    SHELL = "shell"
+    DOCKER = "docker"
+
+
+_ENV_OUTPUT = frozenset({"echo", "printf", "Write-Output"})
+_ENV_METHODS = frozenset({"update", "setdefault"})
+_INTERPRETERS = frozenset({"sh", "bash", "pwsh", "powershell", "python", "python3", "source", "."})
+
+
+_PATH_CALLS = frozenset({"which", "str", "Path", "fspath"})
+_EXE = re.compile(r"(?i)(?:.*[/\\])?soldr(?:\.exe)?|\$\{?(?:env:)?soldr(?:_?(?:bin|exe|under_?test|path|driver))?\}?")
+_LAUNCH = frozenset({"output", "run", "check_call", "check_output", "Popen", "call", "run_captured", "subprocess_run"})
+
+
+def _soldr_path(node: ast.expr, aliases: set[str]) -> bool:
+    if isinstance(node, ast.Constant):
+        return bool(_EXE.fullmatch(str(node.value)))
+    if isinstance(node, ast.JoinedStr) and node.values:
+        return _soldr_path(node.values[0], aliases)
+    if isinstance(node, ast.Name):
+        return node.id in aliases or bool(_EXE.fullmatch("$" + node.id))
+    if isinstance(node, ast.Call):
+        return call_name(node.func) in _PATH_CALLS and bool(node.args) and _soldr_path(node.args[0], aliases)
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Div):
+        return _soldr_path(node.right, aliases)
+    return False
+
+
+def _aliases(tree: ast.Module) -> set[str]:
+    """Include path factories returning a Soldr executable, e.g. a matrix driver."""
+    factories = {
+        fn.name
+        for fn in ast.walk(tree)
+        if isinstance(fn, ast.FunctionDef)
+        if any(isinstance(stmt, ast.Return) and stmt.value and _soldr_path(stmt.value, set()) for stmt in fn.body)
+    }
+    aliases: set[str] = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Assign):
+            continue
+        factory = any(isinstance(c, ast.Call) and call_name(c.func) in factories for c in ast.walk(node.value))
+        if factory or _soldr_path(node.value, aliases):
+            aliases.update(t.id for t in node.targets if isinstance(t, ast.Name))
+    return aliases
+
+
+def _soldr_argv(src: SourceFile) -> Iterator[Command]:
+    """Include variadic launchers, executable aliases and conditional splats."""
+    tree = parse_python(src.text)
+    if tree is None:
+        return
+    aliases = _aliases(tree)
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.List, ast.Tuple)):
+            argv = node.elts
+        elif isinstance(node, ast.Call) and call_name(node.func) in _LAUNCH:
+            argv = node.args
+        else:
+            continue
+        if not argv or not _soldr_path(argv[0], aliases):
+            continue
+        tokens = ["soldr"]
+        for arg in argv[1:]:
+            if isinstance(arg, ast.Starred):
+                tokens.extend(element_token(v) for v in ast.walk(arg) if isinstance(v, ast.Constant))
+            else:
+                tokens.append(element_token(arg))
+        yield Command(tuple(tokens), src.path, node.lineno, "")
+
+
+_CONFIGS = (".cargo/config", ".cargo/config.toml", ".soldr/config.toml")
+_CONFIG_KEY = re.compile(r"""^['"]?([\w.-]+)['"]?\s*=\s*(.+)""")
+_CONFIG_NAMES = {
+    "build.jobs": "CARGO_BUILD_JOBS",
+    "build.rustflags": "RUSTFLAGS",
+    "jobs.max_parallel_compiles": "SOLDR_JOBS",
+    "jobs.adaptive": "SOLDR_ADAPTIVE_ADMISSION",
+}
+
+
+def _config_settings(src: SourceFile) -> Iterator[Setting]:
+    section = ""
+    for n, raw in enumerate(src.text.splitlines(), 1):
+        line = raw.partition("#")[0].strip()
+        if line.startswith("["):
+            section = line.strip("[]") + "."
+        elif match := _CONFIG_KEY.match(line):
+            key = section + match[1]
+            name = _CONFIG_NAMES.get(key, key.removeprefix("env."))
+            if key.startswith("target.") and key.endswith(".rustflags"):
+                name = "RUSTFLAGS"
+            value = match[2].strip("[]").replace(",", " ").replace('"', "").replace("'", "")
+            yield Setting(src.path, n, name, value)
+
+
+def extra_scripts(root: Path, scan: Scan) -> list[SourceFile]:
+    """Follow literal local script invocations outside standard CI roots."""
+    paths = set(list_repo_files(root)) - {src.path for src in scan.sources}
+    extra: list[SourceFile] = []
+    pending = list(scan.commands)
+    while pending:
+        cmd = pending.pop()
+        program = resolve_program(cmd.tokens)
+        if program.name in _INTERPRETERS:
+            name = next((arg for arg in program.args if not arg.startswith("-")), "")
+        else:
+            name = cmd.tokens[0] if cmd.tokens else ""
+        path = name.removeprefix("./").replace("\\", "/")
+        if path not in paths or excluded_dir(path) or Path(path).suffix not in {"", ".py", ".sh", ".ps1", ".bash"}:
+            continue
+        paths.remove(path)
+        if (root / path).is_symlink():
+            continue
+        text = read_source_text(root / path)
+        if not text:
+            continue
+        python = path.endswith(".py")
+        extra.append(SourceFile(path, "python" if python else "shell", text))
+        pending.extend(commands_in("ci/step.py" if python else "ci/step.sh", text))
+    return extra
+
+
+OFF = frozenset({"0", "false", "off", "no"})
+_MAPPING = re.compile(r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*([^,}#]+)""")
+_ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)=(.*)")
+_PREFIX = frozenset({"if", "then", "else", "env", "export", "set", "local", "declare", "readonly", "exec", "do"})
+
+
+@dataclass(frozen=True)
+class Setting:
+    path: str
+    line: int
+    name: str
+    value: str
+
+
+@dataclass(frozen=True)
+class ConsumerScan(Scan):
+    writes: tuple[Setting, ...]
+
+
+def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
+    if isinstance(scan, ConsumerScan):
+        return scan
+    base = scan or scan_repo(root)
+    extra = extra_scripts(root, base)
+    commands = list(base.commands)
+    for src in extra:
+        name = "ci/step.py" if SourceKind(src.kind) is SourceKind.PYTHON else "ci/step.sh"
+        commands.extend(Command(c.tokens, src.path, c.line, c.raw) for c in commands_in(name, src.text))
+    for path in _CONFIGS:
+        if (root / path).is_file() and not (root / path).is_symlink():
+            extra.append(SourceFile(path, "toml", read_source_text(root / path) or ""))
+    sources = (*base.sources, *extra)
+    for src in sources:
+        if SourceKind(src.kind) is SourceKind.PYTHON and "-" in src.text:
+            commands.extend(_soldr_argv(src))
+    expanded = Scan(sources, tuple(_normalize(cmd) for cmd in commands))
+    return ConsumerScan(expanded.sources, expanded.commands, tuple(settings(expanded)))
+
+
+def _normalize(cmd: Command) -> Command:
+    tokens = tuple("soldr" if _EXE.fullmatch(t) else t for t in cmd.tokens)
+    return Command(tokens, cmd.path, cmd.line, cmd.raw)
+
+
+def _shell_settings(cmd: Command) -> Iterator[Setting]:
+    words = cmd.tokens
+    if not words:
+        return
+    if words[0].lower().startswith("$env:"):
+        words = ("".join(words),)
+    elif words[0] in _ENV_OUTPUT:
+        if "GITHUB_ENV" not in cmd.raw or not (">" in cmd.raw or "Out-File" in cmd.raw):
+            return
+        words = words[1:]
+    for word in words:
+        if word in _PREFIX or word.startswith("-"):
+            continue
+        match = _ASSIGN.fullmatch(word)
+        if not match:
+            break
+        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2])
+
+
+def _python_value(node: ast.expr) -> str:
+    if isinstance(node, ast.Constant):
+        return "" if node.value is None else str(node.value)
+    return "<dynamic>"
+
+
+def _python_settings(src: SourceFile) -> Iterator[Setting]:
+    tree = parse_python(src.text)
+    if tree is None:
+        return
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
+                    yield Setting(src.path, node.lineno, str(target.slice.value), _python_value(node.value))
+        elif isinstance(node, ast.Dict):
+            for key, value in zip(node.keys, node.values):
+                if isinstance(key, ast.Constant):
+                    yield Setting(src.path, key.lineno, str(key.value), _python_value(value))
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ENV_METHODS:
+            yield from _method_settings(src, node)
+
+
+def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
+    for kw in node.keywords:
+        if kw.arg:
+            yield Setting(src.path, kw.lineno, kw.arg, _python_value(kw.value))
+    if len(node.args) == 2 and isinstance(node.args[0], ast.Constant):
+        yield Setting(src.path, node.lineno, str(node.args[0].value), _python_value(node.args[1]))
+
+
+def settings(scan: Scan) -> Iterator[Setting]:
+    for cmd in scan.commands:
+        if cmd.path.endswith((".py", ".toml")) or " -c " in cmd.raw or " -lc " in cmd.raw:
+            yield from _shell_settings(cmd)
+    for src in scan.sources:
+        if src.path in _CONFIGS:
+            yield from _config_settings(src)
+        elif SourceKind(src.kind) is SourceKind.PYTHON:
+            yield from _python_settings(src)
+        else:
+            lines = yaml_command_lines(src.text) if SourceKind(src.kind) is SourceKind.YAML else shell_lines(src.text)
+            for item in lines:
+                for tokens in split_with_assignments(item.text):
+                    yield from _shell_settings(Command(tokens, src.path, item.line, item.text))
+        if SourceKind(src.kind) is SourceKind.YAML:
+            yield from _yaml_settings(src)
+
+
+def _yaml_settings(src: SourceFile) -> Iterator[Setting]:
+    for n, line in enumerate(src.text.splitlines(), 1):
+        if line.lstrip().startswith("#"):
+            continue
+        for match in _MAPPING.finditer(line):
+            yield Setting(src.path, n, match[1], match[2].strip().strip("'\""))

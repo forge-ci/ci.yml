@@ -39,6 +39,9 @@ from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.resolve import resolve_flow
 from ci_lint.rules import soldr_key_expr
+from ci_lint.rules.command_scan import Scan
+from ci_lint.rules.soldr_cache import check_gen_048
+from ci_lint.rules.soldr_settings import consumer_scan
 from ci_lint.rules.tools import _is_plan_expr, _iter_uses_with
 from ci_lint.schema import CacheFamily, CiToml
 from ci_lint.workflow_scan import as_dict, jobs_of, load_composite_actions, load_workflows, steps_of
@@ -540,7 +543,7 @@ def _iter_env_entries(doc: dict[str, YamlValue]) -> list[EnvEntry]:
     return out
 
 
-def check_cache_010(ci: CiToml, repo_root: Path) -> list[Finding]:
+def check_cache_010(ci: CiToml, repo_root: Path, scan: Scan | None = None) -> list[Finding]:
     """Issue #7: a workflow or job sets a cache-layer kill-switch env var
     while ci.toml still declares a [cache.family] backed by a matching
     setup-soldr/zccache layer -- the setup step's own summary keeps
@@ -572,6 +575,29 @@ def check_cache_010(ci: CiToml, repo_root: Path) -> list[Finding]:
                         "[cache.family] entry instead of leaving ci.toml claim it active",
                     )
                 )
+    scan = consumer_scan(repo_root, scan)
+    hits = {
+        (entry.path, entry.line): entry.name
+        for entry in scan.writes
+        if entry.name in KILL_SWITCH_ENV_VARS
+        and (ccache_active if entry.name in _CCACHE_SWITCHES else soldr_active)
+        and _is_truthy(entry.value)
+        and not any(f.path == entry.path and f".{entry.name} =" in f.message for f in findings)
+    }
+    if soldr_active:
+        for finding in check_gen_048(repo_root, scan):
+            if finding.path and finding.line:
+                hits[finding.path, finding.line] = "Soldr cache bypass"
+    findings.extend(
+        Finding(
+            rule="CACHE-010",
+            path=path,
+            line=line,
+            message=f"{detail} disables a declared cache layer",
+            fix="Remove the bypass so the declared cache family remains active.",
+        )
+        for (path, line), detail in sorted(hits.items())
+    )
     return findings
 
 
@@ -709,12 +735,12 @@ def check_cache_030(ci: CiToml) -> list[Finding]:
     return []
 
 
-def check_group9(ci: CiToml, repo_root: Path) -> CacheBudgetResult:
+def check_group9(ci: CiToml, repo_root: Path, scan: Scan | None = None) -> CacheBudgetResult:
     findings: list[Finding] = []
     findings.extend(check_cache_001(ci, repo_root))
     findings.extend(check_cache_002(ci, repo_root))
     findings.extend(check_cache_003_setup_uv(ci, repo_root))
-    findings.extend(check_cache_010(ci, repo_root))
+    findings.extend(check_cache_010(ci, repo_root, scan))
     cache_004 = check_cache_004(ci)
     arithmetic = cache_004.arithmetic
     findings.extend(cache_004.findings)
