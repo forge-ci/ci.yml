@@ -30,6 +30,7 @@ from ci_lint.rules.test_invocations import (
     split_commands,
     split_with_assignments,
 )
+from ci_lint.rules.tools import SUBPROCESS_METHODS
 from ci_lint.toml_cursor import Cursor, TomlValue
 
 DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
@@ -329,6 +330,54 @@ def compared_literals(tree: ast.Module) -> set[int]:
     return out
 
 
+_SUBPROCESS = "subprocess"
+_CWD = "cwd"
+_ARGS = "args"
+
+
+def subprocess_calls(tree: ast.Module) -> list[ast.Call]:
+    """Recognize standard subprocess launchers, including explicitly imported aliases."""
+    modules = {_SUBPROCESS}
+    names: set[str] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            modules.update(a.asname for a in node.names if a.name == _SUBPROCESS and a.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module == _SUBPROCESS and not node.level:
+            names.update(a.asname or a.name for a in node.names if a.name in SUBPROCESS_METHODS)
+    return [
+        node for node in ast.walk(tree) if isinstance(node, ast.Call) and _subprocess_func(node.func, modules, names)
+    ]
+
+
+def _subprocess_func(func: ast.expr, modules: set[str], names: set[str]) -> bool:
+    if isinstance(func, ast.Name):
+        return func.id in names
+    return (
+        isinstance(func, ast.Attribute)
+        and isinstance(func.value, ast.Name)
+        and func.value.id in modules
+        and func.attr in SUBPROCESS_METHODS
+    )
+
+
+class SubprocessContext:
+    """Look up literal working directories for string commands and argv nodes."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self._directories: dict[ast.AST, str] = {}
+        for call in subprocess_calls(tree):
+            keywords = {kw.arg: kw.value for kw in call.keywords}
+            cwd = keywords.get(_CWD)
+            if isinstance(cwd, ast.Constant) and isinstance(cwd.value, str):
+                self._directories[call] = cwd.value
+                first = call.args[0] if call.args else keywords.get(_ARGS)
+                if isinstance(first, (ast.List, ast.Tuple)):
+                    self._directories[first] = cwd.value
+
+    def directory(self, node: ast.AST) -> str:
+        return self._directories.get(node, ".")
+
+
 def _python_commands(source: SourceFile) -> list[Command]:
     tree = parse_python(source.text)
     if tree is None:
@@ -336,12 +385,13 @@ def _python_commands(source: SourceFile) -> list[Command]:
     lines = source.text.splitlines()
     out: list[Command] = []
     compared = compared_literals(tree)
+    context = SubprocessContext(tree)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
         for tokens in _node_tokens(node):
             where = node_source(lines, node)
-            out.append(Command(tokens, source.path, where.line, where.text))
+            out.append(Command(tokens, source.path, where.line, where.text, context.directory(node)))
     return out
 
 
@@ -745,7 +795,11 @@ def _expanded(source: SourceFile) -> list[Command]:
         out.append(cmd)
         text = _command_string(resolve_program(cmd.tokens))
         if text:
-            out.append(Command(("(",), cmd.path, cmd.line, cmd.raw, launch(cmd.tokens).directory))
+            out.append(
+                Command(
+                    ("(",), cmd.path, cmd.line, cmd.raw, posixpath.join(cmd.directory, launch(cmd.tokens).directory)
+                )
+            )
             pending.append(Command((")",), cmd.path, cmd.line, cmd.raw))
             for tokens in reversed(_shell_tokens(text, False)):
                 pending.append(Command(tokens, cmd.path, cmd.line, cmd.raw))

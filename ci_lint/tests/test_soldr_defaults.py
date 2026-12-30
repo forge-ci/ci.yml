@@ -1081,3 +1081,103 @@ subprocess.run(["soldr","cargo","build"], env=child)
         self.workflow("env -C lib sh -c 'cd nested && bash tools/run.sh'; bash tools/run.sh")
         self.assertEqual(["lib/nested/tools/run.sh"], [f.path for f in check_gen_012(self.root)])
         self.assertEqual(["tools/run.sh"], [f.path for f in check_gen_048(self.root)])
+
+    def test_redirect_segments(self) -> None:
+        cmd = "soldr --no-cache cargo test -j1 -- --test-threads=1"
+        prefixes = (
+            "2>&1",
+            ">build.log",
+            "2> errors.log",
+            ">>'build log'",
+            "< /dev/null",
+            "&>output",
+            "3>&- 2>&1",
+            "true && 2>&1",
+            "true&&2>&1",
+            "env -C . 2>&1",
+        )
+        lines = [f"{prefix} {cmd}" for prefix in prefixes]
+        lines += [
+            f"echo '2>&1 {cmd}'",
+            f"echo '>build.log' {cmd}",
+            f"'>build.log' {cmd}",
+            "soldr cargo build >'-j1'",
+            "soldr cargo build 2> --no-cache",
+            "soldr cargo run -- other 2>&1 -j1 --no-cache",
+            "echo '2>&1' soldr build -j1",
+        ]
+        self.workflow("\n          ".join(lines))
+        expected = list(range(5, 5 + len(prefixes)))
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual(expected, [f.line for f in check(self.root)])
+        self.assertEqual(expected, sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual(len(expected), len(check_rust_017(self.root)))
+
+    def test_explicit_mapping(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+child = {"PATH": os.environ["PATH"], "HOME": os.environ["HOME"]}
+child["SOLDR_CACHE_ENABLED"] = "0"
+child["RUST_TEST_THREADS"] = "1"
+child["CARGO_BUILD_JOBS"] = "1"
+subprocess.run(["soldr", "cargo", "test"], env=child, check=True)
+child = {"SOLDR_CACHE_ENABLED": "0"}
+other.run(["other"], env=child)
+def unrelated():
+    child = {"SOLDR_CACHE_ENABLED": "0"}
+    child["CARGO_BUILD_JOBS"] = "1"
+def build():
+    options: dict[str, str] = dict(SOLDR_NATIVE_CACHE="0")
+    options.update(ZCCACHE_FRONTEND_JOBS="1")
+    subprocess.Popen(["soldr","build"], env=options)
+""",
+        )
+        self.assertEqual([3, 13], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3, 13], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual([5, 14], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([4], [f.line for f in check_rust_017(self.root)])
+
+    def test_subprocess_directory(self) -> None:
+        self.workflow("python3 ci/build.py")
+        config = '[build]\njobs = 1\n[env]\nRUST_TEST_THREADS = "1"'
+        for name in ("sub", "sibling", "sub/nested"):
+            self.write(f"{name}/.cargo/config.toml", config)
+        self.write(
+            "ci/build.py",
+            """import subprocess
+subprocess.run(["soldr", "cargo", "test"], cwd="sub", check=True)
+subprocess.run(["soldr", "cargo", "test"])
+subprocess.run(["echo", "ok"], cwd="sibling")
+""",
+        )
+        for check in (check_gen_012, check_rust_017):
+            self.assertEqual(["sub/.cargo/config.toml"], [f.path for f in check(self.root)])
+        self.write(
+            "ci/build.py",
+            """import subprocess
+subprocess.check_call(["sh","-c","soldr cargo check"], cwd="sub/nested")
+""",
+        )
+        self.assertEqual(
+            ["sub/.cargo/config.toml", "sub/nested/.cargo/config.toml"], [f.path for f in check_gen_012(self.root)]
+        )
+
+    def test_explicit_mapping_lifetime(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import subprocess
+child = {}
+child["SOLDR_CACHE_ENABLED"] = "0"
+child |= {"PATH": "."}
+subprocess.run(["soldr","build"], env=child)
+child["CARGO_BUILD_JOBS"] = "1"
+other = {}
+subprocess.run(["soldr","build"], env=other)
+other["SOLDR_NATIVE_CACHE"] = "0"
+""",
+        )
+        self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
+        self.assertFalse(check_gen_012(self.root))
