@@ -12,6 +12,7 @@ from ci_lint.rules.command_scan import (
     call_name,
     parse_python,
     resolve_program,
+    unwrap_command,
 )
 from ci_lint.rules.soldr_settings import SourceKind, consumer_scan, explicitly_off
 
@@ -23,6 +24,9 @@ _CACHE_CONTROLS = frozenset({"SOLDR_CACHE_ENABLED", "SOLDR_NATIVE_CACHE", "SOLDR
 
 def _bypass(tokens: tuple[str, ...]) -> bool:
     # A flag after the argument separator belongs to the child program.
+    if _FLAG not in tokens:
+        return False
+    tokens = unwrap_command(tokens)
     if _FLAG not in tokens:
         return False
     argv = tokens[: tokens.index(_FLAG)]

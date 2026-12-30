@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from ci_lint.gha_ast import composite_steps, parse_workflow_ast
+from ci_lint.gha_ast import composite_steps, extract_inline_comment, parse_workflow_ast
 from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.tools import CI_SCRIPT_RE, ENV_ASSIGN_RE, SUBPROCESS_METHODS
 from ci_lint.workflow_scan import (
@@ -94,11 +94,16 @@ def allowed(raw: str, rule: str) -> bool:
     return re.search(rf"ci-lint:\s*allow\s+{re.escape(rule)}\s+\S", raw) is not None
 
 
+def command_allowed(raw: str, rule: str) -> bool:
+    """Shell, Python and YAML allow markers must occur inside a real comment."""
+    return allowed(extract_inline_comment(raw), rule)
+
+
 def _strip_comment(line: str) -> str:
     # A `#` starts a comment only at the start or after whitespace (shell
     # semantics); `${{ ... }}#frag` style text is left alone.
-    m = re.search(r"(^|\s)#", line)
-    return line[: m.start()] if m else line
+    comment = extract_inline_comment(line)
+    return line.removesuffix(comment)
 
 
 def logical_lines(text: str) -> list[str]:
