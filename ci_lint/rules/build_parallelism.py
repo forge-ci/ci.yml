@@ -12,7 +12,7 @@ from ci_lint.rules.soldr_settings import OFF, Setting, consumer_scan
 _EMPTY = frozenset({"$null", "null", "~"})
 _SWITCHES = frozenset({"SOLDR_ADAPTIVE_ADMISSION", "SOLDR_PARALLEL_FRONTEND"})
 _FORWARD = frozenset({"build", "check", "rustc"})
-_CARGO = "cargo"
+_CARGO_RUSTC = ("cargo", "rustc")
 _TOOLS = frozenset({"cargo", "rustc"})
 PINNED_VARS = frozenset(
     {
@@ -46,7 +46,7 @@ def _flag(cmd: Command) -> str | None:
         index = tokens.index("--")
         # Soldr build forwards the tail to Cargo. Test/run forward it to a child.
         program = resolve_program(tokens[:index])
-        if program.name == _CARGO and program.args[:1] == ("rustc",):
+        if (program.name, *program.args[:1]) == _CARGO_RUSTC:
             tokens = tokens[:index] + tokens[index + 1 :]
         elif program.via_soldr and program.name in _FORWARD:
             tokens = tokens[:index] + tokens[index + 1 :]
