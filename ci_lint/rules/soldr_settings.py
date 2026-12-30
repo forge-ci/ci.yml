@@ -160,7 +160,11 @@ _MAPPING = re.compile(
     r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
 )
 _ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)\+?=(.*)")
-_PREFIX = frozenset({"export", "set", "local", "declare", "readonly"})
+_DECLARATIONS = frozenset({"export", "local", "declare", "readonly", "typeset"})
+_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+_BUILTIN = "builtin"
+_EXPORT = "export"
+_SET = "set"
 
 
 @dataclass(frozen=True)
@@ -391,11 +395,10 @@ def _printf_value(code: str, chunk: Iterator[str]) -> str:
 def _output_assignments(cmd: Command) -> tuple[str, ...]:
     if ENV_DESTINATION not in cmd.tokens:
         return ()
-    words = cmd.tokens[1:]
+    words = cmd.tokens[1:-1]
     if cmd.tokens[0] != _PRINTF or not words:
-        return words
+        return tuple(" ".join(words).splitlines())
     fmt, *values = words
-    values = [v for v in values if not v.startswith(">") and "GITHUB_ENV" not in v]
     fmt = fmt.replace(r"\n", "\n")
     conversions = re.compile(r"%[%sdiu]")
     size = sum(m[0] != "%%" for m in conversions.finditer(fmt))
@@ -409,22 +412,43 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     return tuple(lines)
 
 
-def _shell_settings(cmd: Command) -> Iterator[Setting]:
+def _declaration_assignments(words: tuple[str, ...]) -> Iterator[str]:
+    for operand in words[1:]:
+        if words[0] == _EXPORT and operand == "-n":
+            return
+        if operand.startswith("-") or _NAME.fullmatch(operand):
+            continue
+        yield operand
+
+
+def _assignment_words(cmd: Command) -> Iterator[str]:
     parsed = launch(cmd.tokens)
-    words = parsed.assignments + parsed.tokens
+    yield from parsed.assignments
+    words = parsed.tokens
+    if words and words[0] == _BUILTIN:
+        words = words[1:]
     if not words:
         return
-    if words[0].lower().startswith("$env:"):
-        words = ("".join(words),)
-    elif words[0] in _ENV_OUTPUT:
-        words = _output_assignments(replace(cmd, tokens=words))
-    for word in words:
-        if word in _PREFIX or word.startswith("-"):
-            continue
-        match = _ASSIGN.fullmatch(word)
-        if not match:
-            break
-        yield Setting(cmd.path, cmd.line, match[1], match[2], raw=cmd.raw)
+    head = words[0]
+    if head.lower().startswith("$env:"):
+        yield "".join(words)
+    elif head in _ENV_OUTPUT:
+        yield from _output_assignments(replace(cmd, tokens=words))
+    elif head in _DECLARATIONS:
+        yield from _declaration_assignments(words)
+    elif head == _SET:
+        yield from words[1:2]
+    else:
+        for operand in words:
+            if not _ASSIGN.fullmatch(operand):
+                break
+            yield operand
+
+
+def _shell_settings(cmd: Command) -> Iterator[Setting]:
+    for word in _assignment_words(cmd):
+        if match := _ASSIGN.fullmatch(word):
+            yield Setting(cmd.path, cmd.line, match[1], match[2], raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:

@@ -149,6 +149,13 @@ _ENV_PATH = re.compile(r'("?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\}|\$env:GITHUB_ENV)\
 _DOCUMENT_TOKEN = re.compile(_REDIRECTION.pattern + r"|(?P<boundary>[;&|]+)", re.VERBOSE)
 
 
+def command_boundaries(line: str) -> Iterator[int]:
+    """Offsets after shell operators, excluding quotes, comments and redirects."""
+    for match in _DOCUMENT_TOKEN.finditer(_strip_comment(line)):
+        if match["boundary"] or match["tee"] or match["pipe"]:
+            yield match.end()
+
+
 @dataclass(frozen=True)
 class Heredoc:
     word: str

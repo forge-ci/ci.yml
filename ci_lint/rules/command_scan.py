@@ -16,6 +16,7 @@ import posixpath
 import re
 import shlex
 import tomllib
+from bisect import bisect_right
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import lru_cache
@@ -29,6 +30,7 @@ from ci_lint.rules.test_invocations import (
     OTHER_OUTPUT,
     Heredoc,
     TestCommand,
+    command_boundaries,
     find_test_invocation,
     heredoc_redirects,
     is_cargo_token,
@@ -231,21 +233,38 @@ def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
     return result
 
 
+def _continued_commands(parts: list[SourceLine]) -> Iterator[SourceLine]:
+    """Remove escaped newlines, retaining the physical start of each command."""
+    ends: list[int] = []
+    size = 0
+    for part in parts:
+        size += len(part.text)
+        ends.append(size)
+    text = "".join(part.text for part in parts)
+    start = 0
+    for end in (*command_boundaries(text), len(text)):
+        fragment = text[start:end]
+        if fragment.strip():
+            index = bisect_right(ends, end - len(fragment.lstrip()))
+            yield SourceLine(fragment, parts[index].line)
+        start = end
+
+
 def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
     out: list[SourceLine] = []
-    buf = ""
-    start = 0
+    pending: list[SourceLine] = []
     for item in _shell_documents(lines):
-        if not buf:
-            start = item.line
-        stripped = item.text.rstrip()
-        if stripped.endswith("\\"):
-            buf += stripped[:-1] + " "
-            continue
-        out.append(SourceLine(buf + item.text, start))
-        buf = ""
-    if buf:
-        out.append(SourceLine(buf, start))
+        text = item.text
+        if (len(text) - len(text.rstrip("\\"))) % 2:
+            pending.append(SourceLine(text[:-1], item.line))
+        elif pending:
+            pending.append(item)
+            out.extend(_continued_commands(pending))
+            pending.clear()
+        else:
+            out.append(item)
+    if pending:
+        out.extend(_continued_commands(pending))
     return out
 
 
