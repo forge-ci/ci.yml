@@ -277,6 +277,16 @@ class NewCallTests(_Repo):
         self.commit()
         self.assertEqual(["AGENTS.md:1", "ci/b.sh:2"], self.new(self.pull_request(self.base)))
 
+    def test_direct_ci_lint_blocks_a_pr_and_soldr_lint_clears_it(self) -> None:
+        workflow = ".github/workflows/ci.yml"
+        env = self.pull_request(self.base)
+        self.write(workflow, "jobs:\n  lint:\n    steps:\n      - run: uvx ci-lint precheck\n")
+        self.commit()
+        self.assertEqual([f"{workflow}:4"], self.new(env))
+        self.write(workflow, "jobs:\n  lint:\n    steps:\n      - run: soldr lint\n")
+        self.commit()
+        self.assertEqual([], self.new(env))
+
     def test_a_second_call_of_a_known_kind_fails(self) -> None:
         self.write("ci/a.sh", "soldr cargo clippy\nsoldr cargo clippy -p x\n")
         self.commit()
@@ -350,3 +360,51 @@ class RetiredCiCommands(_Repo):
             self.hits(),
             ["ci/check.sh:1 soldr ci-lint", "ci/check.sh:2 soldr lint ci", "ci/check.sh:3 soldr lint gate run"],
         )
+
+
+class StandaloneCiLint(_Repo):
+    def test_workflows_and_actions(self) -> None:
+        commands = (
+            "ci-lint precheck --repo .",
+            "uvx --from git+https://github.com/forge-ci/ci.yml@abc ci-lint py lint --root .",
+            "python3 -m ci_lint local-gate lint --repo .",
+            "uv run --no-project --module ci_lint precheck",
+            "env CI=1 python3.13 -I -m ci_lint lint-entrypoint",
+            "bash -lc 'python3 .github/scripts/ci_lint.py --check'",
+            "./ci/ci_lint.py",
+            "scripts/ci_lint.py lint",
+            "uv tool run --from ci-lint ci-lint precheck",
+            "uv run python ci/ci_lint.py",
+            "ci_lint precheck",
+        )
+        for n, command in enumerate(commands):
+            self.write(f".github/actions/check{n}/action.yaml", f"runs:\n  steps:\n    - run: {command}\n")
+        self.assertEqual(len(commands), len(self.hits()), self.hits())
+
+    def test_real_gate_argv(self) -> None:
+        self.write(
+            "ci/local_gate.py",
+            'a = (*CI_LINT_UVX_PREFIX, "ci-lint", "py", "lint", "--root", ".")\n'
+            'b = (*CI_LINT_UVX_PREFIX, "ci-lint", "local-gate", "lint", "--repo", ".")\n'
+            'c = (*CI_LINT_UVX_PREFIX, "ci-lint", "lint-entrypoint", "--repo", ".")\n'
+            'd = [sys.executable, "-m", "ci_lint", "precheck"]\n',
+        )
+        self.assertEqual(4, len(self.hits()), self.hits())
+
+    def test_maintenance_and_prose(self) -> None:
+        self.write(
+            "ci/check.sh",
+            "python3 -m ci_lint cache janitor --repo .\n"
+            "python3 -m ci_lint local-gate verify --trust\n"
+            "ci-lint attest sign\n"
+            "ci-lint local-gate run\n"
+            "ci-lint --version\n"
+            "ci-lint precheck --help\n"
+            "uvx --from repo ci-lint reuse-check\n"
+            "echo ci-lint precheck\n"
+            "# python ci_lint.py\n"
+            "soldr lint --only ci\n"
+            "soldr lint --only ci-lint\n"
+            "python build.py ci_lint.py\n",
+        )
+        self.assertEqual([], self.hits())

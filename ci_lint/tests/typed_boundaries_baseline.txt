@@ -476,7 +476,6 @@ ci_lint/rules/command_scan.py <module>._is_yaml_source TAG ec55b43bcf1c292b
 ci_lint/rules/command_scan.py <module>._strip_one TAG 4fc57a39fc0b93c5
 ci_lint/rules/command_scan.py <module>._strip_one TAG 51c3bb9769aea867
 ci_lint/rules/command_scan.py <module>._strip_one TAG 51c3bb9769aea867
-ci_lint/rules/command_scan.py <module>._strip_one TAG 7b4cfa9baeae2ffd
 ci_lint/rules/command_scan.py <module>._strip_one TAG 8ab178d8ebaa859a
 ci_lint/rules/command_scan.py <module>._strip_one TAG b0f217f262001ec0
 ci_lint/rules/command_scan.py <module>._strip_one TAG b22e5303f9cafdf9
