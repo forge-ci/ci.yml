@@ -98,6 +98,7 @@ from ci_lint.rules.script_tests import check_gate_018
 from ci_lint.rules.secrets_rules import check_group5
 from ci_lint.rules.setup_soldr_pins import check_rust_045
 from ci_lint.rules.shell import check_group3
+from ci_lint.rules.soldr_cache import check_gen_048
 from ci_lint.rules.status_badges import check_gen_026
 from ci_lint.rules.swatinem_ban import check_cache_025
 from ci_lint.rules.test_parallelism import check_test_003
@@ -199,6 +200,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "GEN-031",
     "GEN-043",
     "GEN-047",
+    "GEN-048",
     "TAG-003",
     "SEC-001",
     "SEC-002",
@@ -351,6 +353,7 @@ def _workflow_findings(repo_root: Path) -> list[Finding]:
         check_gen_039(repo_root)
         + check_gate_008_repo(repo_root)
         + check_gen_047(repo_root)
+        + check_gen_048(repo_root)
         + yaml_unavailable_findings(repo_root)
     )
 
@@ -441,6 +444,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
         all_findings.extend(check_gen_039(repo_root, scan))
         all_findings.extend(check_gen_047(repo_root))
+        all_findings.extend(check_gen_048(repo_root, scan))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
         all_findings.extend(check_rel_006(repo_root))
@@ -509,7 +513,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
             all_findings.extend(_local_skip_findings(live=live))
     else:
         # Repositories without `ci.toml` (or with an unparseable one) still
-        # enforce GATE-008, GEN-039 and GEN-047 alongside the missing or
+        # enforce GATE-008, GEN-039, GEN-047 and GEN-048 alongside the missing or
         # invalid configuration finding (forge-ci/soldr#5888, ci.yml#799).
         all_findings.extend(_workflow_findings(repo_root))
 
