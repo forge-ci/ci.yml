@@ -17,6 +17,7 @@ from ci_lint.rules.command_scan import (
     Scan,
     SourceFile,
     call_name,
+    command_prefix,
     commands_in,
     compared_literals,
     element_token,
@@ -387,8 +388,21 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     return tuple(lines)
 
 
+_DEFAULT = re.compile(r"\$\{[a-zA-Z_]\w*:?[=-]([^{}$]*)\}")
+
+
+def _shell_value(value: str, raw: str) -> str:
+    """Read a literal default only where the shell can expand the parameter."""
+    match = _DEFAULT.fullmatch(value)
+    if match and f"'{value}'" not in raw and f"\\{value}" not in raw:
+        return match[1]
+    return value
+
+
 def _shell_settings(cmd: Command) -> Iterator[Setting]:
     words = cmd.tokens
+    while skip := command_prefix(words):
+        words = words[skip:]
     if not words:
         return
     if words[0].lower().startswith("$env:"):
@@ -405,7 +419,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
         match = _ASSIGN.fullmatch(word)
         if not match:
             break
-        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2], raw=cmd.raw)
+        yield Setting(cmd.path, cmd.line, match[1].upper(), _shell_value(match[2], cmd.raw), raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:
@@ -421,11 +435,21 @@ def _environment(node: ast.expr) -> bool:
 
 
 def _dict_settings(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
-    if isinstance(node, ast.Call) and call_name(node.func) == _DICT:
+    # dict constructors, unpacking and unions all apply later keys last.
+    yield from {entry.name: entry for entry in _mapping_entries(src, node)}.values()
+
+
+def _mapping_entries(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+        yield from _mapping_entries(src, node.left)
+        yield from _mapping_entries(src, node.right)
+    elif isinstance(node, ast.Call) and call_name(node.func) == _DICT:
         yield from _method_settings(src, node)
     elif isinstance(node, ast.Dict):
         for key, value in zip(node.keys, node.values):
-            if isinstance(key, ast.Constant):
+            if key is None:
+                yield from _mapping_entries(src, value)
+            elif isinstance(key, ast.Constant):
                 yield Setting(src.path, key.lineno, _python_value(key), _python_value(value))
 
 
@@ -485,6 +509,8 @@ def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
     for kw in node.keywords:
         if kw.arg:
             yield Setting(src.path, kw.lineno, kw.arg, _python_value(kw.value))
+        else:
+            yield from _dict_settings(src, kw.value)
     if len(node.args) == 2 and isinstance(node.args[0], ast.Constant):
         yield Setting(src.path, node.lineno, _python_value(node.args[0]), _python_value(node.args[1]))
 

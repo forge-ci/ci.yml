@@ -192,6 +192,12 @@ _CARGO_TEST = frozenset({"test", "t"})
 NEXTEST_JOB_FLAGS = frozenset({"-j", "--jobs"})
 
 
+def job_option(token: str, *, nextest: bool) -> str:
+    """Only cluster switches that take no value. -p, -F and -E consume their suffix."""
+    switches = "vr" if nextest else "vqrfn"
+    return re.sub(rf"^-[{switches}]+(?=j)", "-", token)
+
+
 def _nextest_run(tokens: tuple[str, ...]) -> TestCommand | None:
     index = 0
     while index < len(tokens) and tokens[index].startswith("-"):

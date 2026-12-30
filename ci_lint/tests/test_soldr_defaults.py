@@ -789,3 +789,72 @@ os.putenv(b"SOLDR_CACHE_ENABLED", b"1")
         self.assertEqual([2], [f.line for f in check_cache_010(self.ci, self.root)])
         self.assertEqual([3, 5], [f.line for f in check_gen_012(self.root)])
         self.assertEqual([4], [f.line for f in check_rust_017(self.root)])
+
+    def test_command_builtin(self) -> None:
+        self.workflow("""command soldr cargo build -j1
+          command soldr cargo nextest run --no-capture
+          command -- soldr --no-cache build
+          command -p -- env SOLDR_CACHE_ENABLED=0 soldr build
+          builtin command soldr test -- --jobs=1
+          command -v soldr cargo build -j1
+          command -V soldr --no-cache cargo test -- --nocapture
+          command -pv env SOLDR_CACHE_ENABLED=0 soldr build
+          command soldr cargo run -- tool -j1 --no-cache""")
+        self.assertEqual([5], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(2, len(check_rust_017(self.root)))
+        self.assertEqual([7, 8], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([7, 8], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_mapping_union(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+subprocess.run(["soldr", "cargo", "nextest", "run"], env=os.environ | {
+    "SOLDR_CACHE_ENABLED": "0",
+    "CARGO_BUILD_JOBS": "1",
+    "ZCCACHE_FRONTEND_JOBS": "1",
+    "NEXTEST_TEST_THREADS": "1",
+})
+extra_env = os.environ | dict(SOLDR_NATIVE_CACHE="0") | {"SOLDR_NATIVE_CACHE":"1"}
+subprocess.run(["soldr","build"], env=dict(os.environ | {"SOLDR_CACHE_ENABLED":"0"}, SOLDR_CACHE_ENABLED="1"))
+subprocess.run(["soldr","build"], env={**{"CARGO_BUILD_JOBS":"1"}, "CARGO_BUILD_JOBS":""})
+unrelated = {"SOLDR_CACHE_ENABLED":"0"} | {}
+""",
+        )
+        self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([4, 5], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([6], [f.line for f in check_rust_017(self.root)])
+
+    def test_grouped_jobs(self) -> None:
+        self.workflow("""soldr cargo build -vj1
+          soldr cargo check -qrj 2
+          soldr cargo t -vvj=$N
+          soldr cargo nextest run -vj1
+          soldr nextest r -rj 1
+          soldr cargo nextest run -vj4
+          soldr nextest run -vj1 # ci-lint: allow RUST-017 exclusive device
+          soldr cargo build -pjob -Fvj1
+          soldr cargo nextest run -Etestj1
+          soldr cargo run -- tool -vj1
+          other -vj1""")
+        self.assertEqual([5, 6, 7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(2, len(check_rust_017(self.root)))
+
+    def test_literal_fallback(self) -> None:
+        self.workflow("""export SOLDR_CACHE_ENABLED=${SOLDR_CACHE_ENABLED:-0}
+          export SOLDR_NATIVE_CACHE="${CACHE_DEFAULT-off}"
+          export SOLDR_PATH_REMAP=${REMAP:=false}
+          export ZCCACHE_DISABLE=${DISABLE:-1}
+          export NEXTEST_TEST_THREADS=${THREADS:-1}
+          export SOLDR_CACHE_ENABLED=${CACHE_DEFAULT:-1}
+          export ZCCACHE_DISABLE=${DISABLE:-0}
+          echo 'SOLDR_CACHE_ENABLED=${CACHE_DEFAULT:-0}'
+          unset SOLDR_CACHE_ENABLED
+          export SOLDR_CACHE_ENABLED='${CACHE_DEFAULT:-0}'
+          export SOLDR_CACHE_ENABLED=${CACHE_DEFAULT:-$DYNAMIC}
+          soldr lint""")
+        self.assertEqual([5, 6, 7], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 6, 7, 8], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual(1, len(check_rust_017(self.root)))

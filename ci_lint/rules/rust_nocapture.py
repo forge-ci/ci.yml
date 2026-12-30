@@ -41,6 +41,7 @@ from ci_lint.rules.test_invocations import (
     TestInvocation,
     command_allowed,
     iter_test_invocations,
+    job_option,
     referenced_scripts,
     script_calls,
     script_string_constants,
@@ -72,6 +73,8 @@ def _serializing_flag(args: tuple[str, ...], *, nextest: bool) -> str | None:
             tail = True
         if tail:
             continue
+        if nextest:
+            arg = job_option(arg, nextest=True)
         if nextest and arg in {"-j1", "-j=1"}:
             return arg
         flag, sep, value = arg.partition("=")
