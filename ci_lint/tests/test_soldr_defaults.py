@@ -1057,3 +1057,27 @@ subprocess.run(["soldr","cargo","build"], env=child)
         self.assertEqual([5, 6], sorted(f.line for f in check_cache_010(self.ci, self.root)))
         self.assertEqual([5], [f.line for f in check_gen_012(self.root)])
         self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_launcher_overrides(self) -> None:
+        self.workflow("""SOLDR_CACHE_ENABLED=0 env -u SOLDR_CACHE_ENABLED soldr build
+          env CARGO_BUILD_JOBS=1 env --unset=CARGO_BUILD_JOBS soldr build
+          SOLDR_CACHE_ENABLED=0 env -i soldr build
+          SOLDR_CACHE_ENABLED=0 exec -c soldr build
+          env SOLDR_CACHE_ENABLED=0 SOLDR_CACHE_ENABLED=1 soldr build
+          env RUST_TEST_THREADS=1 env --ignore-environment soldr test""")
+        self.assertFalse(check_gen_048(self.root))
+        self.assertFalse(check_cache_010(self.ci, self.root))
+        self.assertFalse(check_gen_012(self.root))
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_launcher_output(self) -> None:
+        self.workflow(r"""command printf '%s\n' SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV"
+          command printf '%s\n' SOLDR_CACHE_ENABLED=0""")
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+
+    def test_launcher_shell_directory(self) -> None:
+        self.write("lib/nested/tools/run.sh", "soldr build -j1")
+        self.write("tools/run.sh", "soldr --no-cache build")
+        self.workflow("env -C lib sh -c 'cd nested && bash tools/run.sh'; bash tools/run.sh")
+        self.assertEqual(["lib/nested/tools/run.sh"], [f.path for f in check_gen_012(self.root)])
+        self.assertEqual(["tools/run.sh"], [f.path for f in check_gen_048(self.root)])

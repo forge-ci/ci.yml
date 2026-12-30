@@ -395,7 +395,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
     if words[0].lower().startswith("$env:"):
         words = ("".join(words),)
     elif words[0] in _ENV_OUTPUT:
-        words = _output_assignments(cmd)
+        words = _output_assignments(replace(cmd, tokens=words))
     for word in words:
         if word in _PREFIX or word.startswith("-"):
             continue
