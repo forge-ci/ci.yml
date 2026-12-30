@@ -4,6 +4,16 @@ This policy applies to active code repositories under `zackees`, `FastLED`, and 
 
 The reference implementation of this policy is [`zackees/template-python-rust-cmd`](https://github.com/zackees/template-python-rust-cmd), built and measured round by round in [issue #6](https://github.com/zackees/ci.yml/issues/6). Its `ci.toml` is reproduced verbatim (apart from repo-specific values) as [`examples/rust-pypi-app/ci.toml`](../examples/rust-pypi-app/ci.toml).
 
+## Policy enforcement and attestation
+
+Use plain `soldr lint` to enforce policy whenever possible. This decision applies to all languages and repository profiles, including the policy checks themselves. When adding or reviewing a formal rule, identify its inputs, its pass condition and the evidence needed to verify the result. If a trusted receipt can bind those inputs and the checker version to the proposed tree, include the rule in the default lint plan and its attestation.
+
+- Run the plan once. A trusted, current receipt covering the rule satisfies it on a PR. Skip the covered work and its dedicated runner selection. When proof is absent, incomplete, stale or untrusted, run the required checks through `soldr lint`. Never infer success from a trailer alone.
+- Treat an attestable rule missing from the plan or proof, a separate invocation of that rule, or a duplicate hosted run despite valid proof as a **policy error**. File an issue in the owning repository for every confirmed gap, or link the existing open issue for the same gap. Record the rule, source location, evidence, expected plan and receipt coverage, and a regression test. Tracking the error does not waive it.
+- Keep checks that require live state at the point where that state is available. Document the dependency and move any deterministic portion into the lint plan. For example, attest release manifest validation and check current package registry availability at publication.
+
+Apply this decision alongside GEN-039 and GATE-008. [Issue #797](https://github.com/forge-ci/ci.yml/issues/797) tracks automated detection of gaps.
+
 ## Required quick PR gate
 
 - Use `.github/workflows/ci.yml` as the discoverable entry point for ordinary `pull_request` validation. It may call reusable workflows or repository scripts. Migration of an existing workflow name is a tracked change, not grounds to claim its checks are absent before inspecting them.

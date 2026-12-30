@@ -46,6 +46,10 @@ Every prefix `ci_lint` implements or reserves, and the next free number in each 
 | `CPP` | 001–004 | `CPP-005` | 001 (#393, `ci_lint.rules.cpp_ctest`: CI `ctest` with no `-j`/`--parallel`/`CTEST_PARALLEL_LEVEL`/test-preset `execution.jobs`; static precheck and `local-gate lint`); 002 candidate (format-only lane keyed on the whole tree), 003 candidate (native Windows/macOS gate attested by a Linux lane, or a native job in `[gate.trust].skip`), 004 candidate (header-aware lane inputs from `compile_commands.json` + Ninja depfiles) -- see docs/policy-cpp.md |
 | `GHAPI` | 001 | `GHAPI-002` | 001 (static precheck group 20, `ci_lint.rules.ghapi_reread`: unbounded GitHub re-read loops and gh watch loops in `run:`, `ci/` and skill/tool scripts; its broker-bypass and machine-shared-cache clauses stay candidate until the broker ships, #224, zackees/clud#1743) |
 
+## Reviewing policy changes
+
+Apply [policy enforcement and attestation](docs/policy-general.md#policy-enforcement-and-attestation) to every formal rule. Require `soldr lint` coverage whenever possible. Report each confirmed attestation gap as a policy error and file or link its owning issue.
+
 ## Working rules
 
 - Select additional native PR coverage and `ci-full` only for changes to platform implementations (native API/FFI, OS branches, adapters/selectors or native runtime contracts), never merely for callers, shared business logic, helper extraction or unchanged moved OS code. Apply this to repository skills and agent planning/review/integration/landing rules; target inventories do not select coverage. Preserve routine required checks and full release validation. See docs/policy-general.md's "Selecting full PR coverage".
