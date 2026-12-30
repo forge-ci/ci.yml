@@ -12,9 +12,12 @@ from __future__ import annotations
 
 import ast
 import json
+import posixpath
 import re
+import shlex
 import tomllib
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
 
 from ci_lint.gha_ast import execution_fields, extract_inline_comment
@@ -76,6 +79,7 @@ class Command:
     path: str
     line: int
     raw: str  # the source line(s), comments included, for allow markers
+    directory: str = "."
 
 
 def excluded_dir(rel: str) -> bool:
@@ -428,7 +432,7 @@ def _file_commands(source: SourceFile) -> list[Command]:
 # --- wrapper stripping -------------------------------------------------------
 
 _PREFIX_WORDS: frozenset[str] = frozenset(
-    {"sudo", "time", "exec", "then", "do", "if", "elif", "else", "while", "!", "{", "(", "nohup", "xargs", "env", SPLAT}
+    {"sudo", "time", "then", "do", "if", "elif", "else", "while", "!", "{", "(", "nohup", "xargs", SPLAT}
 )
 _UV_VALUE_FLAGS: frozenset[str] = frozenset(
     {"--with", "--python", "-p", "--project", "--directory", "--group", "--extra", "--only-group", "--env-file",
@@ -473,24 +477,107 @@ def _uv_tool_prefix(program: Program) -> int:
     return 0
 
 
+@dataclass(frozen=True)
+class Launch:
+    tokens: tuple[str, ...]
+    assignments: tuple[str, ...] = ()
+    directory: str = "."
+
+
+@dataclass(frozen=True)
+class _Options:
+    switches: str
+    operands: str = ""
+    long_operands: tuple[str, ...] = ()
+    long_switches: tuple[str, ...] = ()
+
+
 _COMMAND = "command"
+_EXEC = "exec"
+_ENV = "env"
+_OPTIONS = {
+    _COMMAND: _Options("p"),  # -v and -V query names, never execute
+    _EXEC: _Options("cl", "a"),
+    _ENV: _Options(
+        "iv",
+        "auCS",
+        ("--argv0", "--unset", "--chdir", "--split-string"),
+        (
+            "--ignore-environment",
+            "--debug",
+            "--block-signal",
+            "--default-signal",
+            "--ignore-signal",
+            "--list-signal-handling",
+        ),
+    ),
+}
 _BUILTIN = "builtin"
+_CLEAR = frozenset({"i", "c"})
+_CHDIR = frozenset({"-C", "--chdir"})
+_SPLIT = frozenset({"-S", "--split-string"})
 
 
-def command_prefix(tokens: tuple[str, ...]) -> int:
-    """Skip Bash command [-p] [--] only in execution mode. -v/-V query names."""
-    index = int(tokens[:1] == (_BUILTIN,))
-    if tokens[index : index + 1] != (_COMMAND,):
-        return 0
-    index += 1
-    while index < len(tokens) and tokens[index].startswith("-"):
-        option = tokens[index]
-        if option == "--":
-            return index + 1
-        if not re.fullmatch("-p+", option):
-            return 0
-        index += 1
-    return index
+@dataclass(frozen=True)
+class _Option:
+    key: str = ""
+    value: str | None = None
+    clear: bool = False
+
+
+def _option(word: str, spec: _Options) -> _Option | None:
+    """Empty key for a switch, None for a query or unknown option."""
+    if word.startswith("--"):
+        key, sep, value = word.partition("=")
+        if key in spec.long_operands:
+            return _Option(key, value if sep else None)
+        return _Option(clear=key == "--ignore-environment") if key in spec.long_switches else None
+    clear = False
+    for i, flag in enumerate(word[1:], 1):
+        if flag in spec.operands:
+            return _Option("-" + flag, word[i + 1 :] or None, clear)
+        if flag not in spec.switches:
+            return None
+        clear |= flag in _CLEAR
+    return _Option(clear=clear)
+
+
+def _apply_operand(key: str, value: str, rest: tuple[str, ...], directory: str, assignments: dict[str, str]) -> Launch:
+    if key in {"-u", "--unset"}:
+        assignments.pop(value, None)
+    elif key in _CHDIR:
+        directory = posixpath.normpath(posixpath.join(directory, value))
+    elif key in _SPLIT:
+        try:
+            rest = (*shlex.split(value), *rest)
+        except ValueError:
+            rest = ()
+    return Launch(rest, directory=directory)
+
+
+def _options(tokens: tuple[str, ...], spec: _Options, directory: str, assignments: dict[str, str]) -> Launch:
+    rest = tokens[1:]
+    while rest and rest[0].startswith("-"):
+        word, rest = rest[0], rest[1:]
+        if word in ("-", "--"):
+            if word == "-" and spec is _OPTIONS[_ENV]:
+                assignments.clear()
+            break
+        parsed = _option(word, spec)
+        if parsed is None:
+            return Launch(tokens)
+        if parsed.clear:
+            assignments.clear()
+        key, value = parsed.key, parsed.value
+        if not key:
+            continue
+        if value is None:
+            if not rest:
+                return Launch(tokens)
+            value, rest = rest[0], rest[1:]
+        result = _apply_operand(key, value, rest, directory, assignments)
+        rest, directory = result.tokens, result.directory
+    return Launch(rest, directory=directory)
 
 
 def _strip_one(tokens: tuple[str, ...]) -> int:
@@ -500,14 +587,12 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
         return 0
     head = program_name(tokens[0])
     second = "".join(tokens[1:2])
-    if _ENV_ASSIGN_RE.match(tokens[0]):
-        return 1
     if head in _PREFIX_WORDS:
         return _module_or_self(tokens, _skip_flags(tokens, 1, frozenset({"-u", "--unset"})))
     if head == "nice":
-        return _skip_flags(tokens, 1, frozenset({"-n"}))
+        return _module_or_self(tokens, _skip_flags(tokens, 1, frozenset({"-n"})))
     if head == "timeout":
-        return _skip_flags(tokens, 1, frozenset({"-s", "-k", "--signal", "--kill-after"})) + 1
+        return _module_or_self(tokens, _skip_flags(tokens, 1, frozenset({"-s", "-k", "--signal", "--kill-after"}))) + 1
     if head in ("uv", "poetry", "pipx") and second == "run":
         return _module_or_self(tokens, _skip_flags(tokens, 2, _UV_VALUE_FLAGS))
     if start := _uv_tool_prefix(Program(head, tokens[1:3])):
@@ -516,26 +601,44 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
         return 3
     if second == "-m" and (_PYTHON_RE.match(head) or tokens[0].startswith("$")):
         return 2  # `"$VENV_PY" -m ruff`
-    return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else command_prefix(tokens)
+    return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else 0
+
+
+@lru_cache(maxsize=4096)
+def launch(tokens: tuple[str, ...]) -> Launch:
+    """Share wrapper boundaries, assignment tokens and invocation-local cwd."""
+    directory = "."
+    assignments: dict[str, str] = {}
+    while tokens:
+        head = tokens[0]
+        if _ENV_ASSIGN_RE.match(head):
+            assignments[head.partition("=")[0]] = head
+            tokens = tokens[1:]
+        elif tokens[0] == _BUILTIN and len(tokens) > 1 and tokens[1] in {_COMMAND, _EXEC}:
+            tokens = tokens[1:]
+        elif spec := _OPTIONS.get(program_name(head)):
+            result = _options(tokens, spec, directory, assignments)
+            if result.tokens == tokens:
+                break
+            tokens, directory = result.tokens, result.directory
+        elif skip := _strip_one(tokens):
+            tokens = tokens[skip:]
+        else:
+            break
+    return Launch(tokens, tuple(assignments.values()), directory)
 
 
 def unwrap_command(tokens: tuple[str, ...]) -> tuple[str, ...]:
-    """Consume launcher options and their separators, preserving the Soldr argv."""
-    while skip := _strip_one(tokens):
-        tokens = tokens[skip:]
-    return tokens
+    return launch(tokens).tokens
 
 
 def resolve_program(tokens: tuple[str, ...]) -> Program:
+    tokens = unwrap_command(tokens)
     via_soldr = False
-    while tokens:
-        skip = _strip_one(tokens)
-        if not skip and program_name(tokens[0]) == "soldr":
-            via_soldr = True
-            skip = _skip_flags(tokens, 1, frozenset({"--jobs", "--jobs-frontend"}))
-        if not skip:
-            break
-        tokens = tokens[skip:]
+    while tokens and program_name(tokens[0]) == "soldr":
+        via_soldr = True
+        skip = _skip_flags(tokens, 1, frozenset({"--jobs", "--jobs-frontend"}))
+        tokens = unwrap_command(tokens[skip:])
     if not tokens:
         return Program("", (), via_soldr)
     name = "cargo" if is_cargo_token(tokens[0]) else program_name(tokens[0])
@@ -613,31 +716,39 @@ def _command_string(program: Program) -> str:
     return ""
 
 
+def _shell_tokens(text: str, keep_assignments: bool) -> list[tuple[str, ...]]:
+    out: list[tuple[str, ...]] = []
+    for line in text.splitlines():
+        for body in shell_bodies(line):
+            commands = split_with_assignments(body) if keep_assignments else split_commands(body)
+            out.extend(tuple(tokens) for tokens in commands)
+    return out
+
+
 def inline_shell(program: Program, *, keep_assignments: bool = False) -> list[tuple[str, ...]]:
     """Follow nested shell command strings, never script arguments."""
     pending = [program]
     out: list[tuple[str, ...]] = []
     while pending:
-        text = _command_string(pending.pop())
-        if not text:
-            continue
-        for line in text.splitlines():
-            for body in shell_bodies(line):
-                commands = split_with_assignments(body) if keep_assignments else split_commands(body)
-                for tokens in commands:
-                    out.append(tuple(tokens))
-                    pending.append(resolve_program(tuple(tokens)))
+        for tokens in _shell_tokens(_command_string(pending.pop()), keep_assignments):
+            out.append(tokens)
+            pending.append(resolve_program(tokens))
     return out
 
 
 def _expanded(source: SourceFile) -> list[Command]:
-    """A file's commands plus the commands inside each `bash -c "..."`."""
-
+    """Bracket each inline shell like a subshell so cd stays local to its body."""
     out: list[Command] = []
-    for command in _file_commands(source):
-        out.append(command)
-        for tokens in inline_shell(resolve_program(command.tokens)):
-            out.append(Command(tokens, command.path, command.line, command.raw))
+    pending = list(reversed(_file_commands(source)))
+    while pending:
+        cmd = pending.pop()
+        out.append(cmd)
+        text = _command_string(resolve_program(cmd.tokens))
+        if text:
+            out.append(Command(("(",), cmd.path, cmd.line, cmd.raw, launch(cmd.tokens).directory))
+            pending.append(Command((")",), cmd.path, cmd.line, cmd.raw))
+            for tokens in reversed(_shell_tokens(text, False)):
+                pending.append(Command(tokens, cmd.path, cmd.line, cmd.raw))
     return out
 
 

@@ -968,3 +968,116 @@ other.update(SOLDR_NATIVE_CACHE="0")
         )
         self.assertEqual([3, 6], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([3, 6], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_launcher_options(self) -> None:
+        wrappers = (
+            "env -C .",
+            "env -C.",
+            "env --chdir=.",
+            "env --chdir .",
+            "env -iC .",
+            "env -a alias -u SOLDR_JOBS --",
+            "command -p -- env -C .",
+            "exec -a alias env",
+            "exec -laalias env",
+            "timeout 60 env",
+            "time env",
+            "nice -n 5 env",
+            "timeout -k 5 60 env",
+            "env -S 'env -C .'",
+        )
+        cmd = "SOLDR_CACHE_ENABLED=0 soldr cargo test -j1 -- --test-threads=1"
+        self.workflow("\n          ".join(f"{prefix} {cmd}" for prefix in wrappers))
+        expected = list(range(5, 5 + len(wrappers)))
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual(expected, [f.line for f in check(self.root)])
+        self.assertEqual(expected, sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual(len(expected), len(check_rust_017(self.root)))
+
+    def test_launcher_assignments(self) -> None:
+        self.workflow("""timeout 60 env SOLDR_CACHE_ENABLED=0 soldr status --json
+          time env CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 soldr cargo test
+          time env ZCCACHE_FRONTEND_JOBS=1 soldr cargo build
+          command -v env SOLDR_CACHE_ENABLED=0 soldr build -j1
+          env -u CARGO_BUILD_JOBS --unset=SOLDR_CACHE_ENABLED soldr build
+          env -a SOLDR_CACHE_ENABLED=0 soldr build
+          exec -a CARGO_BUILD_JOBS=1 soldr build
+          env -C . soldr cargo run -- env SOLDR_CACHE_ENABLED=0 tool -j1
+          echo env SOLDR_CACHE_ENABLED=0 soldr build -j1""")
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([6, 7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([6], [f.line for f in check_rust_017(self.root)])
+
+    def test_launcher_directory(self) -> None:
+        self.write("lib/.cargo/config.toml", "[build]\njobs=1")
+        self.write("lib/tools/run.sh", "soldr --no-cache build")
+        self.workflow("env -C lib echo ok; soldr build")
+        self.assertFalse(check_gen_012(self.root))
+        for cmd in (
+            "env -C lib soldr build",
+            "timeout 60 env --chdir lib soldr cargo check",
+            "env -Clib bash -c 'soldr build'",
+            "env -C lib env -C tools bash run.sh",
+        ):
+            with self.subTest(cmd=cmd):
+                self.workflow(cmd)
+                self.assertEqual(["lib/.cargo/config.toml"], [f.path for f in check_gen_012(self.root)])
+        self.assertEqual(["lib/tools/run.sh"], [f.path for f in check_gen_048(self.root)])
+
+    def test_iterable_writes(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+os.environ.setdefault("RUSTFLAGS", "")
+os.environ["RUSTFLAGS"] += " -Zthreads=1"
+os.environ.update([("SOLDR_CACHE_ENABLED", "0")])
+child = os.environ.copy()
+child.update((("ZCCACHE_FRONTEND_JOBS","1"), ("RUST_TEST_THREADS","1")))
+child.update([["SOLDR_NATIVE_CACHE","0"], ["SOLDR_NATIVE_CACHE","1"]])
+child.update([("SOLDR_CACHE_ENABLED","0")], SOLDR_CACHE_ENABLED="1")
+child["CARGO_ENCODED_RUSTFLAGS"] += "\\x1f--jobs-frontend=1"
+other.update([("SOLDR_CACHE_ENABLED","0")])
+other["RUSTFLAGS"] += " -Zthreads=1"
+subprocess.run(["soldr","cargo","build"], env=child)
+""",
+        )
+        self.assertEqual([3, 6, 9], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([4], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([6], [f.line for f in check_rust_017(self.root)])
+
+    def test_launcher_split_string(self) -> None:
+        self.workflow("""env -S 'soldr --no-cache cargo build -j1'
+          env --split-string='SOLDR_CACHE_ENABLED=0 soldr cargo test -- --test-threads=1'
+          env -S 'soldr cargo run -- other --no-cache -j1'
+          env --help SOLDR_CACHE_ENABLED=0 soldr --no-cache build -j1""")
+        self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 6], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual([5], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_launcher_overrides(self) -> None:
+        self.workflow("""SOLDR_CACHE_ENABLED=0 env -u SOLDR_CACHE_ENABLED soldr build
+          env CARGO_BUILD_JOBS=1 env --unset=CARGO_BUILD_JOBS soldr build
+          SOLDR_CACHE_ENABLED=0 env -i soldr build
+          SOLDR_CACHE_ENABLED=0 exec -c soldr build
+          env SOLDR_CACHE_ENABLED=0 SOLDR_CACHE_ENABLED=1 soldr build
+          env RUST_TEST_THREADS=1 env --ignore-environment soldr test""")
+        self.assertFalse(check_gen_048(self.root))
+        self.assertFalse(check_cache_010(self.ci, self.root))
+        self.assertFalse(check_gen_012(self.root))
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_launcher_output(self) -> None:
+        self.workflow(r"""command printf '%s\n' SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV"
+          command printf '%s\n' SOLDR_CACHE_ENABLED=0""")
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+
+    def test_launcher_shell_directory(self) -> None:
+        self.write("lib/nested/tools/run.sh", "soldr build -j1")
+        self.write("tools/run.sh", "soldr --no-cache build")
+        self.workflow("env -C lib sh -c 'cd nested && bash tools/run.sh'; bash tools/run.sh")
+        self.assertEqual(["lib/nested/tools/run.sh"], [f.path for f in check_gen_012(self.root)])
+        self.assertEqual(["tools/run.sh"], [f.path for f in check_gen_048(self.root)])

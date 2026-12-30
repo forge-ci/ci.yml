@@ -24,8 +24,6 @@ _CACHE_CONTROLS = frozenset({"SOLDR_CACHE_ENABLED", "SOLDR_NATIVE_CACHE", "SOLDR
 
 def _bypass(tokens: tuple[str, ...]) -> bool:
     # A flag after the argument separator belongs to the child program.
-    if _FLAG not in tokens:
-        return False
     tokens = unwrap_command(tokens)
     if _FLAG not in tokens:
         return False
