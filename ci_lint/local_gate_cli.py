@@ -789,6 +789,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.rules.release_sdist_gate import check_rel_011  # noqa: PLC0415
     from ci_lint.rules.script_tests import check_gate_018  # noqa: PLC0415
     from ci_lint.rules.setup_soldr_pins import check_rust_045  # noqa: PLC0415
+    from ci_lint.rules.soldr_cache import check_gen_048  # noqa: PLC0415
     from ci_lint.rules.swatinem_ban import check_cache_025  # noqa: PLC0415
     from ci_lint.rules.tools import CI_SCRIPT_RE  # noqa: PLC0415
     from ci_lint.rules.version_published import check_rel_014  # noqa: PLC0415
@@ -808,7 +809,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = (
             findings + check_gate_static(config, repo) + check_no_bare_rust(repo, config.run) + check_gate_012(repo)
         )
-        findings = findings + check_gen_039(repo) + check_gen_047(repo)
+        findings = findings + check_gen_039(repo) + check_gen_047(repo) + check_gen_048(repo)
         # check_gate_static already checks declared trust. Standalone
         # ci-attestations.yml can also declare skippable jobs.
         if config.trust is None:

@@ -50,6 +50,10 @@ Reserve product builds for scheduled nightly and release validation. PRs, merge 
 - Exercise linking, packaging, native behavior and runtime integration on nightly builds and again on the exact release candidate. Require the release matrix before publication. A passing lint receipt cannot authorize publication by itself.
 - Report definite violations as errors. Review dynamic planner outputs against actual job graphs and cover them with routing tests. Track each gap under [the fleet rollout](https://github.com/forge-ci/ci.yml/issues/799). Verify PR, merge group, push, nightly and release outcomes before marking a repository migrated.
 
+## Managed Soldr cache (GEN-048)
+
+**Enforced by ci-lint (static precheck).** Preserve the managed cache for every Soldr command in CI, including PRs, merge groups, reusable workflows, scheduled jobs and releases. Remove Soldr `--no-cache` and typed Soldr requests with `no_cache=True`, and explicit `SOLDR_CACHE_ENABLED=0` settings. The checker scans workflow commands, composite actions, CI scripts and literal script calls even without `ci.toml`. Flags belonging to other tools or arguments after a child-process separator are outside this rule. Dynamically constructed executable names and arguments may require review. See [forge-ci/soldr#5675](https://github.com/forge-ci/soldr/issues/5675).
+
 ### Full-matrix label budget (GEN-031, [forge-ci/ci.yml#364](https://github.com/forge-ci/ci.yml/issues/364))
 
 GEN-047 supersedes earlier guidance to add native product builds with a PR label. A label can select extra lint coverage within the quick gate. Keep that selection narrowly scoped and single-use. Changes to platform implementations still require native coverage in the nightly and release matrices.
