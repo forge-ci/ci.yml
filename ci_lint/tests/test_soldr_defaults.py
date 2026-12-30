@@ -948,3 +948,23 @@ os.environ.update({"ZCCACHE_FRONTEND_JOBS":"1"}, ZCCACHE_FRONTEND_JOBS="adaptive
           echo 'RUSTFLAGS+=-Zthreads=1'
           soldr cargo check""")
         self.assertEqual([5, 6, 7, 8, 9], [f.line for f in check_gen_012(self.root)])
+
+    def test_unpacked_environment_copy(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+for_build = {**os.environ}
+for_build["SOLDR_CACHE_ENABLED"] = "0"
+subprocess.run(["soldr", "build"], env=for_build)
+for_test = dict(**os.environ)
+for_test.update(SOLDR_NATIVE_CACHE="0")
+subprocess.run(["soldr", "test"], env=for_test)
+unrelated = {**settings}
+unrelated["SOLDR_CACHE_ENABLED"] = "0"
+other = dict(**settings)
+other.update(SOLDR_NATIVE_CACHE="0")
+""",
+        )
+        self.assertEqual([3, 6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3, 6], sorted(f.line for f in check_cache_010(self.ci, self.root)))

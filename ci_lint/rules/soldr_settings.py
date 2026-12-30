@@ -447,14 +447,25 @@ def _mapping_entries(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
                 yield Setting(src.path, key.lineno, _python_value(key), _python_value(value))
 
 
+def _mapping_sources(node: ast.expr) -> Iterator[ast.expr]:
+    """Only unpacked values and positional dict arguments supply mapping keys."""
+    if isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values):
+            if key is None:
+                yield value
+    elif isinstance(node, ast.Call) and call_name(node.func) == _DICT:
+        yield from node.args
+        yield from (kw.value for kw in node.keywords if kw.arg is None)
+
+
 def _environment_source(node: ast.expr, copies: set[str]) -> bool:
     if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
         return _environment_source(node.left, copies) or _environment_source(node.right, copies)
-    if isinstance(node, ast.Call):
-        if isinstance(node.func, ast.Attribute) and node.func.attr == _COPY:
-            return _environment_source(node.func.value, copies)
-        return call_name(node.func) == _DICT and any(_environment_source(arg, copies) for arg in node.args)
-    return isinstance(node, (ast.Name, ast.Attribute)) and _environment(node, copies)
+    if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == _COPY:
+        return _environment_source(node.func.value, copies)
+    if isinstance(node, (ast.Name, ast.Attribute)):
+        return _environment(node, copies)
+    return any(_environment_source(arg, copies) for arg in _mapping_sources(node))
 
 
 def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign, copies: set[str]) -> Iterator[Setting]:
