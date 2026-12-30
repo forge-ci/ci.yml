@@ -1,6 +1,6 @@
 # General code repository CI policy
 
-This policy applies to active code repositories under `zackees`, `FastLED`, and `TechWatchProject`. Some rules below are already enforced, mechanically, by [`ci_lint`](../ci_lint/) (this repository) against a repository that adopts `ci.toml` schema 3 -- see [docs/ci-toml.md](ci-toml.md) for the full field-by-field reference and rule catalog, and the "Status" column in [Rule and exception decisions](#rule-and-exception-decisions) below for which rules that is, per rule ID. Rules marked **candidate** describe the intended fleet contract but have no checker implementation yet; do not treat a candidate rule as already enforced anywhere.
+This policy applies to active code repositories under `forge-ci`, `zackees`, `FastLED`, and `TechWatchProject`. Some rules below are already enforced, mechanically, by [`ci_lint`](../ci_lint/) (this repository) against a repository that adopts `ci.toml` schema 3 -- see [docs/ci-toml.md](ci-toml.md) for the full field-by-field reference and rule catalog, and the "Status" column in [Rule and exception decisions](#rule-and-exception-decisions) below for which rules that is, per rule ID. Rules marked **candidate** describe the intended fleet contract but have no checker implementation yet; do not treat a candidate rule as already enforced anywhere.
 
 The reference implementation of this policy is [`zackees/template-python-rust-cmd`](https://github.com/zackees/template-python-rust-cmd), built and measured round by round in [issue #6](https://github.com/zackees/ci.yml/issues/6). Its `ci.toml` is reproduced verbatim (apart from repo-specific values) as [`examples/rust-pypi-app/ci.toml`](../examples/rust-pypi-app/ci.toml).
 
@@ -17,7 +17,7 @@ Apply this decision alongside GEN-039 and GATE-008. [Issue #797](https://github.
 ## Required quick PR gate
 
 - Use `.github/workflows/ci.yml` as the discoverable entry point for ordinary `pull_request` validation. It may call reusable workflows or repository scripts. Migration of an existing workflow name is a tracked change, not grounds to claim its checks are absent before inspecting them.
-- Keep required jobs in this quick gate on Linux. Put necessary Windows/macOS builds, device tests, full package matrices, and long integration or end-to-end suites in separate workflows. A separate workflow may still run on PRs when its coverage is required; record whether it is a required merge check and include it in PR timing.
+- Run quick policy, proof verification and tests that require no product build on Linux. See [GEN-047](#product-builds-and-compile-proof-gen-047) for product validation.
 - Declare the repository's profile and required check names in the future central fleet inventory. Profiles describe the tests that must run; the existence of `ci.yml` alone does not satisfy coverage.
 - Keep check names stable so required-check settings and timing comparisons remain meaningful. A skipped or removed required check needs explicit review.
 - Reusable workflows are encouraged where they reduce duplication. Inspect both the caller and called workflow before deciding what a job actually runs.
@@ -40,51 +40,19 @@ Apply this decision alongside GEN-039 and GATE-008. [Issue #797](https://github.
 
 **Decision:** tags are PR-title markers combined by pure set algebra: `selection = (flow base ∪ tag adds) − tag removes`. Tags have no precedence, and every platform/suite/group a repository declares automatically derives its own tag (`ci-<platform-id>`, `ci-<group>`, `ci-test-<suite>`, `no-test-<suite>`), so a tag can never drift from what it's supposed to select. A tag with a `remove` clause always makes the run `mergeable = false` -- a repository cannot silently drop required coverage by tagging it away. `CI OK` is the single required check: it aggregates every job the plan actually selected (`required_jobs`), and a `skipped` job that isn't a live-verified reuse of an already-green run counts as a failure (`TEST-001`), never a silent pass. Proven in zackees/ci.yml#15/#21 (the planner's platform-lane matrix outputs, title-edit reuse, and gate reuse verification) and zackees/template-python-rust-cmd#19 (tag-selected platform lanes cross-built on Linux and executed natively, `[ci-full]` green across 5 platforms + integration).
 
-## Selecting full PR coverage
+## Product builds and compile proof (GEN-047)
 
-Use `ci-full` (or an equivalent full-matrix marker) for changes to platform
-implementation code, not for business logic that calls platform code. Inspect
-the changed implementation: native API/FFI handling, OS-specific branches,
-platform adapters/selectors, and platform-specific runtime contracts qualify.
-An unchanged platform call, a shared orchestration refactor, or moving existing
-OS-specific code unchanged into a helper does not qualify. A filename such as
-`session.rs`, a PTY-related feature, or a local validation gap is not evidence
-of a platform implementation change.
+Reserve product builds for scheduled nightly and release validation. PRs, merge groups and ordinary branch pushes must never build the product for Linux, macOS or Windows. This applies to forks, labels, path filters and reusable workflows. A platform change affects which checks lint must cover. It cannot turn on a product build.
 
-Before adding the label, name the changed platform implementation and the
-native behavior the extra lanes validate in the PR description. Use the
-smallest existing tier covering the affected platforms; reserve the full
-matrix for platform changes needing that coverage. Routine business logic
-keeps the required quick lint, cross-target checks and representative tests.
-Release/candidate validation still runs its complete required matrix.
-Apply this decision at every agent entry point: repository instructions,
-platform skills, planning/review/integration/landing procedures and local
-validation playbooks. A tool listing available targets is an inventory, not
-an instruction to check every target. Additional per-target checks exercise
-only the changed platform implementations; scope commands to their platform
-crates where the repository provides that boundary. Do not add a second
-cross-target loop when the routine gate already supplies those checks.
-Preserving remote CI means keeping required checks, not adding optional
-native/full labels to business-logic PRs.
-
-This is a selection policy for agents and reviewers; ci-lint does not infer
-semantic changes from a diff or automatically enforce this distinction.
+- Inspect the commands a job actually reaches. Move source-built application drivers, test binary builds, cross-compilation, linking, packaging and smoke jobs that build the product to nightly or release runs. Use an installed lint driver. Keep policy checks, receipt verification, compile-bearing lint and tests that do not require product builds in the quick gate.
+- In Rust repositories, configure cross-target Clippy and Dylint through [`soldr lint`](policy-rust.md#rules-for-every-rust-repository). For other languages use the equivalent declared compile checks. Validate receipt trust, freshness, source, input digests, policy, tool versions and target coverage for the change under review. A stale head receipt cannot authorize a changed merge group.
+- Accept complete verified proof once and skip duplicate hosted lint and runner selection. If proof is missing or incomplete, run the required lint in an appropriate trust context. Fail the required summary when validation fails or a required check disappears. An intentionally skipped product build is never proof.
+- Exercise linking, packaging, native behavior and runtime integration on nightly builds and again on the exact release candidate. Require the release matrix before publication. A passing lint receipt cannot authorize publication by itself.
+- Report definite violations as errors. Review dynamic planner outputs against actual job graphs and cover them with routing tests. Track each gap under [the fleet rollout](https://github.com/forge-ci/ci.yml/issues/799). Verify PR, merge group, push, nightly and release outcomes before marking a repository migrated.
 
 ### Full-matrix label budget (GEN-031, [forge-ci/ci.yml#364](https://github.com/forge-ci/ci.yml/issues/364))
 
-**Evidence.** On FastLED/FastLED, 2026-10-05..07, one agent session applied `ci-full` (90 workflows, about 121 checks per head SHA) to almost every PR. 95 of FastLED's 97 label-gated workflows also trigger on `synchronize`, so the sticky label re-ran the full matrix on every push. The agent also toggled the label to re-trigger it. The result was at least 6,678 runs and 443 runner-hours on 11 PRs in about 30 hours, and 1,820 of those runs were cancelled. FastLED's own instructions already said full coverage is for platform-sensitive merges. A rule written only in docs did not stop it.
-
-**Decision (`GEN-031`).** These clauses are policy:
-
-1. **The selection rule above still decides.** Apply `ci-full` only to a platform-implementation change, and name that change in the PR description. Never apply it to a workflow-only, docs-only, tooling-only or business-logic diff.
-2. **One application, one run.** A full-matrix label is consumed by the run it triggers. The repository removes the label when that run starts, or its label-gated workflows trigger on `labeled` only, never on `synchronize`. A later push runs the routine PR gate, not the full matrix.
-3. **At most one full-matrix run per PR head SHA, and at most two per PR** without the maintainer asking for more in the PR. Agents never remove and re-add the label to re-trigger a run. If a run must be repeated for a flake, re-run the failed jobs of the existing run (`gh run rerun --failed`) — except on slow workflows or `actions/pool-select` lease workflows, where `GEN-041` applies (rerunning failed jobs reuses an expired Signal lease instead of acquiring a fresh one).
-4. **A superseded matrix is cancelled.** Every label-gated workflow has a `concurrency` group keyed on the PR ref with `cancel-in-progress` for pull requests, so a re-add or a push never stacks a second matrix.
-5. **Watchers never cancel a newer matrix.** An agent's merge watcher only cancels runs it started for the current head SHA. Cancelled runs from an earlier SHA are not failures.
-6. **Prefer full validation at release time.** Run the full matrix once on the exact release or merge SHA, where it is already the release evidence step, rather than on every PR. Routine PR CI plus targeted local evidence (named tests, named board compiles, hardware runs) is the norm.
-7. **Agent entry points carry these rules.** Repository `CLAUDE.md`/`AGENTS.md` files, PR and landing skills, and merge watchers state clauses 1 to 5. A labelling tool should refuse a full-matrix label without a stated platform reason.
-
-**Enforcement.** ci-lint checks clauses 2 and 4 statically (`ci_lint.rules.full_label`, precheck). It finds a workflow whose `pull_request` trigger lists `labeled` and that gates on a `ci-full*`/`full-ci` label. It reports a violation when that workflow has no cancelling `concurrency` group. It also reports one violation per label when such workflows also run on `synchronize` and no workflow removes the label (`--remove-label`, a remove-labels action, `removeLabel`, or a `labels/<label>` REST call). Measured against FastLED/FastLED at HEAD (2026-10-25): all 97 label-gated workflows cancel in progress, so clause 4 holds, and clause 2 fires once for `ci-full` across 95 workflows. Clauses 1, 3, 5, 6 and 7 are agent and tooling behaviour that a static scan cannot see. Reviewers and agent skills apply them.
+GEN-047 supersedes earlier guidance to add native product builds with a PR label. A label can select extra lint coverage within the quick gate. Keep that selection narrowly scoped and single-use. Changes to platform implementations still require native coverage in the nightly and release matrices.
 
 ### Front-loading build-system changes (GEN-027)
 

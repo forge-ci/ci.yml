@@ -52,9 +52,7 @@ Apply [policy enforcement and attestation](docs/policy-general.md#policy-enforce
 
 ## Working rules
 
-- Select additional native PR coverage and `ci-full` only for changes to platform implementations (native API/FFI, OS branches, adapters/selectors or native runtime contracts), never merely for callers, shared business logic, helper extraction or unchanged moved OS code. Apply this to repository skills and agent planning/review/integration/landing rules; target inventories do not select coverage. Preserve routine required checks and full release validation. See docs/policy-general.md's "Selecting full PR coverage".
-
-- A full-matrix label (`ci-full`) is consumed by the one run it triggers (GEN-031, forge-ci/ci.yml#364: >= 443 runner-hours burned on FastLED in ~30 h). At most one full-matrix run per head SHA and two per PR unless the maintainer asks; never remove and re-add the label to re-trigger (re-run failed jobs instead); a merge watcher cancels only runs it started for the current head SHA. See docs/policy-general.md's "Full-matrix label budget".
+- Follow [GEN-047](docs/policy-general.md#product-builds-and-compile-proof-gen-047). PRs and merge groups never build products on any platform. Labels may select extra lint checks. Rust compile proof comes from cross-platform Clippy and Dylint through `soldr lint`. Preserve native product coverage on nightly and release runs.
 
 - Preserve required lint, test, platform, and artifact coverage when proposing a faster workflow. Confirm coverage from commands and runs, not from a runner label.
 - **Typed records (PY-001/002).** Use frozen dataclasses for benchmark and checker inputs/results, never positional tuples or dict records. Homogeneous sequences, scalar maps and dataclass indexes are fine. No nested or untyped maps (`Any`, `object`). Use concrete types at JSON/YAML/TOML/Protobuf boundaries; validate into records. Lower `ci_lint/tests/typed_records_baseline.json` when fixing legacy sites.
