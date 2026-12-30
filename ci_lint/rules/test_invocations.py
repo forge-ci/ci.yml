@@ -177,12 +177,12 @@ def is_cargo_token(token: str) -> bool:
     return base in ("cargo", "cargo.exe") or _CARGO_VAR_RE.match(token) is not None
 
 
-def find_test_invocation(tokens: tuple[str, ...]) -> TestCommand | None:
+def find_test_invocation(tokens: tuple[str, ...], *, executable_only: bool = False) -> TestCommand | None:
     """`("nextest", args)` / `("cargo-test", args)` or `None`. Accepts any
     wrapper prefix (`soldr cargo ...`, `rustup run <tc> cargo ...`,
     `"$CARGO_BIN" test`) and a `+toolchain` override."""
 
-    for i, tok in enumerate(tokens):
+    for i, tok in enumerate(tokens[:1] if executable_only else tokens):
         if tok.rsplit("/", 1)[-1] == "cargo-nextest":
             j = i + 1
             if j < len(tokens) and tokens[j] == "nextest":

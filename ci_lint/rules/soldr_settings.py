@@ -21,12 +21,14 @@ from ci_lint.rules.command_scan import (
     excluded_dir,
     inline_shell,
     parse_python,
+    parse_toml_statements,
     resolve_program,
     scan_repo,
     shell_lines,
     yaml_command_lines,
 )
 from ci_lint.rules.test_invocations import split_with_assignments
+from ci_lint.toml_cursor import Cursor
 
 
 class SourceKind(Enum):
@@ -38,6 +40,7 @@ class SourceKind(Enum):
 
 
 _ENV_OUTPUT = frozenset({"echo", "printf", "Write-Output"})
+_DICT = "dict"
 _ENV_KEY = "env"
 _ENV_METHODS = frozenset({"update", "setdefault"})
 _INTERPRETERS = frozenset({"sh", "bash", "pwsh", "powershell", "python", "python3", "source", "."})
@@ -107,8 +110,7 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
         yield Command(tuple(tokens), src.path, node.lineno, "")
 
 
-_CONFIGS = (".cargo/config", ".cargo/config.toml", ".soldr/config.toml")
-_CONFIG_KEY = re.compile(r"""^['"]?([\w.-]+)['"]?\s*=\s*(.+)""")
+_CONFIGS = (".cargo/config", ".cargo/config.toml", ".soldr/config.toml", ".config/nextest.toml")
 _CONFIG_NAMES = {
     "build.jobs": "CARGO_BUILD_JOBS",
     "build.rustflags": "RUSTFLAGS",
@@ -117,19 +119,24 @@ _CONFIG_NAMES = {
 }
 
 
+def _config_entries(path: str, line: int, cursor: Cursor) -> Iterator[Setting]:
+    for field, value in cursor.table.items():
+        key = cursor.key_path(field)
+        if isinstance(value, dict):
+            yield from _config_entries(path, line, Cursor(value, key, []))
+            continue
+        name = _CONFIG_NAMES.get(key, key.removeprefix("env.").removesuffix(".value"))
+        if path.endswith("/nextest.toml") and re.fullmatch(r"profile\.[^.]+\.test-threads", key):
+            name = "NEXTEST_TEST_THREADS"
+        if key.startswith("target.") and key.endswith(".rustflags"):
+            name = "RUSTFLAGS"
+        text = " ".join(map(str, value)) if isinstance(value, list) else str(value)
+        yield Setting(path, line, name, text)
+
+
 def _config_settings(src: SourceFile) -> Iterator[Setting]:
-    section = ""
-    for n, raw in enumerate(src.text.splitlines(), 1):
-        line = raw.partition("#")[0].strip()
-        if line.startswith("["):
-            section = line.strip("[]") + "."
-        elif match := _CONFIG_KEY.match(line):
-            key = section + match[1]
-            name = _CONFIG_NAMES.get(key, key.removeprefix("env."))
-            if key.startswith("target.") and key.endswith(".rustflags"):
-                name = "RUSTFLAGS"
-            value = match[2].strip("[]").replace(",", " ").replace('"', "").replace("'", "")
-            yield Setting(src.path, n, name, value)
+    for stmt in parse_toml_statements(src.text):
+        yield from _config_entries(src.path, stmt.line, stmt.cursor)
 
 
 def extra_scripts(root: Path, scan: Scan) -> list[SourceFile]:
@@ -164,6 +171,7 @@ _MAPPING = re.compile(
     r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
 )
 _ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)=(.*)")
+_UNSET_FLAGS = frozenset({"-u", "--unset"})
 _PREFIX = frozenset({"if", "then", "else", "env", "export", "set", "local", "declare", "readonly", "exec", "do"})
 
 
@@ -182,19 +190,57 @@ class ConsumerScan(Scan):
 
 
 _SHELL_SOURCES = frozenset({SourceKind.YAML, SourceKind.SHELL})
-_ARRAY = re.compile(r"^\s*(?:declare\s+-a\s+)?\w+=\((.*)\)\s*(?:#.*)?$")
+_ARRAY = re.compile(r"^\s*(?:declare\s+-a\s+)?\w+=\((.*)$")
 
 
-def _array_commands(src: SourceFile) -> Iterator[Command]:
+@dataclass(frozen=True)
+class _ArrayCommand:
+    command: Command
+    end: int
+
+
+_SHELL_PART = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?:^|\s)#.*|[()]""")
+
+
+def _array_tokens(path: str, start: int, end: int, raw: str) -> Iterator[_ArrayCommand]:
+    for tokens in split_with_assignments(raw):
+        yield _ArrayCommand(Command(tokens, path, start, raw), end)
+
+
+def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
     """A Bash argv array stores the executable inside the assignment prefix."""
     kind = SourceKind(src.kind)
     if kind not in _SHELL_SOURCES or "=(" not in src.text:
         return
     lines = yaml_command_lines(src.text) if kind is SourceKind.YAML else shell_lines(src.text)
+    depth = 1
+    start = 0
+    words: list[str] = []
     for line in lines:
-        if match := _ARRAY.fullmatch(line.text):
-            for tokens in split_with_assignments(match[1]):
-                yield Command(tokens, src.path, line.line, line.text)
+        body = line.text
+        if not start:
+            match = _ARRAY.fullmatch(body)
+            if not match:
+                continue
+            start = line.line
+            body = match[1]
+        for part in _SHELL_PART.finditer(body):
+            token = part[0]
+            if token.lstrip().startswith("#"):
+                body = body[: part.start()]
+                break
+            depth += int(token == "(") - int(token == ")")
+            if not depth:
+                # A semicolon or logical operator can start a new command on this line.
+                yield from _array_tokens(src.path, line.line, line.line, body[part.end() :])
+                body = body[: part.start()]
+                break
+        words.append(body)
+        if not depth:
+            depth = 1
+            yield from _array_tokens(src.path, start, line.line, " ".join(words))
+            words.clear()
+            start = 0
 
 
 def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
@@ -210,8 +256,12 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
         if (root / path).is_file() and not (root / path).is_symlink():
             extra.append(SourceFile(path, "toml", read_source_text(root / path) or ""))
     sources = (*base.sources, *extra)
+    arrays = [item for src in sources for item in _array_commands(src)]
+    # Array elements are data, not standalone shell invocations.
+    covered = {(a.command.path, n) for a in arrays for n in range(a.command.line, a.end + 1)}
+    commands = [cmd for cmd in commands if (cmd.path, cmd.line) not in covered]
+    commands.extend(a.command for a in arrays)
     for src in sources:
-        commands.extend(_array_commands(src))
         if SourceKind(src.kind) is SourceKind.PYTHON and "-" in src.text:
             commands.extend(_soldr_argv(src))
     expanded = Scan(sources, tuple(_normalize(cmd) for cmd in commands))
@@ -233,7 +283,11 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
         if "GITHUB_ENV" not in cmd.raw or not (">" in cmd.raw or "Out-File" in cmd.raw):
             return
         words = words[1:]
-    for word in words:
+    args = iter(words)
+    for word in args:
+        if word in _UNSET_FLAGS:
+            next(args, None)
+            continue
         if word in _PREFIX or word.startswith("-"):
             continue
         match = _ASSIGN.fullmatch(word)
@@ -253,7 +307,9 @@ def _environment(node: ast.expr) -> bool:
 
 
 def _dict_settings(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
-    if isinstance(node, ast.Dict):
+    if isinstance(node, ast.Call) and call_name(node.func) == _DICT:
+        yield from _method_settings(src, node)
+    elif isinstance(node, ast.Dict):
         for key, value in zip(node.keys, node.values):
             if isinstance(key, ast.Constant):
                 yield Setting(src.path, key.lineno, str(key.value), _python_value(value))

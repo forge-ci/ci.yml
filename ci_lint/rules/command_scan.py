@@ -19,7 +19,7 @@ from pathlib import Path
 
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.test_invocations import is_cargo_token, split_commands, split_with_assignments
-from ci_lint.toml_cursor import TomlValue
+from ci_lint.toml_cursor import Cursor, TomlValue
 
 DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
 SPLAT = "<*>"  # a `*args` element: any number of unknown arguments
@@ -325,29 +325,59 @@ def _toml_values(value: TomlValue, key: str) -> list[list[str] | str]:
     return []
 
 
-def _locate(lines: list[str], needle: str) -> SourceLine:
-    for number, line in enumerate(lines, 1):
-        if needle and needle in line:
-            return SourceLine(line, number)
-    return SourceLine("", 1)
+@dataclass(frozen=True)
+class TomlStatement:
+    line: int
+    text: str
+    cursor: Cursor
+
+
+def parse_toml_statements(text: str) -> list[TomlStatement]:
+    """Decode each assignment with its table and first physical line.
+
+    Validate the full document first so incomplete values are distinguishable
+    from invalid files. Repeated array tables get independent source locations.
+    """
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return []
+    statements: list[TomlStatement] = []
+    header = ""
+    pending = ""
+    start = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if not pending:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if line.lstrip().startswith("["):
+                header = line + "\n"
+                continue
+            start = n
+        pending += line + "\n"
+        try:
+            value = tomllib.loads(header + pending)
+        except tomllib.TOMLDecodeError:
+            continue
+        statements.append(TomlStatement(start, pending, Cursor(value, "", [])))
+        pending = ""
+    return statements
 
 
 def _toml_commands(source: SourceFile) -> list[Command]:
-    try:
-        doc = tomllib.loads(source.text)
-    except tomllib.TOMLDecodeError:
-        return []
-    lines = source.text.splitlines()
     out: list[Command] = []
-    for value in _toml_values(doc, ""):
-        if isinstance(value, list):
-            where = _locate(lines, f'"{value[0]}"')
-            out.append(Command(tuple(value), source.path, where.line, where.text))
-            continue
-        for text in value.splitlines():
-            where = _locate(lines, text.strip())
-            for tokens in split_commands(text):
-                out.append(Command(tuple(tokens), source.path, where.line, where.text or text))
+    for stmt in parse_toml_statements(source.text):
+        lines = stmt.text.splitlines()
+        for value in _toml_values(stmt.cursor.table, ""):
+            if isinstance(value, list):
+                out.append(Command(tuple(value), source.path, stmt.line, lines[0]))
+                continue
+            offset = 0
+            for text in value.splitlines():
+                index = next((i for i in range(offset, len(lines)) if text.strip() in lines[i]), 0)
+                offset = index + 1
+                for tokens in split_commands(text):
+                    out.append(Command(tuple(tokens), source.path, stmt.line + index, lines[index]))
     return out
 
 

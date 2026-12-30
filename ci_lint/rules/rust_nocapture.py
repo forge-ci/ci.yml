@@ -33,7 +33,11 @@ import ast
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
+from ci_lint.rules.command_scan import resolve_program
+from ci_lint.rules.soldr_settings import ConsumerScan, SourceKind, consumer_scan
 from ci_lint.rules.test_invocations import (
+    CommandSite,
+    TestInvocation,
     allowed,
     find_test_invocation,
     iter_test_invocations,
@@ -130,9 +134,56 @@ def _calls_cargo_test_helper(script: Path) -> bool:
     return False
 
 
-def check_rust_017(repo_root: Path) -> list[Finding]:  # noqa: C901
-    findings: list[Finding] = []
-    for inv in iter_test_invocations(repo_root):
+_THREAD_ENV = frozenset({"RUST_TEST_THREADS", "NEXTEST_TEST_THREADS", "SOLDR_NEXTEST_MAX_THREADS"})
+_ONE = "1"
+_TEST_ALIASES = frozenset({"test", "nextest"})
+_TEST_PROGRAMS = frozenset({"cargo", "cargo-nextest"})
+_SCRIPT_KINDS = frozenset({SourceKind.SHELL, SourceKind.TOML, SourceKind.DOCKER})
+
+
+def _script_invocations(scan: ConsumerScan) -> list[TestInvocation]:
+    """Supplement the parsed workflow and delegated Python sites with command scripts."""
+    scripts = {src.path for src in scan.sources if SourceKind(src.kind) in _SCRIPT_KINDS}
+    out: list[TestInvocation] = []
+    for cmd in scan.commands:
+        if cmd.path not in scripts:
+            continue
+        program = resolve_program(cmd.tokens)
+        if program.via_soldr and program.name in _TEST_ALIASES:
+            tokens = ("cargo", program.name, *program.args)
+        elif program.name in _TEST_PROGRAMS:
+            tokens = (program.name, *program.args)
+        else:
+            continue
+        # Only the executable may identify the test runner, never a child's argv.
+        found = find_test_invocation(tokens, executable_only=True)
+        if found:
+            site = CommandSite(cmd.tokens, cmd.path, cmd.line, f"line {cmd.line}", cmd.raw)
+            out.append(TestInvocation(found.kind, found.args, site))
+    return out
+
+
+def _serial_defaults(scan: ConsumerScan) -> list[Finding]:
+    lines = {src.path: src.text.splitlines() for src in scan.sources}
+    return [
+        Finding(
+            rule=RULE,
+            path=entry.path,
+            line=entry.line,
+            message=f"{entry.name}=1 forces serial test execution",
+            fix=_FIX,
+        )
+        for entry in scan.writes
+        if entry.name in _THREAD_ENV
+        and entry.value.strip() == _ONE
+        and not allowed(lines[entry.path][entry.line - 1], RULE)
+    ]
+
+
+def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Finding]:  # noqa: C901
+    scan = scan or consumer_scan(repo_root)
+    findings = _serial_defaults(scan)
+    for inv in iter_test_invocations(repo_root) + _script_invocations(scan):
         flag = _serializing_flag(inv.args)
         if flag is None or allowed(inv.site.raw, RULE):
             continue
