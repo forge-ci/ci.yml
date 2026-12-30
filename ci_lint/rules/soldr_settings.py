@@ -25,9 +25,11 @@ from ci_lint.rules.command_scan import (
     launch,
     parse_python,
     parse_toml_statements,
+    python_directories,
     resolve_program,
     scan_repo,
     shell_lines,
+    subprocess_calls,
     unwrap_command,
     yaml_command_lines,
 )
@@ -95,6 +97,7 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
         return
     aliases = _aliases(tree)
     compared = compared_literals(tree)
+    directories = python_directories(tree)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
@@ -112,7 +115,7 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
                 tokens.extend(element_token(v) for v in ast.walk(arg) if isinstance(v, ast.Constant))
             else:
                 tokens.append(element_token(arg))
-        yield Command(tuple(tokens), src.path, node.lineno, "")
+        yield Command(tuple(tokens), src.path, node.lineno, "", directories.get(node, "."))
 
 
 _CONFIGS = (".cargo/config", ".cargo/config.toml", ".soldr/config.toml", ".config/nextest.toml")
@@ -471,13 +474,13 @@ def _environment_source(node: ast.expr, copies: set[str]) -> bool:
 
 
 def _assignment_settings(
-    src: SourceFile, node: ast.Assign | ast.AnnAssign | ast.AugAssign, copies: set[str]
+    src: SourceFile, node: ast.Assign | ast.AnnAssign | ast.AugAssign, copies: set[str], bindings: set[ast.Name]
 ) -> Iterator[Setting]:
     if node.value is None:
         return
     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
         if isinstance(target, ast.Name):
-            if _environment_source(node.value, copies):
+            if target in bindings or _environment_source(node.value, copies):
                 copies.add(target.id)
             else:
                 copies.discard(target.id)
@@ -515,21 +518,52 @@ def _writes_env(func: ast.expr, putenv: set[str], copies: set[str]) -> bool:
     return func.attr in _ENV_METHODS and _environment(func.value, copies)
 
 
+_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+
+
+def _environment_bindings(tree: ast.Module) -> set[ast.Name]:
+    """Bind each env=name use to the preceding assignment in this lexical scope."""
+    uses = {
+        kw.value
+        for call in subprocess_calls(tree)
+        for kw in call.keywords
+        if kw.arg == _ENV_KEY and isinstance(kw.value, ast.Name)
+    }
+    result: set[ast.Name] = set()
+
+    def visit(node: ast.AST, bindings: dict[str, ast.Name]) -> None:
+        if isinstance(node, _SCOPES):
+            bindings = {}
+        if isinstance(node, ast.Name):
+            if isinstance(node.ctx, ast.Store):
+                bindings[node.id] = node
+            elif node in uses and node.id in bindings:
+                result.add(bindings[node.id])
+        for child in ast.iter_child_nodes(node):
+            visit(child, bindings)
+
+    if uses:
+        visit(tree, {})
+    return result
+
+
 def _python_settings(src: SourceFile) -> Iterator[Setting]:
     tree = parse_python(src.text)
     if tree is None:
         return
-    yield from _visit_settings(src, tree, _putenv_names(tree), set())
+    yield from _visit_settings(src, tree, _putenv_names(tree), set(), _environment_bindings(tree))
 
 
-def _visit_settings(src: SourceFile, node: ast.AST, putenv: set[str], copies: set[str]) -> Iterator[Setting]:
+def _visit_settings(
+    src: SourceFile, node: ast.AST, putenv: set[str], copies: set[str], bindings: set[ast.Name]
+) -> Iterator[Setting]:
     """Process writes in source order. Keep local bindings within their lexical scope."""
-    if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
+    if isinstance(node, _SCOPES):
         copies = set()
     if isinstance(node, (ast.Assign, ast.AnnAssign)):
-        yield from _assignment_settings(src, node, copies)
+        yield from _assignment_settings(src, node, copies, bindings)
     elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and isinstance(node.target, ast.Subscript):
-        yield from _assignment_settings(src, node, copies)
+        yield from _assignment_settings(src, node, copies, bindings)
     elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr) and _environment(node.target, copies):
         yield from _dict_settings(src, node.value)
     elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
@@ -537,7 +571,7 @@ def _visit_settings(src: SourceFile, node: ast.AST, putenv: set[str], copies: se
     elif isinstance(node, ast.Call) and _writes_env(node.func, putenv, copies):
         yield from {entry.name: entry for entry in _method_settings(src, node)}.values()
     for child in ast.iter_child_nodes(node):
-        yield from _visit_settings(src, child, putenv, copies)
+        yield from _visit_settings(src, child, putenv, copies, bindings)
 
 
 def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:

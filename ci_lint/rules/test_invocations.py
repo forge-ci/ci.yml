@@ -136,9 +136,31 @@ class _CachedShellCommand:
     tokens: tuple[str, ...]
 
 
+# Consume redirections before shlex discards quotes and splits >& at the ampersand.
+# Match escaped characters and quoted words first so their operators stay literal.
+_QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
+_REDIRECTION = re.compile(
+    rf"""(?:{_QUOTED})|(?P<redirect>(?:(?<!\S)\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
+        \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
+    re.VERBOSE,
+)
+_ENV_DESTINATION = "\x00GITHUB_ENV"
+
+
+def _redirect_token(match: re.Match[str]) -> str:
+    if not match["redirect"]:
+        return match[0]
+    if "GITHUB_ENV" in match["target"]:
+        return f" {_ENV_DESTINATION} "
+    return " "
+
+
 @functools.lru_cache(maxsize=4096)
 def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -> tuple[_CachedShellCommand, ...]:
-    lexer = shlex.shlex(normalize_expr(_strip_comment(line)), posix=True, punctuation_chars=";&|")
+    text = normalize_expr(_strip_comment(line))
+    if ">" in text or "<" in text:
+        text = _REDIRECTION.sub(_redirect_token, text)
+    lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
     try:
@@ -151,6 +173,10 @@ def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -
         return ()
     out: list[_CachedShellCommand] = []
     for tokens in commands:
+        if _ENV_DESTINATION in tokens:
+            tokens = [token for token in tokens if token != _ENV_DESTINATION]
+            if keep_assignments:
+                tokens.append(">>$GITHUB_ENV")
         env: dict[str, str] = {}
         i = 0
         while not keep_assignments and i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):
