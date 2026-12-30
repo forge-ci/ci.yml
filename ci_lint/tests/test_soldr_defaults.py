@@ -1578,3 +1578,96 @@ EOF
           soldr check -- --config 'build.rustflags=["-Zthreads=1"]'
           soldr build -- -- --config 'build.rustflags=["-Zthreads=1"]'""")
         self.assertEqual([5, 6, 7], [f.line for f in check_gen_012(self.root)])
+
+    def test_literal_here_strings(self) -> None:
+        self.workflow("""bash <<< 'SOLDR_CACHE_ENABLED=0 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 soldr cargo test'
+          env bash -eu 0<<<"soldr cargo build -j1"
+          cat <<< 'soldr nextest run -j1' | bash
+          bash -n <<< 'soldr build -j1'
+          bash -c cat <<< 'soldr build -j1'
+          bash <<< 'soldr build -j1' </dev/null
+          cat <<< 'soldr build -j1' >backup
+          echo "bash <<< 'soldr build -j1'" """)
+        self.assertEqual([5, 6], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual(2, len(check_rust_017(self.root)))
+
+    def test_tab_heredoc_destinations(self) -> None:
+        self.workflow("bash ci/check.sh")
+        self.write(
+            "ci/check.sh",
+            """cat <<- 'EOF' >backup
+SOLDR_CACHE_ENABLED=0
+CARGO_BUILD_JOBS=1
+RUST_TEST_THREADS=1
+EOF
+cat <<- "EOF" >> "$GITHUB_ENV"
+\tSOLDR_CACHE_ENABLED=0
+\tEOF
+cat <<-EOF|bash
+\tsoldr test -- --test-threads=1
+\tEOF
+""",
+        )
+        self.assertEqual([], check_gen_012(self.root))
+        self.assertEqual([7], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([7], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([10], [f.line for f in check_rust_017(self.root)])
+
+    def test_explicit_cargo_config_files(self) -> None:
+        self.workflow("""soldr cargo build --config ci/build.toml
+          env -C lib soldr build -- --config='ci/extra flags'
+          soldr cargo run -- --config ci/unused.toml
+          other --config ci/unused.toml""")
+        self.write("ci/build.toml", "[build]\njobs = 1\n")
+        self.write("lib/ci/extra flags", '[build]\nrustflags=["-Zthreads=1"]\n')
+        self.write("ci/unused.toml", "[build]\njobs=1")
+        self.assertEqual(
+            [("ci/build.toml", 2), ("lib/ci/extra flags", 2)],
+            sorted((f.path, f.line) for f in check_gen_012(self.root)),
+        )
+
+    def test_config_file_working_directory(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  check:
+    steps:
+      - working-directory: lib
+        run: soldr cargo --config ../ci/custom.toml test
+""",
+        )
+        self.write("ci/custom.toml", '[env]\nSOLDR_CACHE_ENABLED="0"\nRUST_TEST_THREADS="1"\n')
+        self.assertEqual([2], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([2], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([3], [f.line for f in check_rust_017(self.root)])
+
+    def test_config_path_controls(self) -> None:
+        self.workflow("""cd lib && soldr cargo build --config local.toml
+          soldr cargo run -- --config local.toml
+          soldr cargo build --config missing.toml
+          soldr cargo build --config "$CONFIG"
+          unrelated --config local.toml""")
+        self.write("local.toml", "[build]\njobs=1")
+        self.write("lib/local.toml", "[build]\nrustflags=['--cfg','example']")
+        self.assertFalse(check_gen_012(self.root))
+
+    def test_scalar_here_strings(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            r"""jobs:
+  check:
+    steps:
+      - run: bash <<< 'SOLDR_CACHE_ENABLED=0 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 soldr cargo test'
+      - run: "bash <<< 'echo ok'; bash <<< 'export CARGO_BUILD_JOBS=1'"
+      - run: |
+          bash <<< $'echo ok\nexport CARGO_BUILD_JOBS=1'
+          bash -n <<< $'export CARGO_BUILD_JOBS=1'
+          bash <<< 'echo ok' && bash <<< 'soldr build -j2'
+""",
+        )
+        self.assertEqual([4, 5, 7, 9], sorted(f.line for f in check_gen_012(self.root)))
+        self.assertEqual([4], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([4], [f.line for f in check_rust_017(self.root)])

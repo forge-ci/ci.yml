@@ -234,6 +234,7 @@ def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
 
 
 _CD = "cd"
+_CARGO_PROGRAMS = frozenset({"cargo", "build"})
 _CARGO_FILES = ("config", "config.toml")
 _SCRIPT_SUFFIXES = frozenset({"", ".py", ".sh", ".ps1", ".bash"})
 
@@ -242,6 +243,7 @@ _SCRIPT_SUFFIXES = frozenset({"", ".py", ".sh", ".ps1", ".bash"})
 class _Execution:
     path: str
     directory: str = "."
+    configs: tuple[str, ...] = ()
 
 
 def _locations(src: SourceFile, commands: list[Command], initial: str) -> Iterator[_Execution]:
@@ -267,7 +269,16 @@ def _locations(src: SourceFile, commands: list[Command], initial: str) -> Iterat
         elif program.name == _CD and program.args:
             cwd_stack[-1] = posixpath.normpath(posixpath.join(cwd, program.args[-1]))
         elif program.via_soldr or program.name == _CARGO:
-            yield _Execution("", cwd)
+            files = (
+                tuple(
+                    posixpath.normpath(posixpath.join(cwd, value))
+                    for value in _config_arguments(cmd)
+                    if "=" not in value and "$" not in value
+                )
+                if program.name in _CARGO_PROGRAMS
+                else ()
+            )
+            yield _Execution("", cwd, files)
         elif name := _script_name(cmd):
             yield _Execution(posixpath.normpath(posixpath.join(cwd, name.replace("\\", "/"))), cwd)
 
@@ -312,7 +323,7 @@ def _commands(src: SourceFile, original: list[Command], arrays: list[Command]) -
 
 def _config_sources(root: Path, paths: set[str]) -> Iterator[SourceFile]:
     for path in sorted(paths):
-        if not (root / path).is_symlink():
+        if not (root / path).is_symlink() and (root / path).resolve().is_relative_to(root.resolve()):
             yield SourceFile(path, "toml", read_source_text(root / path) or "")
 
 
@@ -348,11 +359,12 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
                 pending.append(target)
             else:
                 configs.update(_cargo_configs(target.directory, paths))
+                configs.update(target.configs)
     expanded = Scan(
         (*sources.values(), *_config_sources(root, configs & paths)),
         tuple(c for group in commands.values() for c in group),
     )
-    return ConsumerScan(expanded.sources, expanded.commands, tuple(settings(expanded)), tuple(arrays))
+    return ConsumerScan(expanded.sources, expanded.commands, tuple(settings(expanded, configs)), tuple(arrays))
 
 
 def _normalize(cmd: Command) -> Command:
@@ -598,7 +610,7 @@ def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
         yield Setting(src.path, node.lineno, _python_value(node.args[0]), _python_value(node.args[1]))
 
 
-def _inline_config(cmd: Command) -> Iterator[Setting]:
+def _config_arguments(cmd: Command) -> Iterator[str]:
     program = resolve_program(cmd.tokens)
     if not program.via_soldr and program.name != _CARGO:
         return
@@ -612,6 +624,11 @@ def _inline_config(cmd: Command) -> Iterator[Setting]:
             value = arg.partition("=")[2]
         else:
             continue
+        yield value
+
+
+def _inline_config(cmd: Command) -> Iterator[Setting]:
+    for value in _config_arguments(cmd):
         for stmt in parse_toml_statements(value):
             yield from _config_entries(cmd.path, cmd.line, stmt.cursor)
 
@@ -629,10 +646,10 @@ def _command_settings(scan: Scan) -> Iterator[Setting]:
             yield from _shell_settings(Command(tokens, cmd.path, cmd.line, cmd.raw))
 
 
-def settings(scan: Scan) -> Iterator[Setting]:
+def settings(scan: Scan, configs: set[str]) -> Iterator[Setting]:
     yield from _command_settings(scan)
     for src in scan.sources:
-        if src.path in _CONFIGS or src.path.endswith(("/.cargo/config", "/.cargo/config.toml")):
+        if src.path in configs:
             yield from _config_settings(src)
         elif SourceKind(src.kind) is SourceKind.PYTHON:
             yield from _python_settings(src)

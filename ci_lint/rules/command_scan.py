@@ -16,6 +16,7 @@ import posixpath
 import re
 import shlex
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
@@ -26,9 +27,10 @@ from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.test_invocations import (
     ENV_DESTINATION,
     OTHER_OUTPUT,
+    Heredoc,
     TestCommand,
     find_test_invocation,
-    heredoc_redirect,
+    heredoc_redirects,
     is_cargo_token,
     split_commands,
     split_with_assignments,
@@ -177,6 +179,32 @@ def _document_destination(producer: str, consumer: str) -> str | None:
     return split_with_assignments(producer + "|" + consumer)[0][-1]
 
 
+_HERE_STRING = "<<<"
+_STRIP_TABS = "<<-"
+
+
+def _document_body(doc: Heredoc, line: SourceLine, source: Iterator[SourceLine]) -> Iterator[SourceLine]:
+    if doc.operator == _HERE_STRING:
+        try:
+            if doc.word.startswith("$'") and doc.word.endswith("'"):
+                value = ast.literal_eval(doc.word[1:])
+                if isinstance(value, str):
+                    yield from (SourceLine(part, line.line) for part in value.splitlines())
+                return
+            words = shlex.split(doc.word)
+        except (SyntaxError, ValueError):
+            return
+        if len(words) == 1:
+            yield SourceLine(words[0], line.line)
+        return
+    delimiter = doc.word.strip("\"'")
+    for item in source:
+        text = item.text.lstrip("\t") if doc.operator == _STRIP_TABS else item.text
+        if text == delimiter:
+            break
+        yield SourceLine(text, item.line)
+
+
 def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
     """Retain source sites for shell input and literal environment records."""
     if not any("<<" in line.text for line in lines):
@@ -186,26 +214,20 @@ def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
     ends = {item.text.strip(): item.line for item in lines}
     for line in source:
         result.append(line)
-        match = heredoc_redirect(line.text)
-        if not match:
-            continue
-        word = match.word
-        delimiter = word.strip("\"'")
-        if ends.get(delimiter, 0) <= line.line:
-            continue
-        destination = _document_destination(match.producer, match.consumer)
-        for item in source:
-            if item.text.strip() == delimiter:
-                break
-            if destination is None:
-                result.append(item)
+        for doc in heredoc_redirects(line.text):
+            delimiter = doc.word.strip("\"'")
+            if doc.operator != _HERE_STRING and ends.get(delimiter, 0) <= line.line:
                 continue
-            if word == delimiter:
-                # Only an unquoted delimiter permits command substitution.
-                result.extend(SourceLine(body, item.line) for body in shell_bodies(item.text)[1:])
-            if destination != OTHER_OUTPUT:
-                redirect = ' >> "$GITHUB_ENV"' if destination == ENV_DESTINATION else ""
-                result.append(SourceLine("echo " + shlex.quote(item.text) + redirect, item.line))
+            destination = _document_destination(doc.producer, doc.consumer)
+            for item in _document_body(doc, line, source):
+                if destination is None:
+                    result.append(item)
+                    continue
+                if doc.operator != _HERE_STRING and doc.word == delimiter:
+                    result.extend(SourceLine(body, item.line) for body in shell_bodies(item.text)[1:])
+                if destination != OTHER_OUTPUT:
+                    redirect = ' >> "$GITHUB_ENV"' if destination == ENV_DESTINATION else ""
+                    result.append(SourceLine("echo " + shlex.quote(item.text) + redirect, item.line))
     return result
 
 
@@ -315,7 +337,7 @@ def yaml_command_lines(text: str) -> list[SourceLine]:
             continue
         comment = extract_inline_comment(raw)
         command = f"{run.command} {comment}".rstrip()
-        decoded.extend(SourceLine(line, start) for line in command.splitlines())
+        decoded.extend(join_continuations([SourceLine(line, start) for line in command.splitlines()]))
     decoded.extend(item for item in fallback if item.line not in replaced)
     return sorted(decoded, key=lambda item: item.line)
 
