@@ -149,27 +149,34 @@ _ENV_PATH = re.compile(r'("?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\}|\$env:GITHUB_ENV)\
 _DOCUMENT_TOKEN = re.compile(_REDIRECTION.pattern + r"|(?P<boundary>[;&|]+)", re.VERBOSE)
 
 
-def heredoc_redirect(line: str) -> tuple[str, str, str] | None:
+@dataclass(frozen=True)
+class Heredoc:
+    word: str
+    producer: str
+    consumer: str = ""
+
+
+def heredoc_redirect(line: str) -> Heredoc | None:
     """Return delimiter word, producer and immediate pipe consumer, preserving quotes."""
     start = 0
     word = producer = ""
     for match in _DOCUMENT_TOKEN.finditer(_strip_comment(line)):
         if match["boundary"]:
             if producer:
-                return word, producer, line[start : match.start()]
+                return Heredoc(word, producer, line[start : match.start()])
             if word:
                 producer = line[start : match.start()]
-                if match[0] != "|":
-                    return word, producer, ""
+                if match[0] not in {"|", "|&"}:
+                    return Heredoc(word, producer)
             start = match.end()
         elif match["redirect"] and match[0].startswith(("<<", "0<<")):
             word = match["target"].removeprefix("-")
         elif word and match["redirect"] and match[0].startswith(("<", "0<")):
             # A later stdin redirect supersedes the document or pipe.
-            return word, "", ""
+            return Heredoc(word, "")
     if not word:
         return None
-    return (word, producer, line[start:]) if producer else (word, line[start:], "")
+    return Heredoc(word, producer, line[start:]) if producer else Heredoc(word, line[start:])
 
 
 def _redirect_token(match: re.Match[str]) -> str:

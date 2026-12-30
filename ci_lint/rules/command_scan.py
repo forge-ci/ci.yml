@@ -163,6 +163,10 @@ def _document_destination(producer: str, consumer: str) -> str | None:
     program = resolve_program(records[0])
     if program.name != _CAT:
         return None if _shell_source(program) is None else OTHER_OUTPUT
+    # cat reads stdin only without file operands or with an explicit dash.
+    operands = [arg for arg in program.args if arg not in (OTHER_OUTPUT, ENV_DESTINATION)]
+    if "-" not in operands and any(not arg.startswith("-") for arg in operands):
+        return OTHER_OUTPUT
     destination = records[0][-1]
     if not consumer or destination in (OTHER_OUTPUT, ENV_DESTINATION):
         return destination
@@ -185,11 +189,11 @@ def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
         match = heredoc_redirect(line.text)
         if not match:
             continue
-        word, producer, consumer = match
+        word = match.word
         delimiter = word.strip("\"'")
         if ends.get(delimiter, 0) <= line.line:
             continue
-        destination = _document_destination(producer, consumer)
+        destination = _document_destination(match.producer, match.consumer)
         for item in source:
             if item.text.strip() == delimiter:
                 break

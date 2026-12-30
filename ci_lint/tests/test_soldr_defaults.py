@@ -1508,6 +1508,8 @@ soldr build -j1
             "cat <<'EOF'|bash",
             "cat <<'EOF' | sh",
             "cat <<EOF | env bash -eu",
+            "cat <<'EOF' |& bash",
+            "cat - <<'EOF' | sh",
             "bash <<'EOF'",
             "sh -s -- arg <<EOF",
         ):
@@ -1534,6 +1536,7 @@ EOF
             "cat <<'EOF' >>backup",
             "cat <<'EOF' >backup | bash",
             "cat <<'EOF' | bash </dev/null",
+            "cat /dev/null <<'EOF' | bash",
             "bash <<'EOF' </dev/null",
             "cat <<'EOF' | bash -n",
             "cat <<'EOF' | bash -c cat",
