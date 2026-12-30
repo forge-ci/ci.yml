@@ -4,7 +4,7 @@ Policy and automation for fast, reliable pull request CI across the `forge-ci`, 
 
 [`ci_lint`](ci_lint/) is the standard-library-only Python package implementing both the **repository-local checker** (`ci-lint precheck`, `plan`, `units`/`tests size`/`wheel`/`gate`, `cache audit`/`janitor`, `audit`, `local-gate`) and the **central fleet scanner** (`ci_lint/fleet.py`: `ci-lint fleet scan`, `history`, `fleet daily`, and `sync-issues --dry-run` / opt-in `--apply`). Repositories adopting `ci.toml` schema 3 ([docs/ci-toml.md](docs/ci-toml.md)) get full precheck, planner, and runtime verification; see the canonical example [`examples/rust-pypi-app/ci.toml`](examples/rust-pypi-app/ci.toml) and the historical reference repository [`zackees/template-python-rust-cmd`](https://github.com/zackees/template-python-rust-cmd) built in [issue #6](https://github.com/forge-ci/ci.yml/issues/6).
 
-For repositories without `ci.toml`, use `ci-lint precheck --workflow-only --local --repo .` to check standalone lint invocations (GEN-039) and attested PR lint leakage (GATE-008). Ordinary precheck still requires the contract (CT-002). Both forms validate any existing contract.
+Run `soldr lint` (Soldr 0.9.71+) for CI policy checks, including standalone lint invocations (GEN-039) and attested PR lint leakage (GATE-008). Soldr selects the policy scan for the repository, including workflows without `ci.toml`. Ordinary precheck still requires the contract (CT-002).
 
 ## Decision
 

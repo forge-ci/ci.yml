@@ -29,6 +29,7 @@ from ci_lint.rules.command_scan import (
     Reported,
     Scan,
     cargo_subcommand,
+    program_name,
     resolve_program,
     scan_repo,
 )
@@ -126,6 +127,60 @@ class _RetiredCiCommand(Enum):
         return "soldr " + " ".join(self.prefix)
 
 
+class _CiLintOperation(Enum):
+    """Only static lint operations. Signing, verification and maintenance are separate."""
+
+    PRECHECK = ("precheck",)
+    LINT = ("lint",)
+    PYTHON = ("py", "lint")
+    LOCAL = ("local-gate", "lint")
+    ENTRYPOINT = ("lint-entrypoint",)
+    WORKFLOW = ("workflow-gates",)
+    PINS = ("setup-soldr-pins",)
+    DOCS = ("agent-docs",)
+    ENV = ("env-registry",)
+    COMPLEXITY = ("complexity",)
+
+    def __init__(self, *prefix: str) -> None:
+        self.prefix = prefix
+
+    @classmethod
+    def parse(cls, program: Program) -> _CiLintOperation | None:
+        return next((op for op in cls if program.args[: len(op.prefix)] == op.prefix), None)
+
+
+class _CiLintLauncher(Enum):
+    CLI = "ci-lint"
+    MODULE = "ci_lint"
+    SCRIPT = "ci_lint.py"
+    DASH_SCRIPT = "ci-lint.py"
+    MAIN = "ci_lint.__main__"
+
+
+def _standalone_ci_lint(program: Program) -> str | None:
+    if program.via_soldr:
+        return None
+    name, args = program.name, program.args
+    if _INTERPRETER_RE.match(name) or name.startswith("$"):
+        # The generic scanner strips plain python -m. Handle interpreter
+        # options and script paths without treating arbitrary argv as code.
+        while args and args[0].startswith("-"):
+            if args[0] in ("-c", "-"):
+                return None
+            args = args[2:] if args[0] in ("-W", "-X") else args[1:]
+        if not args:
+            return None
+        name, args = program_name(args[0]), args[1:]
+    try:
+        _CiLintLauncher(name)
+    except ValueError:
+        return None
+    if not args or args[0].startswith("-"):
+        return name
+    operation = _CiLintOperation.parse(Program(name, args))
+    return "ci-lint " + " ".join(operation.prefix) if operation else None
+
+
 def banned_tool(program: Program) -> str | None:
     """The banned invocation `program` is, as display text, else None."""
 
@@ -138,6 +193,8 @@ def banned_tool(program: Program) -> str | None:
         return None
     if retired := _RetiredCiCommand.parse(program):
         return retired.display()
+    if standalone := _standalone_ci_lint(program):
+        return standalone
     if program.name in _TOOLS:
         return program.name
     if program.name == "ty" and program.args[:1] == ("check",):
@@ -195,7 +252,11 @@ def _allowed(raw: str) -> bool:
 
 
 def _excused(command: Command, tool: str, program: Program, extras: Extras) -> bool:
-    if _allowed(command.raw) or _is_tool_name_list(command) or _is_gate_id(command):
+    if _allowed(command.raw) or _is_tool_name_list(command):
+        return True
+    if _standalone_ci_lint(program):
+        return False
+    if _is_gate_id(command):
         return True
     if _COVERED_RE.search(tool) or _RetiredCiCommand.parse(program) is not None:
         return False

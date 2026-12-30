@@ -401,6 +401,14 @@ def _module_or_self(tokens: tuple[str, ...], index: int) -> int:
     return index + 1 if index < len(tokens) and tokens[index] in ("-m", "--module", "--") else index
 
 
+def _uv_tool_prefix(program: Program) -> int:
+    tokens = (program.name, *program.args)
+    for prefix in (("uvx",), ("uv", "tool", "run")):
+        if tokens[: len(prefix)] == prefix:
+            return len(prefix)
+    return 0
+
+
 def _strip_one(tokens: tuple[str, ...]) -> int:
     """How many leading tokens are wrapper, 0 when `tokens[0]` is the program."""
 
@@ -418,8 +426,8 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
         return _skip_flags(tokens, 1, frozenset({"-s", "-k", "--signal", "--kill-after"})) + 1
     if head in ("uv", "poetry", "pipx") and second == "run":
         return _module_or_self(tokens, _skip_flags(tokens, 2, _UV_VALUE_FLAGS))
-    if head == "uvx":
-        return _skip_flags(tokens, 1, _UV_VALUE_FLAGS)
+    if start := _uv_tool_prefix(Program(head, tokens[1:3])):
+        return _module_or_self(tokens, _skip_flags(tokens, start, _UV_VALUE_FLAGS))
     if head == "rustup" and second == "run":
         return 3
     if second == "-m" and (_PYTHON_RE.match(head) or tokens[0].startswith("$")):
