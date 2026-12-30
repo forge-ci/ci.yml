@@ -257,8 +257,8 @@ def _locations(src: SourceFile, commands: list[Command], initial: str) -> Iterat
             cwd = posixpath.normpath(posixpath.join(cwd, program.args[-1]))
         elif program.via_soldr or program.name == _CARGO:
             yield _Execution("", cwd)
-        elif cmd.tokens:
-            name = cmd.tokens[0]
+        elif argv := unwrap_command(cmd.tokens):
+            name = argv[0]
             if program.name in _INTERPRETERS:
                 name = next((arg for arg in program.args if not arg.startswith("-")), "")
             if name:

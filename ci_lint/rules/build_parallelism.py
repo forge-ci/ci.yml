@@ -8,7 +8,7 @@ from pathlib import Path
 from ci_lint.finding import Finding
 from ci_lint.rules.command_scan import Command, Scan, cargo_subcommand, resolve_program, unwrap_command
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
-from ci_lint.rules.test_invocations import allowed
+from ci_lint.rules.test_invocations import command_allowed
 
 _EMPTY = frozenset({"$null", "null", "~"})
 _ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
@@ -91,5 +91,5 @@ def check_gen_012(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
             "on this line with '# ci-lint: allow GEN-012 <reason>'.",
         )
         for (path, line), detail in sorted(hits.items())
-        if not allowed(sources[path][line - 1], "GEN-012")
+        if not command_allowed(sources[path][line - 1], "GEN-012")
     ]

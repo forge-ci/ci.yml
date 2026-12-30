@@ -38,7 +38,7 @@ from ci_lint.rules.soldr_settings import ConsumerScan, SourceKind, consumer_scan
 from ci_lint.rules.test_invocations import (
     CommandSite,
     TestInvocation,
-    allowed,
+    command_allowed,
     iter_test_invocations,
     referenced_scripts,
     script_calls,
@@ -166,7 +166,7 @@ def _serial_defaults(scan: ConsumerScan) -> list[Finding]:
         for entry in scan.writes
         if entry.name in _THREAD_ENV
         and entry.value.strip() == _ONE
-        and not allowed(lines[entry.path][entry.line - 1], RULE)
+        and not command_allowed(lines[entry.path][entry.line - 1], RULE)
     ]
 
 
@@ -176,7 +176,7 @@ def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Fi
     seen: set[Reported] = set()
     for inv in iter_test_invocations(repo_root) + _script_invocations(scan):
         flag = _serializing_flag(inv.args)
-        if flag is None or allowed(inv.site.raw, RULE):
+        if flag is None or command_allowed(inv.site.raw, RULE):
             continue
         if flag not in NOCAPTURE_FLAGS and inv.kind == "cargo-test" and _selects_single_test(inv.args):
             continue
@@ -216,7 +216,7 @@ def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Fi
             value, lineno = const.value, const.line
             if value not in NOCAPTURE_FLAGS:
                 continue
-            if allowed(source_line(script, lineno), RULE):
+            if command_allowed(source_line(script, lineno), RULE):
                 continue
             findings.append(
                 Finding(

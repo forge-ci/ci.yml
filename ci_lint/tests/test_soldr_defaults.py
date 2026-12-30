@@ -634,3 +634,9 @@ jobs:
         self.write("lib/.cargo/config.toml", "[build]\njobs = 1")
         self.workflow("cd lib && soldr build")
         self.assertFalse(check_gen_012(self.root))
+
+    def test_wrapped_script(self) -> None:
+        self.workflow("env -- ./tools/run.sh")
+        self.write("tools/run.sh", "soldr --no-cache build -j1")
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual(["tools/run.sh"], [f.path for f in check(self.root)])

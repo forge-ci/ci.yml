@@ -91,14 +91,19 @@ _CARGO_VAR_RE = re.compile(r"^\$\{?CARGO[A-Z_]*\}?$")
 
 
 def allowed(raw: str, rule: str) -> bool:
-    return re.search(rf"ci-lint:\s*allow\s+{re.escape(rule)}\s+\S", extract_inline_comment(raw)) is not None
+    return re.search(rf"ci-lint:\s*allow\s+{re.escape(rule)}\s+\S", raw) is not None
+
+
+def command_allowed(raw: str, rule: str) -> bool:
+    """Shell, Python and YAML allow markers must occur inside a real comment."""
+    return allowed(extract_inline_comment(raw), rule)
 
 
 def _strip_comment(line: str) -> str:
     # A `#` starts a comment only at the start or after whitespace (shell
     # semantics); `${{ ... }}#frag` style text is left alone.
-    m = re.search(r"(^|\s)#", line)
-    return line[: m.start()] if m else line
+    comment = extract_inline_comment(line)
+    return line.removesuffix(comment)
 
 
 def logical_lines(text: str) -> list[str]:
