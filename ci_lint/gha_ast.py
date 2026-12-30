@@ -908,6 +908,25 @@ def _parse_job(
     )
 
 
+_RUNS_KEY = "runs"
+
+
+def composite_steps(text: str) -> tuple[StepAst, ...]:
+    """Preserve the source site of each composite action step."""
+    root = _compose_yaml_root(text).root
+    if root is None or not _is_mapping(root):
+        return ()
+    lines = tuple(text.splitlines())
+    comments = {entry.line: entry.text for entry in _build_comment_ledger(lines)}
+    for pair in _mapping_pairs(root):
+        if not _is_scalar(pair.key) or _scalar_value(pair.key) != _RUNS_KEY or not _is_mapping(pair.value):
+            continue
+        for field in _mapping_pairs(pair.value):
+            if _is_scalar(field.key) and _scalar_value(field.key) in _STEPS_ROOTS:
+                return _parse_steps(field.value, lines, comments)
+    return ()
+
+
 def parse_workflow_ast(path: str, text: str) -> WorkflowParseResult:
     """Compose a workflow YAML file into a line-preserving `WorkflowAst`."""
 

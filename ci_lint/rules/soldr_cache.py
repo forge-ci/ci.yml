@@ -13,11 +13,11 @@ from ci_lint.rules.command_scan import (
     parse_python,
     resolve_program,
 )
-from ci_lint.rules.soldr_settings import OFF, SourceKind, consumer_scan
+from ci_lint.rules.soldr_settings import SourceKind, consumer_scan, explicitly_off
 
 _TYPED_FLAG = "no_cache"
 _FLAG = "--no-cache"
-_OFF_BRANCH = re.compile(r"""(?:&&|\|\|)\s*['"]?(?:0|false|off|no)['"]?(?=\s|\}|$)""", re.I)
+
 _CACHE_CONTROLS = frozenset({"SOLDR_CACHE_ENABLED", "SOLDR_NATIVE_CACHE", "SOLDR_PATH_REMAP"})
 
 
@@ -64,8 +64,7 @@ def check_gen_048(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
         if SourceKind(src.kind) is SourceKind.PYTHON and (_FLAG in src.text or _TYPED_FLAG in src.text):
             hits.setdefault(src.path, set()).update(_python_lines(src.text))
     for entry in scan.writes:
-        off = entry.value.lower() in OFF or (entry.value.startswith("${{") and _OFF_BRANCH.search(entry.value))
-        if entry.name in _CACHE_CONTROLS and off:
+        if entry.name in _CACHE_CONTROLS and explicitly_off(entry.value):
             hits.setdefault(entry.path, set()).add(entry.line)
     return [
         Finding(

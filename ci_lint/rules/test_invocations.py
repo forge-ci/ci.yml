@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
+from ci_lint.gha_ast import composite_steps, parse_workflow_ast
+from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.tools import CI_SCRIPT_RE, ENV_ASSIGN_RE, SUBPROCESS_METHODS
 from ci_lint.workflow_scan import (
     as_dict,
@@ -408,6 +410,36 @@ def _trailing_comment(raw: str, needle: str) -> str | None:
     return rest if rest.startswith("#") else None
 
 
+def _run_comments(path: Path, *, composite: bool = False) -> MappingProxyType[str, str]:
+    """Index scalar comments by owning step, never by shared command text."""
+    lines = raw_lines_of(path)
+    if not any("ci-lint:" in line for line in lines):
+        return MappingProxyType({})
+    text = "\n".join(lines)
+    if composite:
+        return MappingProxyType(
+            {f"runs.steps[{s.index}]": s.run_field.inline_comment for s in composite_steps(text) if s.run_field}
+        )
+    workflow = parse_workflow_ast(path.name, text).workflow
+    if workflow is None:
+        return MappingProxyType({})
+    return MappingProxyType(
+        {
+            f"jobs.{job.job_id}.steps[{s.index}]": s.run_field.inline_comment
+            for job in workflow.jobs
+            for s in job.steps
+            if s.run_field
+        }
+    )
+
+
+def _step_lines(text: str, path: str, loc: str, comments: MappingProxyType[str, str]) -> list[RunLine]:
+    lines = logical_lines(text)
+    if len(lines) == 1 and comments.get(loc):
+        lines[0] += " " + comments[loc]
+    return [RunLine(line, path, loc) for line in lines]
+
+
 def iter_run_lines(repo_root: Path) -> list[RunLine]:  # noqa: C901
     """(logical_line, path, loc) for every workflow / composite-action run: line."""
 
@@ -415,23 +447,21 @@ def iter_run_lines(repo_root: Path) -> list[RunLine]:  # noqa: C901
     for wf in load_workflows(repo_root):
         if wf.status != LoadStatus.OK:
             continue
-        raw_lines = raw_lines_of(repo_root / wf.path)
+        comments = _run_comments(repo_root / wf.path)
         for job_id, job in jobs_of(as_dict(wf.document)).items():
             for i, step in enumerate(steps_of(job)):
                 run_text = step.get("run")
                 if isinstance(run_text, str):
-                    for ln in logical_lines(run_text):
-                        out.append(RunLine(with_yaml_comment(ln, raw_lines), wf.path, f"jobs.{job_id}.steps[{i}]"))
+                    out.extend(_step_lines(run_text, wf.path, f"jobs.{job_id}.steps[{i}]", comments))
     for act in load_composite_actions(repo_root):
         if act.status != LoadStatus.OK:
             continue
         runs = as_dict(act.document).get("runs")
-        raw_lines = raw_lines_of(repo_root / act.path)
+        comments = _run_comments(repo_root / act.path, composite=True)
         if isinstance(runs, dict):
             for i, step in enumerate(as_list(runs.get("steps"))):
                 if isinstance(step, dict) and isinstance(step.get("run"), str):
-                    for ln in logical_lines(str(step["run"])):
-                        out.append(RunLine(with_yaml_comment(ln, raw_lines), act.path, f"runs.steps[{i}]"))
+                    out.extend(_step_lines(str(step["run"]), act.path, f"runs.steps[{i}]", comments))
     return out
 
 
@@ -471,11 +501,17 @@ def module_script(module: str) -> str | None:
 def iter_command_sites(repo_root: Path) -> list[CommandSite]:
     """Every run: line command, plus one level into referenced ci/*.py scripts."""
 
+    from ci_lint.rules.command_scan import inline_shell, resolve_program  # noqa: PLC0415
+
     out: list[CommandSite] = []
     runs = iter_run_lines(repo_root)
     for run in runs:
-        for tokens in split_commands(run.line):
-            out.append(CommandSite(tuple(tokens), run.path, None, run.loc, run.line))
+        for body in shell_bodies(run.line):
+            for tokens in split_commands(body):
+                argv = tuple(tokens)
+                out.append(CommandSite(argv, run.path, None, run.loc, run.line))
+                for inner in inline_shell(resolve_program(argv)):
+                    out.append(CommandSite(inner, run.path, None, run.loc, run.line))
     for rel in _referenced_scripts_from_runs(repo_root, runs):
         script = repo_root / rel
         for call in script_calls(script):
@@ -484,9 +520,11 @@ def iter_command_sites(repo_root: Path) -> list[CommandSite]:
 
 
 def iter_test_invocations(repo_root: Path) -> list[TestInvocation]:
+    from ci_lint.rules.command_scan import test_command  # noqa: PLC0415
+
     out: list[TestInvocation] = []
     for site in iter_command_sites(repo_root):
-        found = find_test_invocation(site.tokens)
+        found = test_command(site.tokens)
         if found is not None:
             out.append(TestInvocation(found.kind, found.args, site))
     return out

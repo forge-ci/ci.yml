@@ -7,7 +7,7 @@ from pathlib import Path
 
 from ci_lint.finding import Finding
 from ci_lint.rules.command_scan import Command, Scan, resolve_program
-from ci_lint.rules.soldr_settings import OFF, Setting, consumer_scan
+from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
 
 _EMPTY = frozenset({"$null", "null", "~"})
 _SWITCHES = frozenset({"SOLDR_ADAPTIVE_ADMISSION", "SOLDR_PARALLEL_FRONTEND"})
@@ -40,7 +40,7 @@ def _override(entry: Setting) -> bool:
         # Bash ANSI-C quoting leaves a leading dollar and escaped unit separators in shlex.
         flags = entry.value.removeprefix("$").replace(r"\x1f", " ").replace(r"\037", " ")
         return bool(_THREADS.search(flags))
-    return entry.name in _SWITCHES and value in OFF
+    return entry.name in _SWITCHES and explicitly_off(value)
 
 
 def _flag(cmd: Command) -> str | None:
