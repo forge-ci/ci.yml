@@ -143,3 +143,32 @@ run(["make", "-j2"])
                 self.workflow(cmd)
                 self.assertFalse(check_gen_012(self.root))
                 self.assertFalse(check_cache_010(self.ci, self.root))
+
+    def test_nested_env(self) -> None:
+        self.workflow("bash -lc 'SOLDR_JOBS=$N SOLDR_CACHE_ENABLED=0 soldr lint'")
+        self.assertEqual(1, len(check_gen_012(self.root)))
+        self.assertEqual(1, len(check_cache_010(self.ci, self.root)))
+
+    def test_negative_controls(self) -> None:
+        self.write(
+            "ci/check.py",
+            """if argv == ["soldr", "--jobs", "2"]: raise ValueError
+if argv == ["soldr", "--no-cache"]: raise ValueError
+expected = {"SOLDR_JOBS": "1", "SOLDR_CACHE_ENABLED": "0"}
+""",
+        )
+        self.assertFalse(check_gen_012(self.root))
+        self.assertFalse(check_cache_010(self.ci, self.root))
+
+    def test_distinct_writes(self) -> None:
+        self.write(
+            ".github/workflows/lint.yml",
+            """env:
+  ZCCACHE_DISABLE: "1"
+jobs:
+  lint:
+    steps:
+      - run: export ZCCACHE_DISABLE=1
+""",
+        )
+        self.assertEqual(2, len(check_cache_010(self.ci, self.root)))

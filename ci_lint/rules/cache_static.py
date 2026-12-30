@@ -558,12 +558,14 @@ def check_cache_010(ci: CiToml, repo_root: Path, scan: Scan | None = None) -> li
         return []
 
     findings: list[Finding] = []
+    mapped: set[tuple[str, str]] = set()
     for loaded in _loaded_files(repo_root):
         path, doc = loaded.path, loaded.doc
         for entry in _iter_env_entries(doc):
             name, value, loc = entry.name, entry.value, entry.loc
             applies = ccache_active if name in _CCACHE_SWITCHES else soldr_active
             if name in KILL_SWITCH_ENV_VARS and applies and _is_truthy(value):
+                mapped.add((path, name))
                 findings.append(
                     Finding(
                         rule="CACHE-010",
@@ -582,7 +584,7 @@ def check_cache_010(ci: CiToml, repo_root: Path, scan: Scan | None = None) -> li
         if entry.name in KILL_SWITCH_ENV_VARS
         and (ccache_active if entry.name in _CCACHE_SWITCHES else soldr_active)
         and _is_truthy(entry.value)
-        and not any(f.path == entry.path and f".{entry.name} =" in f.message for f in findings)
+        and not (entry.yaml_mapping and (entry.path, entry.name) in mapped)
     }
     if soldr_active:
         for finding in check_gen_048(repo_root, scan):

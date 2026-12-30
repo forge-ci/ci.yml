@@ -16,8 +16,10 @@ from ci_lint.rules.command_scan import (
     SourceFile,
     call_name,
     commands_in,
+    compared_literals,
     element_token,
     excluded_dir,
+    inline_shell,
     parse_python,
     resolve_program,
     scan_repo,
@@ -36,6 +38,7 @@ class SourceKind(Enum):
 
 
 _ENV_OUTPUT = frozenset({"echo", "printf", "Write-Output"})
+_ENV_KEY = "env"
 _ENV_METHODS = frozenset({"update", "setdefault"})
 _INTERPRETERS = frozenset({"sh", "bash", "pwsh", "powershell", "python", "python3", "source", "."})
 
@@ -83,7 +86,10 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
     if tree is None:
         return
     aliases = _aliases(tree)
+    compared = compared_literals(tree)
     for node in ast.walk(tree):
+        if id(node) in compared:
+            continue
         if isinstance(node, (ast.List, ast.Tuple)):
             argv = node.elts
         elif isinstance(node, ast.Call) and call_name(node.func) in _LAUNCH:
@@ -165,6 +171,7 @@ class Setting:
     line: int
     name: str
     value: str
+    yaml_mapping: bool = False
 
 
 @dataclass(frozen=True)
@@ -222,24 +229,42 @@ def _python_value(node: ast.expr) -> str:
     return "<dynamic>"
 
 
+def _environment(node: ast.expr) -> bool:
+    return bool(re.search(r"(?:^|_)(?:env|environ|environment)(?:_|$)", call_name(node), re.I))
+
+
+def _dict_settings(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
+    if isinstance(node, ast.Dict):
+        for key, value in zip(node.keys, node.values):
+            if isinstance(key, ast.Constant):
+                yield Setting(src.path, key.lineno, str(key.value), _python_value(value))
+
+
+def _assignment_settings(src: SourceFile, node: ast.Assign) -> Iterator[Setting]:
+    for target in node.targets:
+        if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and _environment(target.value):
+            yield Setting(src.path, node.lineno, str(target.slice.value), _python_value(node.value))
+        elif _environment(target):
+            yield from _dict_settings(src, node.value)
+
+
 def _python_settings(src: SourceFile) -> Iterator[Setting]:
     tree = parse_python(src.text)
     if tree is None:
         return
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign):
-            for target in node.targets:
-                if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
-                    yield Setting(src.path, node.lineno, str(target.slice.value), _python_value(node.value))
-        elif isinstance(node, ast.Dict):
-            for key, value in zip(node.keys, node.values):
-                if isinstance(key, ast.Constant):
-                    yield Setting(src.path, key.lineno, str(key.value), _python_value(value))
+            yield from _assignment_settings(src, node)
+        elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
+            yield from _dict_settings(src, node.value)
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ENV_METHODS:
-            yield from _method_settings(src, node)
+            if _environment(node.func.value):
+                yield from _method_settings(src, node)
 
 
 def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
+    for arg in node.args:
+        yield from _dict_settings(src, arg)
     for kw in node.keywords:
         if kw.arg:
             yield Setting(src.path, kw.lineno, kw.arg, _python_value(kw.value))
@@ -249,8 +274,10 @@ def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
 
 def settings(scan: Scan) -> Iterator[Setting]:
     for cmd in scan.commands:
-        if cmd.path.endswith((".py", ".toml")) or " -c " in cmd.raw or " -lc " in cmd.raw:
+        if cmd.path.endswith((".py", ".toml")):
             yield from _shell_settings(cmd)
+        for tokens in inline_shell(resolve_program(cmd.tokens), keep_assignments=True):
+            yield from _shell_settings(Command(tokens, cmd.path, cmd.line, cmd.raw))
     for src in scan.sources:
         if src.path in _CONFIGS:
             yield from _config_settings(src)
@@ -270,4 +297,4 @@ def _yaml_settings(src: SourceFile) -> Iterator[Setting]:
         if line.lstrip().startswith("#"):
             continue
         for match in _MAPPING.finditer(line):
-            yield Setting(src.path, n, match[1], match[2].strip().strip("'\""))
+            yield Setting(src.path, n, match[1], match[2].strip().strip("'\""), yaml_mapping=True)
