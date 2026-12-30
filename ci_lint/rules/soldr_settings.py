@@ -410,12 +410,14 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
 
 def _python_value(node: ast.expr) -> str:
     if isinstance(node, ast.Constant):
+        if isinstance(node.value, bytes):
+            return node.value.decode("utf-8", errors="replace")
         return "" if node.value is None else str(node.value)
     return "<dynamic>"
 
 
 def _environment(node: ast.expr) -> bool:
-    return bool(re.search(r"(?:^|_)(?:env|environ|environment)(?:_|$)", call_name(node), re.I))
+    return bool(re.search(r"(?:^|_)(?:env|environb?|environment)(?:_|$)", call_name(node), re.I))
 
 
 def _dict_settings(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
@@ -424,7 +426,7 @@ def _dict_settings(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
     elif isinstance(node, ast.Dict):
         for key, value in zip(node.keys, node.values):
             if isinstance(key, ast.Constant):
-                yield Setting(src.path, key.lineno, str(key.value), _python_value(value))
+                yield Setting(src.path, key.lineno, _python_value(key), _python_value(value))
 
 
 def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign) -> Iterator[Setting]:
@@ -432,7 +434,7 @@ def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign) -> I
         return
     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
         if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and _environment(target.value):
-            yield Setting(src.path, node.lineno, str(target.slice.value), _python_value(node.value))
+            yield Setting(src.path, node.lineno, _python_value(target.slice), _python_value(node.value))
         elif _environment(target):
             yield from _dict_settings(src, node.value)
 
@@ -469,6 +471,8 @@ def _python_settings(src: SourceFile) -> Iterator[Setting]:
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             yield from _assignment_settings(src, node)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr) and _environment(node.target):
+            yield from _dict_settings(src, node.value)
         elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
             yield from _dict_settings(src, node.value)
         elif isinstance(node, ast.Call) and _writes_env(node.func, putenv):
@@ -482,7 +486,7 @@ def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
         if kw.arg:
             yield Setting(src.path, kw.lineno, kw.arg, _python_value(kw.value))
     if len(node.args) == 2 and isinstance(node.args[0], ast.Constant):
-        yield Setting(src.path, node.lineno, str(node.args[0].value), _python_value(node.args[1]))
+        yield Setting(src.path, node.lineno, _python_value(node.args[0]), _python_value(node.args[1]))
 
 
 def _inline_config(cmd: Command) -> Iterator[Setting]:

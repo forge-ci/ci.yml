@@ -771,3 +771,21 @@ subprocess.run(["soldr", "cargo", "test"], check=True)
         self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
         self.assertEqual([5, 6], [f.line for f in check_gen_012(self.root)])
         self.assertEqual([7], [f.line for f in check_rust_017(self.root)])
+
+    def test_python_bytes_environment(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os
+os.putenv(b"SOLDR_CACHE_ENABLED", b"0")
+os.environb[b"ZCCACHE_FRONTEND_JOBS"] = b"1"
+os.environb.update({b"RUST_TEST_THREADS": b"1"})
+os.environ |= {"CARGO_BUILD_JOBS": "1"}
+os.unsetenv(b"SOLDR_CACHE_ENABLED")
+os.putenv(b"SOLDR_CACHE_ENABLED", b"1")
+""",
+        )
+        self.assertEqual([2], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([2], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([3, 5], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([4], [f.line for f in check_rust_017(self.root)])
