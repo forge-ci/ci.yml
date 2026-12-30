@@ -139,26 +139,35 @@ class _CachedShellCommand:
 # Consume redirections before shlex discards quotes and splits >& at the ampersand.
 # Match escaped characters and quoted words first so their operators stay literal.
 _QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
+# Mark the producer of a PowerShell pipeline, never other commands on its line.
+_OUT_FILE = r"""(?P<pipe>(?<!\|)\|)(?=(?i:\s*Out-File\s+(?:-(?:Append|Force|NoClobber|NoNewline|Encoding\s+\S+)\s+)*
+    (?:-(?:FilePath|LiteralPath)\s+)?(?P<quote>"?)\$env:GITHUB_ENV(?P=quote)(?=\s|[;|]|$)))"""
 _REDIRECTION = re.compile(
-    rf"""(?:{_QUOTED})|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
+    rf"""(?:{_QUOTED})|{_OUT_FILE}|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
         \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
     re.VERBOSE,
 )
-_ENV_DESTINATION = "\x00GITHUB_ENV"
+ENV_DESTINATION = "\x00GITHUB_ENV"
+_OTHER_OUTPUT = "\x00OUTPUT"
+_ENV_PATH = re.compile(r'("?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\}|\$env:GITHUB_ENV)\1')
 
 
 def _redirect_token(match: re.Match[str]) -> str:
+    if match["pipe"]:
+        return f" {ENV_DESTINATION} |"
     if not match["redirect"]:
         return match[0]
-    if "GITHUB_ENV" in match["target"]:
-        return f" {_ENV_DESTINATION} "
-    return " "
+    operator = match["redirect"].removesuffix(match["target"]).strip()
+    if operator not in {">", ">>", "1>", "1>>", "&>", "&>>", ">|", "1>|", ">&", "1>&"}:
+        return " "
+    marker = ENV_DESTINATION if _ENV_PATH.fullmatch(match["target"]) else _OTHER_OUTPUT
+    return f" {marker} "
 
 
 @functools.lru_cache(maxsize=4096)
 def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -> tuple[_CachedShellCommand, ...]:
     text = normalize_expr(_strip_comment(line))
-    if ">" in text or "<" in text:
+    if ">" in text or "<" in text or "|" in text:
         text = _REDIRECTION.sub(_redirect_token, text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
@@ -173,10 +182,12 @@ def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -
         return ()
     out: list[_CachedShellCommand] = []
     for tokens in commands:
-        if _ENV_DESTINATION in tokens:
-            tokens = [token for token in tokens if token != _ENV_DESTINATION]
-            if keep_assignments:
-                tokens.append(">>$GITHUB_ENV")
+        # Shell redirects apply from left to right. Keep only the final stdout destination.
+        destinations = [t for t in tokens if t in (ENV_DESTINATION, _OTHER_OUTPUT)]
+        if destinations:
+            tokens = [t for t in tokens if t not in (ENV_DESTINATION, _OTHER_OUTPUT)]
+            if keep_assignments and destinations[-1] == ENV_DESTINATION:
+                tokens.append(ENV_DESTINATION)
         env: dict[str, str] = {}
         i = 0
         while not keep_assignments and i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):
