@@ -150,26 +150,47 @@ def source_files(repo_root: Path) -> list[SourceFile]:
     return out
 
 
+_CAT_DOC = re.compile(r"""^\s*(?:/usr/bin/)?cat\s+(?:1?>{1,2}\s*\S+\s+)?<<-?\s*(['"]?)(\w+)\1(?=\s|$)""")
+
+
+def _cat_documents(lines: list[SourceLine]) -> list[SourceLine]:
+    """Literal cat input is data. Keep its output records at their physical sites."""
+    if not any("<<" in line.text for line in lines):
+        return lines
+    result: list[SourceLine] = []
+    source = iter(lines)
+    ends = {item.text.strip(): item.line for item in lines}
+    for line in source:
+        match = _CAT_DOC.match(line.text)
+        if not match or ends.get(match[2], 0) <= line.line:
+            result.append(line)
+            continue
+        result.append(line)
+        # Reuse the normal destination parser for redirects before or after <<.
+        records = split_with_assignments(line.text)
+        destination = records[0][-1] if records else ""
+        for item in source:
+            if item.text.strip() == match[2]:
+                break
+            if not match[1]:
+                # Only an unquoted delimiter permits command substitution.
+                result.extend(SourceLine(body, item.line) for body in shell_bodies(item.text)[1:])
+            if destination != OTHER_OUTPUT:
+                redirect = ' >> "$GITHUB_ENV"' if destination == ENV_DESTINATION else ""
+                result.append(SourceLine("echo " + shlex.quote(item.text) + redirect, item.line))
+    return result
+
+
 def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
     out: list[SourceLine] = []
     buf = ""
     start = 0
-    for index, item in enumerate(lines):
+    for item in _cat_documents(lines):
         if not buf:
             start = item.line
         stripped = item.text.rstrip()
         if stripped.endswith("\\"):
             buf += stripped[:-1] + " "
-            continue
-        # Keep a split tee destination with its producer, without moving
-        # unrelated downstream invocations or their scoped comments.
-        if (
-            re.search(r"(?<![|\\])\|$", stripped)
-            and "#" not in stripped
-            and index + 1 < len(lines)
-            and re.match(r"\s*(?:/usr/bin/)?tee\s", lines[index + 1].text)
-        ):
-            buf += stripped + " "
             continue
         out.append(SourceLine(buf + item.text, start))
         buf = ""
@@ -795,11 +816,12 @@ def assignment_commands(path: str, lines: list[SourceLine]) -> list[Command]:
     """Defer inherited stdout until the closing redirect of each shell group."""
     out: list[Command] = []
     pending: list[list[int]] = []
-    for item in lines:
+    for pos, item in enumerate(lines):
+        following = lines[pos + 1].text if pos + 1 < len(lines) else ""
         for index, body in enumerate(shell_bodies(item.text)):
             # Substitution stdout is captured, independent of the enclosing group.
             groups = pending if index == 0 else []
-            for words in split_with_assignments(body):
+            for words in split_with_assignments(body, following):
                 tokens = words
                 while tokens and tokens[0] in {"{", "("}:
                     groups.append([])

@@ -107,18 +107,9 @@ def _strip_comment(line: str) -> str:
 
 
 def logical_lines(text: str) -> list[str]:
-    out: list[str] = []
-    buf = ""
-    for line in text.splitlines():
-        stripped = line.rstrip()
-        if stripped.endswith("\\"):
-            buf += stripped[:-1] + " "
-            continue
-        out.append(buf + line)
-        buf = ""
-    if buf:
-        out.append(buf)
-    return out
+    from ci_lint.rules.command_scan import shell_lines  # noqa: PLC0415
+
+    return [item.text for item in shell_lines(text)]
 
 
 _EXPR_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
@@ -142,8 +133,8 @@ _QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
 # Mark the producer of a PowerShell pipeline, never other commands on its line.
 _OUT_FILE = r"""(?P<pipe>(?<!\|)\|)(?=(?i:\s*Out-File\s+(?:-(?:Append|Force|NoClobber|NoNewline|Encoding\s+\S+)\s+)*
     (?:-(?:FilePath|LiteralPath)\s+)?(?P<quote>"?)\$env:GITHUB_ENV(?P=quote)(?=\s|[;|]|$)))"""
-_TEE = r"""(?P<tee>(?<!\|)\|)(?=\s*(?:/usr/bin/)?tee\s+(?:(?:-a|--append|--)\s+)*
-    (?P<tquote>"?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\})(?P=tquote)(?=\s|[;|>]|$))"""
+_TEE = rf"""(?P<tee>(?<!\|)\|)(?=\s*(?:/usr/bin/)?tee\s+(?:(?:{_QUOTED}|[^\s"'\\;&|<>])+\s+)*
+    (?P<tquote>"?)(?:\$GITHUB_ENV|\$\{{GITHUB_ENV\}})(?P=tquote)(?=\s|[;|>]|$))"""
 _REDIRECTION = re.compile(
     rf"""(?:{_QUOTED})|{_OUT_FILE}|{_TEE}|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
         \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
@@ -245,8 +236,12 @@ def _literal_defaults(line: str) -> str:
     return "".join(parts) + line[start:]
 
 
-def split_with_assignments(line: str) -> list[tuple[str, ...]]:
+def split_with_assignments(line: str, following: str = "") -> list[tuple[str, ...]]:
     """Keep command prefixes and standalone shell assignments for environment rules."""
+    # Pass only the pipe destination across a newline. The consumer's commands
+    # and comments must keep their own source sites.
+    if re.search(r"(?<![|\\])\|\s*$", line) and re.match(_TEE, "|" + _strip_comment(following), re.VERBOSE):
+        line = line.rstrip()[:-1] + f" {_ENV_PIPE} |"
     return [cmd.tokens for cmd in _split_commands_with_env_cached(_literal_defaults(line), True)]
 
 

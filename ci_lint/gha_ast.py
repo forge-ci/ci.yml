@@ -1759,6 +1759,9 @@ def execution_fields(text: str) -> ExecutionFields | None:
         scopes.append(composite)
     for scope in scopes:
         env.extend(_scope_env(scope, lines))
+        container = _child(scope, "container")
+        if container is not None and _is_mapping(container):
+            env.extend(_scope_env(container, lines))
         steps = _child(scope, "steps")
         if steps is None or not _is_sequence(steps):
             continue

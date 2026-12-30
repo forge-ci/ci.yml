@@ -1322,3 +1322,108 @@ echo SOLDR_CACHE_ENABLED=0
             tee -a other""")
         self.assertEqual([5, 7], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([5, 7], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_followup_case(self) -> None:
+        self.workflow("""case "$RUNNER_OS" in
+            Linux) SOLDR_CACHE_ENABLED=0 soldr cargo build -j1 ;;
+            Darwin|BSD) ZCCACHE_FRONTEND_JOBS=1 soldr cargo nextest run --jobs 1 ;;
+            *) echo 'Linux) soldr cargo build -j1' ;;
+          esac""")
+        self.assertEqual([6, 7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([6], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_followup_pipeline(self) -> None:
+        self.workflow("""soldr cargo build -j1 |
+            tee build.log; soldr cargo test -j1 # ci-lint: allow GEN-012 test-only memory limit
+          soldr cargo nextest run -j1 |
+            tee log; soldr test -- --test-threads=1 # ci-lint: allow RUST-017 device""")
+        self.assertEqual([5], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_followup_container(self) -> None:
+        self.write(
+            ".github/workflows/release.yml",
+            """jobs:
+  release:
+    container:
+      image: ubuntu:24.04
+      env:
+        SOLDR_CACHE_ENABLED: "0"
+        CARGO_BUILD_JOBS: "1"
+        ZCCACHE_FRONTEND_JOBS: "1"
+        NEXTEST_TEST_THREADS: "1"
+    services:
+      db:
+        image: postgres
+        env: {SOLDR_CACHE_ENABLED: "0", CARGO_BUILD_JOBS: "1", RUST_TEST_THREADS: "1"}
+    steps:
+      - run: soldr cargo test
+""",
+        )
+        self.assertEqual([7, 8], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([6], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([9], [f.line for f in check_rust_017(self.root)])
+
+    def test_followup_printf(self) -> None:
+        self.workflow(r"""printf 'SOLDR_CACHE_ENABLED=%d\n' 0 >> "$GITHUB_ENV"
+          printf '%s=%i\n' SOLDR_NATIVE_CACHE 0 >> "$GITHUB_ENV"
+          printf 'SOLDR_CACHE_ENABLED=%d\n' 1 >> "$GITHUB_ENV"
+          printf 'SOLDR_CACHE_ENABLED=%d\n' 0""")
+        self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
+
+    def test_followup_tee(self) -> None:
+        self.workflow("""echo SOLDR_CACHE_ENABLED=0 | tee -a build.log "$GITHUB_ENV"
+          echo SOLDR_NATIVE_CACHE=0 |
+            tee "other log" ${GITHUB_ENV}
+          echo SOLDR_NATIVE_CACHE=0 | tee log '${GITHUB_ENV}'
+          echo SOLDR_NATIVE_CACHE=0 | tee log; echo "$GITHUB_ENV" """)
+        self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
+
+    def test_followup_heredoc(self) -> None:
+        self.workflow("bash ci/setup.sh")
+        self.write(
+            "ci/setup.sh",
+            """cat <<'END' >> "${GITHUB_ENV}.bak"
+SOLDR_CACHE_ENABLED=0
+RUST_TEST_THREADS=1
+CARGO_BUILD_JOBS=1
+soldr build -j1
+END
+cat >> "$GITHUB_ENV" <<'END'
+SOLDR_CACHE_ENABLED=0
+RUST_TEST_THREADS=1
+CARGO_BUILD_JOBS=1
+END
+""",
+        )
+        self.assertEqual([8], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([8], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([9], [f.line for f in check_rust_017(self.root)])
+        self.assertEqual([10], [f.line for f in check_gen_012(self.root)])
+
+    def test_followup_data(self) -> None:
+        self.workflow("""cat <<'EOF' >> "${GITHUB_ENV}.bak"
+          soldr cargo nextest run --jobs 1
+          SOLDR_CACHE_ENABLED=0
+          EOF
+          echo SOLDR_CACHE_ENABLED=0 ||
+            tee "$GITHUB_ENV"
+          echo SOLDR_CACHE_ENABLED=0 |
+            tee log # "$GITHUB_ENV" """)
+        self.assertFalse(check_rust_017(self.root))
+        self.assertFalse(check_gen_048(self.root))
+
+    def test_followup_numeric_and_substitution(self) -> None:
+        self.workflow(r"""printf 'SOLDR_CACHE_ENABLED=%d\n' 00 >> "$GITHUB_ENV"
+          printf 'SOLDR_NATIVE_CACHE=%d\n' >> "$GITHUB_ENV"
+          cat <<END > backup
+          $(soldr cargo build -j1)
+          END
+          cat <<'END' > backup
+          $(soldr cargo build -j1)
+          END""")
+        self.assertEqual([8], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
