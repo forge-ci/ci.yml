@@ -7,10 +7,12 @@ from __future__ import annotations
 
 import io
 import json
+import re
 import tempfile
 import unittest
 from contextlib import redirect_stdout
 from pathlib import Path
+from unittest.mock import patch
 
 from ci_lint.cli import main as cli_main
 from ci_lint.finding import Status
@@ -19,6 +21,9 @@ from ci_lint.proc import run_captured
 from ci_lint.py_lexer import strip_comments as strip_py_comments
 from ci_lint.rules.env_registry import (
     RULE,
+    EnvRegistry,
+    EnvRegistryEntry,
+    _check_dead_and_docs,
     check_gen_035,
     load_registry,
     parse_registry_text,
@@ -385,6 +390,40 @@ class CrossLanguageScannerTest(unittest.TestCase):
             {"SOLDR_BARE", "SOLDR_BRACED", "SOLDR_EXPORT", "SOLDR_UNSET", "SOLDR_INLINE_ASSIGN"},
             keys,
         )
+
+
+class ReferenceIndexTest(unittest.TestCase):
+    def test_whole_corpus_scans_do_not_scale_with_registry_size(self) -> None:
+        entries = tuple(EnvRegistryEntry(f"APP_KEY_{n}", visibility="public") for n in range(50))
+        registry = EnvRegistry(entries, {entry.name: entry for entry in entries})
+        cfg = EnvConfig(registry="keys.json", prefixes=("APP_",), rust_registry=("keys.rs",))
+        text = "noise " * 1000
+        with patch("ci_lint.rules.env_registry.re.search", wraps=re.search) as search:
+            findings = _check_dead_and_docs(Path("."), [], cfg, registry, [text], [text])
+        self.assertEqual(len(findings), 100)
+        self.assertEqual(sum(call.args[1] == text for call in search.call_args_list), 0)
+
+    def test_boundaries_qualified_symbols_and_visibility(self) -> None:
+        entries = (
+            EnvRegistryEntry("APP_PUBLIC", visibility="public"),
+            EnvRegistryEntry("APP_RAW", symbol="config.raw"),
+            EnvRegistryEntry("APP_FAST_MODE"),
+            EnvRegistryEntry("APP_USE_CACHE"),
+            EnvRegistryEntry("APP_OTHER"),
+            EnvRegistryEntry("APP_BARE"),
+            EnvRegistryEntry("APP_UNICODE", symbol="Zoë"),
+        )
+        registry = EnvRegistry(entries, {entry.name: entry for entry in entries})
+        cfg = EnvConfig(registry="keys.json", prefixes=("APP_",), rust_registry=("keys.rs",))
+        rust = "Env::FastMode, Env::AppUseCache, crate::app_other, Bare, Env::Bareß"
+        code = "APP_PUBLIC config.raw αAPP_BARE APP_BARE_ Zoë"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write(root, "README.md", "APP_PUBLICπ")
+            findings = _check_dead_and_docs(root, ["README.md"], cfg, registry, [rust, code], [rust])
+        self.assertEqual(len(findings), 2)
+        self.assertIn("public env key `APP_PUBLIC`", findings[0].message)
+        self.assertIn("env key `APP_BARE`", findings[1].message)
 
 
 class Gen035VerdictsTest(unittest.TestCase):

@@ -974,40 +974,42 @@ def _pascal_case(name: str) -> str:
     return "".join(part.capitalize() for part in name.lower().split("_") if part)
 
 
-def _rust_symbol_patterns(name: str, prefixes: tuple[str, ...]) -> tuple[re.Pattern[str], ...]:
-    stems: list[str] = [name]
+def _references(candidates: set[str], corpus: str, *, qualified: bool = False) -> set[str]:
+    """Index only registry words. Match Python's Unicode word boundaries exactly.
+
+    Symbols such as config.key span multiple tokens and retain their literal
+    search. Rust variants require a preceding :: even when also bare words.
+    """
+    if not candidates or not corpus:
+        return set()
+    pattern = r"::(\w+)" if qualified else r"(\w+)"
+    found = candidates.intersection(match[1] for match in re.finditer(pattern, corpus))
+    prefix = "::" if qualified else r"\b"
+    for symbol in candidates - found:
+        if not re.fullmatch(r"\w+", symbol) and re.search(rf"{prefix}{re.escape(symbol)}\b", corpus):
+            found.add(symbol)
+    return found
+
+
+def _rust_variants(name: str, prefixes: tuple[str, ...]) -> set[str]:
+    variants = {_pascal_case(name)}
     for prefix in prefixes:
         if name.startswith(prefix) and len(name) > len(prefix):
-            stems.append(name[len(prefix) :])
-    patterns: list[re.Pattern[str]] = []
-    seen: set[str] = set()
-    for stem in stems:
-        pascal = _pascal_case(stem)
-        if pascal and pascal not in seen:
-            seen.add(pascal)
-            patterns.append(re.compile(rf"::{re.escape(pascal)}\b"))
-        snake = stem.lower()
-        if snake and snake not in seen and stem == name:
-            seen.add(snake)
-            patterns.append(re.compile(rf"\b{re.escape(snake)}\b"))
-    return tuple(patterns)
+            variants.add(_pascal_case(name[len(prefix) :]))
+    return variants - {""}
 
 
-def _is_entry_referenced(
-    entry: EnvRegistryEntry,
-    env_cfg: EnvConfig,
-    code_corpus: str,
-    rust_corpus: str,
-) -> bool:
-    if re.search(rf"\b{re.escape(entry.name)}\b", code_corpus):
-        return True
-    if entry.symbol and re.search(rf"\b{re.escape(entry.symbol)}\b", code_corpus):
-        return True
-    if env_cfg.rust_registry and rust_corpus:
-        for pat in _rust_symbol_patterns(entry.name, env_cfg.prefixes):
-            if pat.search(rust_corpus):
-                return True
-    return False
+def _referenced_keys(registry: EnvRegistry, env_cfg: EnvConfig, code: str, rust: str) -> set[str]:
+    names = {entry.name for entry in registry.entries}
+    symbols = {entry.symbol for entry in registry.entries if entry.symbol}
+    words = _references(names | symbols, code)
+    found = {entry.name for entry in registry.entries if entry.name in words or entry.symbol in words}
+    if env_cfg.rust_registry and rust:
+        variants = {name: _rust_variants(name, env_cfg.prefixes) for name in names - found}
+        qualified = _references({item for group in variants.values() for item in group}, rust, qualified=True)
+        snake = _references({name.lower() for name in variants}, rust)
+        found.update(name for name, forms in variants.items() if name.lower() in snake or forms & qualified)
+    return found
 
 
 def _select_doc_files(repo_files: list[str], env_cfg: EnvConfig) -> list[str]:
@@ -1040,8 +1042,7 @@ def _check_dead_and_docs(
     rust_chunks: list[str],
 ) -> list[Finding]:
     findings: list[Finding] = []
-    code_corpus = "\n".join(code_chunks)
-    rust_corpus = "\n".join(rust_chunks)
+    referenced = _referenced_keys(registry, env_cfg, "\n".join(code_chunks), "\n".join(rust_chunks))
 
     doc_files = _select_doc_files(repo_files, env_cfg)
     doc_parts: list[str] = []
@@ -1049,11 +1050,11 @@ def _check_dead_and_docs(
         text = read_source_text(repo_root / rel)
         if text is not None:
             doc_parts.append(text)
-    doc_corpus = "\n".join(doc_parts)
+    documented = _references({entry.name for entry in registry.entries}, "\n".join(doc_parts))
     docs_label = ", ".join(env_cfg.docs) if env_cfg.docs else "docs/ or README.md/AGENTS.md/CLAUDE.md"
 
     for entry in registry.entries:
-        if not _is_entry_referenced(entry, env_cfg, code_corpus, rust_corpus):
+        if entry.name not in referenced:
             findings.append(
                 Finding(
                     rule=RULE,
@@ -1064,7 +1065,7 @@ def _check_dead_and_docs(
                     fix=f"wire `{entry.name}` into code or remove it from `{env_cfg.registry}` and docs ({POLICY})",
                 )
             )
-        if entry.visibility == "public" and not re.search(rf"\b{re.escape(entry.name)}\b", doc_corpus):
+        if entry.visibility == "public" and entry.name not in documented:
             findings.append(
                 Finding(
                     rule=RULE,
