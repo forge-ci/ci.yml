@@ -6,8 +6,9 @@ import re
 from pathlib import Path
 
 from ci_lint.finding import Finding
-from ci_lint.rules.command_scan import Command, Scan, resolve_program
+from ci_lint.rules.command_scan import Command, Scan, cargo_subcommand, resolve_program, unwrap_command
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
+from ci_lint.rules.test_invocations import allowed
 
 _EMPTY = frozenset({"$null", "null", "~"})
 _ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
@@ -26,7 +27,6 @@ PINNED_VARS = frozenset(
         "SOLDR_LINT_PARALLELISM",
     }
 )
-_ALLOW_RE = re.compile(r"#\s*ci-lint:\s*allow\s+GEN-012\s+\S")
 _THREADS = re.compile(r"(?:^|\s)-Z\s*threads(?:=|\s+)\S+")
 _JOBS = re.compile(r"--jobs(?:-frontend)?(?:=.+)?|-j(?:[=$%0-9<+-].*)?")
 
@@ -47,12 +47,12 @@ def _override(entry: Setting) -> bool:
 
 
 def _flag(cmd: Command) -> str | None:
-    tokens = cmd.tokens
+    tokens = unwrap_command(cmd.tokens)
     if "--" in tokens:
         index = tokens.index("--")
         # Soldr build forwards the tail to Cargo. Test/run forward it to a child.
         program = resolve_program(tokens[:index])
-        if (program.name, *program.args[:1]) == _CARGO_RUSTC:
+        if (program.name, cargo_subcommand(program.args).name) == _CARGO_RUSTC:
             tokens = tokens[:index] + tokens[index + 1 :]
         elif program.via_soldr and program.name in _FORWARD:
             tokens = tokens[:index] + tokens[index + 1 :]
@@ -91,5 +91,5 @@ def check_gen_012(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
             "on this line with '# ci-lint: allow GEN-012 <reason>'.",
         )
         for (path, line), detail in sorted(hits.items())
-        if not _ALLOW_RE.search(sources[path][line - 1])
+        if not allowed(sources[path][line - 1], "GEN-012")
     ]

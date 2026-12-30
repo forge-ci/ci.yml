@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import ast
+import posixpath
 import re
 from collections.abc import Iterator
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
 
+from ci_lint.gha_ast import execution_fields
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.command_scan import (
     Command,
@@ -25,6 +27,7 @@ from ci_lint.rules.command_scan import (
     resolve_program,
     scan_repo,
     shell_lines,
+    unwrap_command,
     yaml_command_lines,
 )
 from ci_lint.rules.shell_substitutions import shell_bodies
@@ -140,33 +143,6 @@ def _config_settings(src: SourceFile) -> Iterator[Setting]:
         yield from _config_entries(src.path, stmt.line, stmt.cursor)
 
 
-def extra_scripts(root: Path, scan: Scan) -> list[SourceFile]:
-    """Follow literal local script invocations outside standard CI roots."""
-    paths = set(list_repo_files(root)) - {src.path for src in scan.sources}
-    extra: list[SourceFile] = []
-    pending = list(scan.commands)
-    while pending:
-        cmd = pending.pop()
-        program = resolve_program(cmd.tokens)
-        if program.name in _INTERPRETERS:
-            name = next((arg for arg in program.args if not arg.startswith("-")), "")
-        else:
-            name = cmd.tokens[0] if cmd.tokens else ""
-        path = name.removeprefix("./").replace("\\", "/")
-        if path not in paths or excluded_dir(path) or Path(path).suffix not in {"", ".py", ".sh", ".ps1", ".bash"}:
-            continue
-        paths.remove(path)
-        if (root / path).is_symlink():
-            continue
-        text = read_source_text(root / path)
-        if not text:
-            continue
-        python = path.endswith(".py")
-        extra.append(SourceFile(path, "python" if python else "shell", text))
-        pending.extend(commands_in("ci/step.py" if python else "ci/step.sh", text))
-    return extra
-
-
 OFF = frozenset({"0", "false", "off", "no"})
 _OFF_BRANCH = re.compile(r"""(?:&&|\|\|)\s*['"]?(?:0|false|off|no)['"]?(?=\s|\}|$)""", re.I)
 
@@ -195,6 +171,7 @@ class Setting:
 @dataclass(frozen=True)
 class ConsumerScan(Scan):
     writes: tuple[Setting, ...]
+    arrays: tuple[Command, ...]
 
 
 _SHELL_SOURCES = frozenset({SourceKind.YAML, SourceKind.SHELL})
@@ -251,29 +228,116 @@ def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
             start = 0
 
 
+_CD = "cd"
+_CARGO_FILES = ("config", "config.toml")
+_SCRIPT_SUFFIXES = frozenset({"", ".py", ".sh", ".ps1", ".bash"})
+
+
+@dataclass(frozen=True)
+class _Execution:
+    path: str
+    directory: str = "."
+
+
+def _locations(src: SourceFile, commands: list[Command], initial: str) -> Iterator[_Execution]:
+    """Track literal cd within a step and pass its directory to delegated scripts."""
+    fields = execution_fields(src.text) if SourceKind(src.kind) is SourceKind.YAML else None
+    directories = (
+        {line: run for run in fields.runs for line in range(run.span.line, run.span.end_line + 1)} if fields else {}
+    )
+    cwd = initial
+    previous = None
+    for cmd in sorted(commands, key=lambda c: c.line):
+        step = directories.get(cmd.line)
+        if step != previous:
+            cwd = step.directory if step else initial
+            previous = step
+        program = resolve_program(cmd.tokens)
+        if program.name == _CD and program.args:
+            cwd = posixpath.normpath(posixpath.join(cwd, program.args[-1]))
+        elif program.via_soldr or program.name == _CARGO:
+            yield _Execution("", cwd)
+        elif cmd.tokens:
+            name = cmd.tokens[0]
+            if program.name in _INTERPRETERS:
+                name = next((arg for arg in program.args if not arg.startswith("-")), "")
+            if name:
+                yield _Execution(posixpath.normpath(posixpath.join(cwd, name.replace("\\", "/"))), cwd)
+
+
+def _cargo_configs(directory: str, paths: set[str]) -> Iterator[str]:
+    path = Path(posixpath.normpath(directory))
+    for base in (path, *path.parents):
+        for name in _CARGO_FILES:
+            candidate = (base / ".cargo" / name).as_posix()
+            if candidate in paths:
+                yield candidate
+                break  # Cargo prefers the extensionless file if both exist.
+
+
+def _load_script(root: Path, path: str) -> SourceFile | None:
+    if excluded_dir(path) or Path(path).suffix not in _SCRIPT_SUFFIXES or (root / path).is_symlink():
+        return None
+    text = read_source_text(root / path)
+    if not text:
+        return None
+    return SourceFile(path, "python" if path.endswith(".py") else "shell", text)
+
+
+def _commands(src: SourceFile, original: list[Command], arrays: list[Command]) -> list[Command]:
+    items = list(_array_commands(src))
+    covered = {n for a in items for n in range(a.command.line, a.end + 1)}
+    commands = [cmd for cmd in original if cmd.line not in covered]
+    commands.extend(a.command for a in items)
+    arrays.extend(_normalize(a.command) for a in items)
+    if SourceKind(src.kind) is SourceKind.PYTHON and "-" in src.text:
+        commands.extend(_soldr_argv(src))
+    return [_normalize(cmd) for cmd in commands]
+
+
+def _config_sources(root: Path, paths: set[str]) -> Iterator[SourceFile]:
+    for path in sorted(paths):
+        if not (root / path).is_symlink():
+            yield SourceFile(path, "toml", read_source_text(root / path) or "")
+
+
 def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
     if isinstance(scan, ConsumerScan):
         return scan
     base = scan or scan_repo(root)
-    extra = extra_scripts(root, base)
-    commands = list(base.commands)
-    for src in extra:
-        name = "ci/step.py" if SourceKind(src.kind) is SourceKind.PYTHON else "ci/step.sh"
-        commands.extend(Command(c.tokens, src.path, c.line, c.raw) for c in commands_in(name, src.text))
-    for path in _CONFIGS:
-        if (root / path).is_file() and not (root / path).is_symlink():
-            extra.append(SourceFile(path, "toml", read_source_text(root / path) or ""))
-    sources = (*base.sources, *extra)
-    arrays = [item for src in sources for item in _array_commands(src)]
-    # Array elements are data, not standalone shell invocations.
-    covered = {(a.command.path, n) for a in arrays for n in range(a.command.line, a.end + 1)}
-    commands = [cmd for cmd in commands if (cmd.path, cmd.line) not in covered]
-    commands.extend(a.command for a in arrays)
-    for src in sources:
-        if SourceKind(src.kind) is SourceKind.PYTHON and "-" in src.text:
-            commands.extend(_soldr_argv(src))
-    expanded = Scan(sources, tuple(_normalize(cmd) for cmd in commands))
-    return ConsumerScan(expanded.sources, expanded.commands, tuple(settings(expanded)))
+    paths = set(list_repo_files(root))
+    sources = {src.path: src for src in base.sources}
+    indexed: dict[str, list[Command]] = {}
+    for cmd in base.commands:
+        indexed.setdefault(cmd.path, []).append(cmd)
+    arrays: list[Command] = []
+    commands = {path: _commands(src, indexed.get(path, []), arrays) for path, src in sources.items()}
+    pending = [_Execution(path) for path in sources]
+    seen: set[_Execution] = set()
+    configs = set(_cargo_configs(".", paths)) | set(_CONFIGS[2:])
+    while pending:
+        site = pending.pop()
+        if site in seen or site.path not in paths:
+            continue
+        seen.add(site)
+        if site.path not in sources:
+            src = _load_script(root, site.path)
+            if not src:
+                continue
+            sources[site.path] = src
+            name = "ci/step.py" if SourceKind(src.kind) is SourceKind.PYTHON else "ci/step.sh"
+            original = [Command(c.tokens, src.path, c.line, c.raw) for c in commands_in(name, src.text)]
+            commands[site.path] = _commands(src, original, arrays)
+        for target in _locations(sources[site.path], commands[site.path], site.directory):
+            if target.path:
+                pending.append(target)
+            else:
+                configs.update(_cargo_configs(target.directory, paths))
+    expanded = Scan(
+        (*sources.values(), *_config_sources(root, configs & paths)),
+        tuple(c for group in commands.values() for c in group),
+    )
+    return ConsumerScan(expanded.sources, expanded.commands, tuple(settings(expanded)), tuple(arrays))
 
 
 def _normalize(cmd: Command) -> Command:
@@ -390,7 +454,7 @@ def _inline_config(cmd: Command) -> Iterator[Setting]:
     program = resolve_program(cmd.tokens)
     if not program.via_soldr and program.name != _CARGO:
         return
-    args = iter(cmd.tokens)
+    args = iter(unwrap_command(cmd.tokens))
     for arg in args:
         if arg == "--":
             break
@@ -420,7 +484,7 @@ def _command_settings(scan: Scan) -> Iterator[Setting]:
 def settings(scan: Scan) -> Iterator[Setting]:
     yield from _command_settings(scan)
     for src in scan.sources:
-        if src.path in _CONFIGS:
+        if src.path in _CONFIGS or src.path.endswith(("/.cargo/config", "/.cargo/config.toml")):
             yield from _config_settings(src)
         elif SourceKind(src.kind) is SourceKind.PYTHON:
             yield from _python_settings(src)
@@ -435,8 +499,15 @@ def settings(scan: Scan) -> Iterator[Setting]:
 
 
 def _yaml_settings(src: SourceFile) -> Iterator[Setting]:
+    fields = execution_fields(src.text)
+    if fields is not None:
+        for field in fields.environment:
+            yield Setting(src.path, field.span.line, field.key, field.value.strip(), yaml_mapping=True)
+        return
+    # Without YAML tooling, keep the line fallback out of command payloads.
+    commands = {item.line for item in yaml_command_lines(src.text)}
     for n, line in enumerate(src.text.splitlines(), 1):
-        if line.lstrip().startswith("#"):
+        if n in commands or line.lstrip().startswith("#"):
             continue
         for match in _MAPPING.finditer(line):
             yield Setting(src.path, n, match[1], match[2].strip().strip("'\""), yaml_mapping=True)

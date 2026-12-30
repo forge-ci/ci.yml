@@ -459,7 +459,7 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
     if _ENV_ASSIGN_RE.match(tokens[0]):
         return 1
     if head in _PREFIX_WORDS:
-        return _skip_flags(tokens, 1, frozenset({"-u"}))
+        return _module_or_self(tokens, _skip_flags(tokens, 1, frozenset({"-u", "--unset"})))
     if head == "nice":
         return _skip_flags(tokens, 1, frozenset({"-n"}))
     if head == "timeout":
@@ -475,13 +475,20 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
     return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else 0
 
 
+def unwrap_command(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    """Consume launcher options and their separators, preserving the Soldr argv."""
+    while skip := _strip_one(tokens):
+        tokens = tokens[skip:]
+    return tokens
+
+
 def resolve_program(tokens: tuple[str, ...]) -> Program:
     via_soldr = False
     while tokens:
         skip = _strip_one(tokens)
         if not skip and program_name(tokens[0]) == "soldr":
             via_soldr = True
-            skip = _skip_flags(tokens, 1, frozenset())
+            skip = _skip_flags(tokens, 1, frozenset({"--jobs", "--jobs-frontend"}))
         if not skip:
             break
         tokens = tokens[skip:]
@@ -491,6 +498,7 @@ def resolve_program(tokens: tuple[str, ...]) -> Program:
     return Program(name, tokens[1:], via_soldr)
 
 
+_CARGO_NAME = "cargo"
 _TEST_ALIASES = frozenset({"test", "nextest"})
 _TEST_PROGRAMS = frozenset({"cargo", "cargo-nextest"})
 
@@ -500,6 +508,9 @@ def test_command(tokens: tuple[str, ...]) -> TestCommand | None:
     program = resolve_program(tokens)
     if program.via_soldr and program.name in _TEST_ALIASES:
         return find_test_invocation(("cargo", program.name, *program.args), executable_only=True)
+    if program.name == _CARGO_NAME:
+        sub = cargo_subcommand(program.args)
+        return find_test_invocation((program.name, sub.name, *sub.args), executable_only=True)
     if program.name in _TEST_PROGRAMS:
         return find_test_invocation((program.name, *program.args), executable_only=True)
     return None

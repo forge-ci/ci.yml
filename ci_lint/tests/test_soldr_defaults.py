@@ -522,3 +522,115 @@ export SOLDR_CACHE_ENABLED=1
         self.assertEqual([3, 4], [f.line for f in check_gen_012(self.root)])
         self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_wrapper_separators(self) -> None:
+        self.write(
+            "ci/run.sh",
+            """uv run -- soldr --no-cache cargo build --jobs "$N"
+env -- soldr --no-cache cargo build -j1
+env -- soldr test -- --test-threads=1
+uv run -- env -- soldr cargo run -- other --no-cache -j1
+env -- make -j1 --no-cache
+""",
+        )
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual([1, 2], [f.line for f in check(self.root)])
+        self.assertEqual([3], [f.line for f in check_rust_017(self.root)])
+
+    def test_global_options(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """soldr cargo +nightly rustc -- -Zthreads=1
+soldr cargo --color always rustc -- -Zthreads=1
+soldr cargo --color never run -- other -Zthreads=1
+soldr cargo +nightly --color always test -- --test-threads=1
+""",
+        )
+        self.assertEqual([1, 2], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([4], [f.line for f in check_rust_017(self.root)])
+
+    def test_delegated_serial(self) -> None:
+        self.workflow("python tools/run.py")
+        self.write(
+            "tools/run.py",
+            """subprocess.run(["soldr","cargo","test","--","--test-threads=1"])
+subprocess.run(["soldr","test","--","--test-threads=1"]) # ci-lint: allow RUST-017 shared port
+""",
+        )
+        self.write(
+            "action.yml",
+            """runs:
+  using: composite
+  steps:
+    - run: |
+        cmd=(soldr cargo test -- --test-threads=1)
+        "${cmd[@]}"
+""",
+        )
+        self.assertEqual(
+            [("action.yml", 5), ("tools/run.py", 1)], sorted((f.path, f.line) for f in check_rust_017(self.root))
+        )
+
+    def test_quoted_exception(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """soldr cargo build -j1; echo "# ci-lint: allow GEN-012 example"
+soldr cargo test -- --test-threads=1; echo "# ci-lint: allow RUST-017 example"
+soldr build -j1 # ci-lint: allow GEN-012 timing
+""",
+        )
+        self.assertEqual([1], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([2], [f.line for f in check_rust_017(self.root)])
+
+    def test_folded_env_and_payload(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """env:
+  SOLDR_CACHE_ENABLED: >-
+    0
+  SOLDR_PARALLEL_FRONTEND: >-
+    0
+  RUST_TEST_THREADS: >-
+    1
+jobs:
+  check:
+    steps:
+      - run: |
+          echo '{"SOLDR_CACHE_ENABLED":"0","SOLDR_JOBS":"1","RUST_TEST_THREADS":"1"}'
+""",
+        )
+        self.assertEqual([2], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([6], [f.line for f in check_rust_017(self.root)])
+        self.assertFalse(check_gen_012(self.root))
+        self.assertEqual(1, len(check_cache_010(self.ci, self.root)))
+
+    def test_nested_config(self) -> None:
+        self.write("lib/.cargo/config.toml", '[build]\njobs = 1\nrustflags = ["-Zthreads=1"]')
+        self.write("unused/.cargo/config.toml", "[build]\njobs = 2")
+        self.workflow("cd lib && soldr cargo build")
+        self.assertEqual([2, 3], [f.line for f in check_gen_012(self.root)])
+        self.write(
+            ".github/workflows/release.yml",
+            """jobs:
+  check:
+    steps:
+      - working-directory: lib/sub
+        run: soldr cargo build
+      - working-directory: unused
+        run: make
+""",
+        )
+        self.assertEqual([2, 3], [f.line for f in check_gen_012(self.root)])
+
+    def test_inherited_directory(self) -> None:
+        self.write("lib/.cargo/config.toml", "[build]\njobs = 1")
+        self.write("lib/tools/run.py", 'subprocess.run(["soldr","cargo","build","--no-cache"])')
+        self.workflow("cd lib && python tools/run.py")
+        self.assertEqual(["lib/.cargo/config.toml"], [f.path for f in check_gen_012(self.root)])
+        self.assertEqual(["lib/tools/run.py"], [f.path for f in check_gen_048(self.root)])
+
+    def test_config_precedence(self) -> None:
+        self.write("lib/.cargo/config", "[build]\ntarget-dir = 'target'")
+        self.write("lib/.cargo/config.toml", "[build]\njobs = 1")
+        self.workflow("cd lib && soldr build")
+        self.assertFalse(check_gen_012(self.root))

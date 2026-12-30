@@ -24,7 +24,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
 
-from ci_lint.gha_ast import composite_steps, parse_workflow_ast
+from ci_lint.gha_ast import composite_steps, extract_inline_comment, parse_workflow_ast
 from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.tools import CI_SCRIPT_RE, ENV_ASSIGN_RE, SUBPROCESS_METHODS
 from ci_lint.workflow_scan import (
@@ -91,7 +91,7 @@ _CARGO_VAR_RE = re.compile(r"^\$\{?CARGO[A-Z_]*\}?$")
 
 
 def allowed(raw: str, rule: str) -> bool:
-    return re.search(rf"ci-lint:\s*allow\s+{re.escape(rule)}\s+\S", raw) is not None
+    return re.search(rf"ci-lint:\s*allow\s+{re.escape(rule)}\s+\S", extract_inline_comment(raw)) is not None
 
 
 def _strip_comment(line: str) -> str:

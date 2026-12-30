@@ -555,7 +555,7 @@ def _advance_double_quote(raw_line: str, idx: int) -> int:
     return n
 
 
-def _extract_inline_comment(raw_line: str) -> str:
+def extract_inline_comment(raw_line: str) -> str:
     idx = 0
     n = len(raw_line)
     while idx < n:
@@ -574,7 +574,7 @@ def _extract_inline_comment(raw_line: str) -> str:
 def _build_comment_ledger(lines: tuple[str, ...]) -> tuple[CommentEntry, ...]:
     entries: list[CommentEntry] = []
     for idx, raw in enumerate(lines):
-        comment = _extract_inline_comment(raw)
+        comment = extract_inline_comment(raw)
         if comment:
             entries.append(CommentEntry(line=idx + 1, text=comment))
     return tuple(entries)
@@ -1704,3 +1704,65 @@ def extract_fromjson_accesses(root: ExprNode) -> tuple[FromJsonAccess, ...]:
         if producer is not None:
             guarded.add(producer)
     return tuple(out)
+
+
+@dataclass(frozen=True)
+class RunDirectory:
+    span: SourceSpan
+    directory: str
+
+
+@dataclass(frozen=True)
+class ExecutionFields:
+    environment: tuple[ScalarField, ...]
+    runs: tuple[RunDirectory, ...]
+
+
+def _child(node: _YamlNode | None, key: str) -> _YamlNode | None:
+    if node is not None and _is_mapping(node):
+        for pair in _mapping_pairs(node):
+            if _is_scalar(pair.key) and _scalar_value(pair.key) == key:
+                return pair.value
+    return None
+
+
+def _workdir(node: _YamlNode | None, default: str) -> str:
+    directory = _child(node, "working-directory")
+    return _scalar_value(directory) if directory is not None and _is_scalar(directory) else default
+
+
+def _default_dir(node: _YamlNode, default: str) -> str:
+    return _workdir(_child(_child(node, "defaults"), "run"), default)
+
+
+def _scope_env(node: _YamlNode, lines: tuple[str, ...]) -> tuple[ScalarField, ...]:
+    env = _child(node, "env")
+    return _collect_mapping_scalars(env, lines, {}) if env is not None else ()
+
+
+def execution_fields(text: str) -> ExecutionFields | None:
+    """Decode only actual env scopes and run directories, including composite steps."""
+    root = _compose_yaml_root(text).root
+    if root is None:
+        return None
+    lines = tuple(text.splitlines())
+    env = list(_scope_env(root, lines))
+    runs: list[RunDirectory] = []
+    default = _default_dir(root, ".")
+    jobs = _child(root, "jobs")
+    scopes = [pair.value for pair in _mapping_pairs(jobs)] if jobs and _is_mapping(jobs) else []
+    composite = _child(root, "runs")
+    if composite is not None:
+        scopes.append(composite)
+    for scope in scopes:
+        env.extend(_scope_env(scope, lines))
+        steps = _child(scope, "steps")
+        if steps is None or not _is_sequence(steps):
+            continue
+        directory = _default_dir(scope, default)
+        for step in _sequence_items(steps):
+            env.extend(_scope_env(step, lines))
+            run = _child(step, "run")
+            if run is not None and _is_scalar(run):
+                runs.append(RunDirectory(_span_of(run, len(lines)), _workdir(step, directory)))
+    return ExecutionFields(tuple(env), tuple(runs))

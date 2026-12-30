@@ -33,7 +33,7 @@ import ast
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
-from ci_lint.rules.command_scan import test_command
+from ci_lint.rules.command_scan import Reported, test_command
 from ci_lint.rules.soldr_settings import ConsumerScan, SourceKind, consumer_scan
 from ci_lint.rules.test_invocations import (
     CommandSite,
@@ -135,19 +135,20 @@ def _calls_cargo_test_helper(script: Path) -> bool:
 
 _THREAD_ENV = frozenset({"RUST_TEST_THREADS", "NEXTEST_TEST_THREADS", "SOLDR_NEXTEST_MAX_THREADS"})
 _ONE = "1"
-_SCRIPT_KINDS = frozenset({SourceKind.SHELL, SourceKind.TOML, SourceKind.DOCKER})
+_SCRIPT_KINDS = frozenset({SourceKind.SHELL, SourceKind.TOML, SourceKind.DOCKER, SourceKind.PYTHON})
 
 
 def _script_invocations(scan: ConsumerScan) -> list[TestInvocation]:
     """Supplement the parsed workflow and delegated Python sites with command scripts."""
+    sources = {src.path: src.text.splitlines() for src in scan.sources}
     scripts = {src.path for src in scan.sources if SourceKind(src.kind) in _SCRIPT_KINDS}
     out: list[TestInvocation] = []
-    for cmd in scan.commands:
-        if cmd.path not in scripts:
-            continue
+    commands = [cmd for cmd in scan.commands if cmd.path in scripts]
+    for cmd in (*commands, *scan.arrays):
         found = test_command(cmd.tokens)
         if found:
-            site = CommandSite(cmd.tokens, cmd.path, cmd.line, f"line {cmd.line}", cmd.raw)
+            raw = sources[cmd.path][cmd.line - 1]
+            site = CommandSite(cmd.tokens, cmd.path, cmd.line, f"line {cmd.line}", raw)
             out.append(TestInvocation(found.kind, found.args, site))
     return out
 
@@ -172,12 +173,18 @@ def _serial_defaults(scan: ConsumerScan) -> list[Finding]:
 def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Finding]:  # noqa: C901
     scan = scan or consumer_scan(repo_root)
     findings = _serial_defaults(scan)
+    seen: set[Reported] = set()
     for inv in iter_test_invocations(repo_root) + _script_invocations(scan):
         flag = _serializing_flag(inv.args)
         if flag is None or allowed(inv.site.raw, RULE):
             continue
         if flag not in NOCAPTURE_FLAGS and inv.kind == "cargo-test" and _selects_single_test(inv.args):
             continue
+        if inv.site.line:
+            site = Reported(inv.site.path, inv.site.line, flag)
+            if site in seen:
+                continue
+            seen.add(site)
         what = "cargo nextest run" if inv.kind == "nextest" else "cargo test"
         findings.append(
             Finding(
