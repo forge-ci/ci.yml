@@ -420,10 +420,9 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
         return tuple(_echo_text(words).splitlines())
     if cmd.tokens[0] != _PRINTF or not words:
         return tuple(" ".join(words).splitlines())
-    if words[0] == "--" and len(words) > 1:
-        words = words[1:]
-    fmt = _record_escapes(words[0])
-    values = words[1:]
+    offset = 1 if words[0] == "--" and len(words) > 1 else 0
+    fmt = _record_escapes(words[offset])
+    values = words[offset + 1 :]
     conversions = re.compile(r"%[%sbdiu]")
     size = sum(m[0] != "%%" for m in conversions.finditer(fmt))
     if not size:
