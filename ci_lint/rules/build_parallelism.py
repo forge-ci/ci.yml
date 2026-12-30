@@ -10,10 +10,10 @@ from ci_lint.rules.command_scan import (
     Command,
     Program,
     Scan,
+    build_arguments,
     cargo_subcommand,
     forwarded_nextest,
     resolve_program,
-    unwrap_command,
 )
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
 from ci_lint.rules.test_invocations import NEXTEST_JOB_FLAGS, command_allowed, job_option
@@ -22,7 +22,7 @@ _EMPTY = frozenset({"$null", "null", "~"})
 _ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
 _FRONTEND = "ZCCACHE_FRONTEND_JOBS"
 _ADAPTIVE = "adaptive"
-_FORWARD = frozenset({"build", "check", "rustc"})
+_FORWARD = frozenset({"check", "rustc"})
 _CARGO = "cargo"
 _CARGO_RUSTC = (_CARGO, "rustc")
 _NEXTEST = frozenset({"nextest", "cargo-nextest"})
@@ -86,12 +86,11 @@ def _forwarded_build_jobs(tokens: tuple[str, ...]) -> str | None:
 
 
 def _flag(cmd: Command) -> str | None:
-    tokens = unwrap_command(cmd.tokens)
+    tokens = build_arguments(cmd.tokens)
     if "--" in tokens:
         if jobs := _forwarded_build_jobs(tokens):
             return jobs
         index = tokens.index("--")
-        # Soldr build forwards the tail to Cargo. Test/run forward it to a child.
         program = resolve_program(tokens[:index])
         if (program.name, cargo_subcommand(program.args).name) == _CARGO_RUSTC:
             tokens = tokens[:index] + tokens[index + 1 :]

@@ -28,6 +28,7 @@ from ci_lint.rules.test_invocations import (
     OTHER_OUTPUT,
     TestCommand,
     find_test_invocation,
+    heredoc_redirect,
     is_cargo_token,
     split_commands,
     split_with_assignments,
@@ -150,31 +151,48 @@ def source_files(repo_root: Path) -> list[SourceFile]:
     return out
 
 
-_CAT_DOC = re.compile(
-    r"""^\s*(?:/usr/bin/)?cat(?=[\s<>])\s*(?:1?>{1,2}\s*[^\s<>]+\s*)?<<-?\s*(['"]?)([^\s'"<>;&|]+)\1(?=[\s<>;&|]|$)"""
-)
+def _document_destination(producer: str, consumer: str) -> str | None:
+    """None means executable stdin. Otherwise preserve cat's output destination."""
+    records = split_with_assignments(producer)
+    if not records:
+        return OTHER_OUTPUT
+    program = resolve_program(records[0])
+    if program.name != "cat":
+        return None if _shell_source(program) is None else OTHER_OUTPUT
+    destination = records[0][-1]
+    if not consumer or destination in (OTHER_OUTPUT, ENV_DESTINATION):
+        return destination
+    target = split_with_assignments(consumer)
+    if target and _shell_source(resolve_program(target[0])) is None:
+        return None
+    # Preserve existing tee and Out-File destination handling.
+    return split_with_assignments(producer + "|" + consumer)[0][-1]
 
 
-def _cat_documents(lines: list[SourceLine]) -> list[SourceLine]:
-    """Literal cat input is data. Keep its output records at their physical sites."""
+def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
+    """Retain source sites for shell input and literal environment records."""
     if not any("<<" in line.text for line in lines):
         return lines
     result: list[SourceLine] = []
     source = iter(lines)
     ends = {item.text.strip(): item.line for item in lines}
     for line in source:
-        match = _CAT_DOC.match(line.text)
-        if not match or ends.get(match[2], 0) <= line.line:
-            result.append(line)
-            continue
         result.append(line)
-        # Reuse the normal destination parser for redirects before or after <<.
-        records = split_with_assignments(line.text)
-        destination = records[0][-1] if records else ""
+        match = heredoc_redirect(line.text)
+        if not match:
+            continue
+        word, producer, consumer = match
+        delimiter = word.strip("\"'")
+        if ends.get(delimiter, 0) <= line.line:
+            continue
+        destination = _document_destination(producer, consumer)
         for item in source:
-            if item.text.strip() == match[2]:
+            if item.text.strip() == delimiter:
                 break
-            if not match[1]:
+            if destination is None:
+                result.append(item)
+                continue
+            if word == delimiter:
                 # Only an unquoted delimiter permits command substitution.
                 result.extend(SourceLine(body, item.line) for body in shell_bodies(item.text)[1:])
             if destination != OTHER_OUTPUT:
@@ -187,7 +205,7 @@ def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
     out: list[SourceLine] = []
     buf = ""
     start = 0
-    for item in _cat_documents(lines):
+    for item in _shell_documents(lines):
         if not buf:
             start = item.line
         stripped = item.text.rstrip()
@@ -752,6 +770,17 @@ def unwrap_command(tokens: tuple[str, ...]) -> tuple[str, ...]:
     return launch(tokens).tokens
 
 
+def build_arguments(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    """Only soldr build forwards its first separator's tail as Cargo options."""
+    tokens = unwrap_command(tokens)
+    if "--" in tokens:
+        index = tokens.index("--")
+        program = resolve_program(tokens[:index])
+        if program.via_soldr and program.name == "build":
+            return tokens[:index] + tokens[index + 1 :]
+    return tokens
+
+
 def resolve_program(tokens: tuple[str, ...]) -> Program:
     tokens = unwrap_command(tokens)
     via_soldr = False
@@ -812,15 +841,16 @@ _SHELLS = frozenset({"bash", "sh", "dash", "zsh", "ksh", "ash"})
 _SHELL_FILES = frozenset({"--rcfile", "--init-file"})
 
 
-def _command_string(program: Program) -> str:
-    """Only -c in the option prefix selects an executable string, in any cluster order."""
+def _shell_source(program: Program) -> str | None:
+    """Return a -c string, None for executable stdin, or empty for other input."""
     if program.name not in _SHELLS:
         return ""
-    execute = False
-    options = iter(program.args)
+    execute = stdin = False
+    options = iter(arg for arg in program.args if arg not in (ENV_DESTINATION, OTHER_OUTPUT))
     for option in options:
         if option in ("--", "-"):
-            return next(options, "") if execute else ""
+            option = next(options, "")
+            break
         if option in _SHELL_FILES:
             next(options, None)
         elif option.startswith("--"):
@@ -829,11 +859,16 @@ def _command_string(program: Program) -> str:
             if "n" in option and option.startswith("-"):
                 return ""
             execute |= option.startswith("-") and "c" in option
+            stdin |= option.startswith("-") and "s" in option
             if "o" in option or "O" in option:
                 next(options, None)
         else:
-            return option if execute else ""
-    return ""
+            break
+    else:
+        option = ""
+    if execute:
+        return option
+    return None if stdin or not option else ""
 
 
 def assignment_commands(path: str, lines: list[SourceLine]) -> list[Command]:
@@ -889,7 +924,7 @@ def inline_shell(program: Program, *, keep_assignments: bool = False) -> list[tu
     pending = [program]
     out: list[tuple[str, ...]] = []
     while pending:
-        for tokens in _shell_tokens(_command_string(pending.pop()), keep_assignments):
+        for tokens in _shell_tokens(_shell_source(pending.pop()) or "", keep_assignments):
             out.append(tokens)
             pending.append(resolve_program(tokens))
     return out
@@ -902,7 +937,7 @@ def _expanded(source: SourceFile) -> list[Command]:
     while pending:
         cmd = pending.pop()
         out.append(cmd)
-        text = _command_string(resolve_program(cmd.tokens))
+        text = _shell_source(resolve_program(cmd.tokens))
         if text:
             out.append(
                 Command(
