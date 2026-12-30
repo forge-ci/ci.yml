@@ -1652,3 +1652,22 @@ cat <<-EOF|bash
         self.write("local.toml", "[build]\njobs=1")
         self.write("lib/local.toml", "[build]\nrustflags=['--cfg','example']")
         self.assertFalse(check_gen_012(self.root))
+
+    def test_scalar_here_strings(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            r"""jobs:
+  check:
+    steps:
+      - run: bash <<< 'SOLDR_CACHE_ENABLED=0 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 soldr cargo test'
+      - run: "bash <<< 'echo ok'; bash <<< 'export CARGO_BUILD_JOBS=1'"
+      - run: |
+          bash <<< $'echo ok\nexport CARGO_BUILD_JOBS=1'
+          bash -n <<< $'export CARGO_BUILD_JOBS=1'
+          bash <<< 'echo ok' && bash <<< 'soldr build -j2'
+""",
+        )
+        self.assertEqual([4, 5, 7, 9], sorted(f.line for f in check_gen_012(self.root)))
+        self.assertEqual([4], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([4], [f.line for f in check_rust_017(self.root)])

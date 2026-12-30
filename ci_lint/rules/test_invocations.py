@@ -19,7 +19,7 @@ import ast
 import functools
 import re
 import shlex
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -157,18 +157,31 @@ class Heredoc:
     consumer: str = ""
 
 
-def heredoc_redirect(line: str) -> Heredoc | None:
+def heredoc_redirects(line: str) -> Iterator[Heredoc]:
+    """Resolve input separately for each pipeline, excluding quoted separators."""
+    if "<<" not in line:
+        return
+    text = _strip_comment(line)
+    start = 0
+    for match in _DOCUMENT_TOKEN.finditer(text):
+        if match["boundary"] and match[0] not in {"|", "|&"}:
+            if doc := _pipeline_input(text[start : match.start()]):
+                yield doc
+            start = match.end()
+    if doc := _pipeline_input(text[start:]):
+        yield doc
+
+
+def _pipeline_input(line: str) -> Heredoc | None:
     """Return delimiter word, producer and immediate pipe consumer, preserving quotes."""
     start = 0
     word = producer = operator = ""
-    for match in _DOCUMENT_TOKEN.finditer(_strip_comment(line)):
+    for match in _DOCUMENT_TOKEN.finditer(line):
         if match["boundary"]:
             if producer:
                 return Heredoc(word, producer, operator, line[start : match.start()])
             if word:
                 producer = line[start : match.start()]
-                if match[0] not in {"|", "|&"}:
-                    return Heredoc(word, producer, operator)
             start = match.end()
         elif match["redirect"] and match[0].startswith(("<<", "0<<")):
             word = match["target"]
