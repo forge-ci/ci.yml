@@ -1671,3 +1671,95 @@ cat <<-EOF|bash
         self.assertEqual([4], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
         self.assertEqual([4], [f.line for f in check_rust_017(self.root)])
+
+    def test_mixed_declaration_operands(self) -> None:
+        self.workflow("""export PATH SOLDR_CACHE_ENABLED=0 CARGO_BUILD_JOBS=1 RUST_TEST_THREADS=1 ZCCACHE_FRONTEND_JOBS=1
+          declare -x PATH ZCCACHE_FRONTEND_JOBS=1
+          typeset -x HOME SOLDR_NATIVE_CACHE=0
+          readonly PATH CARGO_BUILD_JOBS=1
+          builtin export PATH RUST_TEST_THREADS=1
+          command export -- HOME SOLDR_CACHE_ENABLED=0
+          other PATH CARGO_BUILD_JOBS=1
+          unset PATH RUST_TEST_THREADS
+          env PATH=/bin other SOLDR_CACHE_ENABLED=0
+          export -n PATH CARGO_BUILD_JOBS=1
+          soldr cargo test""")
+        self.assertEqual([5, 6, 8], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5, 7, 10], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 7, 10], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual([5, 9], [f.line for f in check_rust_017(self.root)])
+
+    def test_blank_environment_records(self) -> None:
+        self.workflow(r"""printf '\nSOLDR_CACHE_ENABLED=0\nCARGO_BUILD_JOBS=1\nRUST_TEST_THREADS=1\n' >> "$GITHUB_ENV"
+          printf '%s\n' '' SOLDR_NATIVE_CACHE=0 '' ZCCACHE_FRONTEND_JOBS=1 | tee -a "$GITHUB_ENV"
+          printf '\nSOLDR_CACHE_ENABLED=0\n' >> "${GITHUB_ENV}.bak"
+          printf '\nCARGO_BUILD_JOBS=1\n'
+          echo "note CARGO_BUILD_JOBS=1" >> "$GITHUB_ENV" """)
+        self.assertEqual([5, 6], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 6], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual([5], [f.line for f in check_rust_017(self.root)])
+
+    def test_continued_exception_sites(self) -> None:
+        self.workflow("bash ci/check.sh")
+        for op in ("|", "&&", "||", ";"):
+            with self.subTest(op=op):
+                self.write(
+                    "ci/check.sh",
+                    f"""soldr cargo build -j1 {op} \\
+  tee build.log; soldr cargo test -j1 # ci-lint: allow GEN-012 test-only memory
+soldr cargo nextest run -j1 {op} \\
+  tee test.log; soldr test -- --test-threads=1 # ci-lint: allow RUST-017 device
+echo ok {op} \\
+  soldr build -j2
+""",
+                )
+                self.assertEqual([1, 6], [f.line for f in check_gen_012(self.root)])
+                self.assertEqual([3], [f.line for f in check_rust_017(self.root)])
+
+    def test_continued_workflow_sites(self) -> None:
+        self.workflow(r"""soldr cargo build -j1 | \
+            tee build.log; soldr cargo test -j1 # ci-lint: allow GEN-012 test-only memory
+          soldr cargo nextest run -j1 | \
+            tee log; soldr test -- --test-threads=1 # ci-lint: allow RUST-017 device
+          export PATH CARGO_BUILD_\
+          JOBS=1
+          echo SOLDR_CACHE_ENABLED=0 | \
+            tee -a "$GITHUB_ENV" """)
+        self.assertEqual([5, 9], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+        self.assertEqual([11], [f.line for f in check_gen_048(self.root)])
+
+    def test_environment_record_boundaries(self) -> None:
+        self.workflow(r"""echo -n CARGO_BUILD_JOBS=1 >> "$GITHUB_ENV"
+          echo -e '\nCARGO_BUILD_JOBS=1' >> "$GITHUB_ENV"
+          printf '%s' 'note=' 'CARGO_BUILD_JOBS=1' >> "$GITHUB_ENV"
+          printf '%s' 'CARGO_BUILD_JOBS=' '1' >> "$GITHUB_ENV"
+          printf '%b' '\nRUST_TEST_THREADS=1\n' >> "$GITHUB_ENV"
+          echo -E '\nSOLDR_CACHE_ENABLED=0' >> "$GITHUB_ENV"
+          echo -e '\nSOLDR_CACHE_ENABLED=0' >> "${GITHUB_ENV}.bak" """)
+        self.assertEqual([5, 6, 8], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([9], [f.line for f in check_rust_017(self.root)])
+        self.assertFalse(check_gen_048(self.root))
+
+    def test_comment_backslash_and_printf_options(self) -> None:
+        self.workflow(r"""echo ok # prepare \
+          export PATH CARGO_BUILD_JOBS=1
+          # setup \
+          export RUST_TEST_THREADS=1
+          printf -- '\nSOLDR_CACHE_ENABLED=0\n' >> "$GITHUB_ENV"
+          printf -v record 'CARGO_BUILD_JOBS=1' >> "$GITHUB_ENV"
+          echo "# literal" && export \
+            PATH ZCCACHE_FRONTEND_JOBS=1""")
+        self.assertEqual([6, 11], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([8], [f.line for f in check_rust_017(self.root)])
+        self.assertEqual([9], [f.line for f in check_gen_048(self.root)])
+
+    def test_declaration_option_controls(self) -> None:
+        self.workflow("""export -np CARGO_BUILD_JOBS=1
+          declare +x SOLDR_CACHE_ENABLED=0
+          typeset +x RUST_TEST_THREADS=1
+          export -p PATH CARGO_BUILD_JOBS=1""")
+        self.assertEqual([8], [f.line for f in check_gen_012(self.root)])
+        self.assertFalse(check_gen_048(self.root))
+        self.assertFalse(check_rust_017(self.root))

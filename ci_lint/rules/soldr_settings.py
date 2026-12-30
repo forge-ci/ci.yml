@@ -160,7 +160,11 @@ _MAPPING = re.compile(
     r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
 )
 _ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)\+?=(.*)")
-_PREFIX = frozenset({"export", "set", "local", "declare", "readonly"})
+_DECLARATIONS = frozenset({"export", "local", "declare", "readonly", "typeset"})
+_NAME = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
+_BUILTIN = "builtin"
+_EXPORT = "export"
+_SET = "set"
 
 
 @dataclass(frozen=True)
@@ -373,12 +377,32 @@ def _normalize(cmd: Command) -> Command:
 
 
 _PRINTF = "printf"
+_ECHO = "echo"
+_ESCAPES = {"n": "\n", "r": "\r", "\\": "\\"}
+_ENABLE_ESCAPES = "e"
+
+
+def _record_escapes(value: str) -> str:
+    return re.sub(r"\\([nr\\])", lambda m: _ESCAPES[m[1]], value)
+
+
+def _echo_text(words: tuple[str, ...]) -> str:
+    escapes = False
+    while words and re.fullmatch("-[neE]+", words[0]):
+        for flag in words[0]:
+            if flag in "eE":
+                escapes = flag == _ENABLE_ESCAPES
+        words = words[1:]
+    value = " ".join(words)
+    return _record_escapes(value) if escapes else value
 
 
 def _printf_value(code: str, chunk: Iterator[str]) -> str:
     if code == "%%":
         return "%"
     value = next(chunk, "")
+    if code == "%b":
+        return _record_escapes(value)
     if code == "%s":
         return value
     if not value:
@@ -391,13 +415,15 @@ def _printf_value(code: str, chunk: Iterator[str]) -> str:
 def _output_assignments(cmd: Command) -> tuple[str, ...]:
     if ENV_DESTINATION not in cmd.tokens:
         return ()
-    words = cmd.tokens[1:]
+    words = cmd.tokens[1:-1]
+    if cmd.tokens[0] == _ECHO:
+        return tuple(_echo_text(words).splitlines())
     if cmd.tokens[0] != _PRINTF or not words:
-        return words
-    fmt, *values = words
-    values = [v for v in values if not v.startswith(">") and "GITHUB_ENV" not in v]
-    fmt = fmt.replace(r"\n", "\n")
-    conversions = re.compile(r"%[%sdiu]")
+        return tuple(" ".join(words).splitlines())
+    offset = 1 if words[0] == "--" and len(words) > 1 else 0
+    fmt = _record_escapes(words[offset])
+    values = words[offset + 1 :]
+    conversions = re.compile(r"%[%sbdiu]")
     size = sum(m[0] != "%%" for m in conversions.finditer(fmt))
     if not size:
         return tuple(fmt.splitlines())
@@ -405,26 +431,49 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     lines: list[str] = []
     for index in range(0, max(1, len(values)), size):
         chunk = iter(values[index : index + size])
-        lines.extend(conversions.sub(lambda m: _printf_value(m[0], chunk), fmt).splitlines())
-    return tuple(lines)
+        lines.append(conversions.sub(lambda m: _printf_value(m[0], chunk), fmt))
+    return tuple("".join(lines).splitlines())
+
+
+def _declaration_assignments(words: tuple[str, ...]) -> Iterator[str]:
+    for operand in words[1:]:
+        if words[0] == _EXPORT and operand.startswith("-") and "n" in operand:
+            return
+        if operand.startswith("+") and "x" in operand:
+            return
+        if operand.startswith("-") or _NAME.fullmatch(operand):
+            continue
+        yield operand
+
+
+def _assignment_words(cmd: Command) -> Iterator[str]:
+    parsed = launch(cmd.tokens)
+    yield from parsed.assignments
+    words = parsed.tokens
+    if words and words[0] == _BUILTIN:
+        words = words[1:]
+    if not words:
+        return
+    head = words[0]
+    if head.lower().startswith("$env:"):
+        yield "".join(words)
+    elif head in _ENV_OUTPUT:
+        yield from _output_assignments(replace(cmd, tokens=words))
+    elif head in _DECLARATIONS:
+        yield from _declaration_assignments(words)
+    elif head == _SET:
+        yield from words[1:2]
+    else:
+        for operand in words:
+            if not _ASSIGN.fullmatch(operand):
+                break
+            yield operand
 
 
 def _shell_settings(cmd: Command) -> Iterator[Setting]:
-    parsed = launch(cmd.tokens)
-    words = parsed.assignments + parsed.tokens
-    if not words:
-        return
-    if words[0].lower().startswith("$env:"):
-        words = ("".join(words),)
-    elif words[0] in _ENV_OUTPUT:
-        words = _output_assignments(replace(cmd, tokens=words))
-    for word in words:
-        if word in _PREFIX or word.startswith("-"):
-            continue
-        match = _ASSIGN.fullmatch(word)
-        if not match:
-            break
-        yield Setting(cmd.path, cmd.line, match[1], match[2], raw=cmd.raw)
+    for word in _assignment_words(cmd):
+        if match := _ASSIGN.fullmatch(word):
+            yield Setting(cmd.path, cmd.line, match[1], match[2], raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:
