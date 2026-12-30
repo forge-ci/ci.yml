@@ -1872,3 +1872,14 @@ for argv in (["soldr", "build", "-j2"], ["soldr", "test"]):
         )
         self.assertEqual([4], [f.line for f in check_gen_012(self.root)])
         self.assertFalse(check_gen_048(self.root))
+
+    def test_python_aliased_loop_launcher(self) -> None:
+        self.write(
+            "ci/check.py",
+            """from subprocess import run as go
+for argv in (["soldr", "--no-cache", "build", "-j2"], ["soldr", "test"]):
+    go(argv)
+""",
+        )
+        self.assertEqual([2], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([2], [f.line for f in check_gen_048(self.root)])

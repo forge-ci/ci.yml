@@ -514,17 +514,17 @@ def node_source(lines: list[str], node: ast.AST) -> SourceLine:
     return SourceLine("\n".join(lines[start - 1 : end]), start)
 
 
-def _launches_item(loop: ast.For | ast.AsyncFor) -> bool:
+def _launches_item(loop: ast.For | ast.AsyncFor, launchers: set[ast.Call]) -> bool:
     """Keep nested argv literals when the loop passes them to a launcher."""
     names = {item.id for item in ast.walk(loop.target) if isinstance(item, ast.Name)}
     for call in ast.walk(loop):
-        if isinstance(call, ast.Call) and _PY_RUNNER_RE.search(call_name(call.func)):
+        if isinstance(call, ast.Call) and (call in launchers or _PY_RUNNER_RE.search(call_name(call.func))):
             if any(isinstance(item, ast.Name) and item.id in names for item in ast.walk(call)):
                 return True
     return False
 
 
-def compared_literals(tree: ast.Module) -> set[int]:
+def compared_literals(tree: ast.Module, launchers: set[ast.Call]) -> set[int]:
     """Ids of the list/tuple literals an argv is compared WITH (`argv[:2] ==
     ["cargo", "fmt"]`, `x in (("cargo", "clippy"), ...)`): code that parses
     or blocks a command does not run it."""
@@ -534,7 +534,7 @@ def compared_literals(tree: ast.Module) -> set[int]:
         if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             if isinstance(node.iter, (ast.List, ast.Tuple)):
                 out.add(id(node.iter))
-                if isinstance(node, (ast.For, ast.AsyncFor)) and not _launches_item(node):
+                if isinstance(node, (ast.For, ast.AsyncFor)) and not _launches_item(node, launchers):
                     out.update(id(item) for item in node.iter.elts if isinstance(item, (ast.List, ast.Tuple)))
         if isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
@@ -579,7 +579,8 @@ class SubprocessContext:
     def __init__(self, tree: ast.Module) -> None:
         self._directories: dict[ast.AST, str] = {}
         self.shell_strings: dict[ast.AST, str] = {}
-        for call in subprocess_calls(tree):
+        self.launchers = set(subprocess_calls(tree))
+        for call in self.launchers:
             keywords = {kw.arg: kw.value for kw in call.keywords}
             first = call.args[0] if call.args else keywords.get(_ARGS)
             shell = keywords.get("shell")
@@ -606,8 +607,8 @@ def _python_commands(source: SourceFile) -> list[Command]:
         return []
     lines = source.text.splitlines()
     out: list[Command] = []
-    compared = compared_literals(tree)
     context = SubprocessContext(tree)
+    compared = compared_literals(tree, context.launchers)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue

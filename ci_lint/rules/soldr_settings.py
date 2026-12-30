@@ -98,8 +98,8 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
     if tree is None:
         return
     aliases = _aliases(tree)
-    compared = compared_literals(tree)
     context = SubprocessContext(tree)
+    compared = compared_literals(tree, context.launchers)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
