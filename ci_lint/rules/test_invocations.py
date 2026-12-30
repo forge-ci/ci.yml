@@ -140,7 +140,7 @@ class _CachedShellCommand:
 # Match escaped characters and quoted words first so their operators stay literal.
 _QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
 _REDIRECTION = re.compile(
-    rf"""(?:{_QUOTED})|(?P<redirect>(?:(?<!\S)\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
+    rf"""(?:{_QUOTED})|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
         \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
     re.VERBOSE,
 )

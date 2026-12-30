@@ -360,18 +360,22 @@ def _subprocess_func(func: ast.expr, modules: set[str], names: set[str]) -> bool
     )
 
 
-def python_directories(tree: ast.Module) -> dict[ast.AST, str]:
-    """Both argv literals and string commands retain the caller's literal cwd."""
-    directories: dict[ast.AST, str] = {}
-    for call in subprocess_calls(tree):
-        keywords = {kw.arg: kw.value for kw in call.keywords}
-        cwd = keywords.get(_CWD)
-        if isinstance(cwd, ast.Constant) and isinstance(cwd.value, str):
-            directories[call] = cwd.value
-            first = call.args[0] if call.args else keywords.get(_ARGS)
-            if isinstance(first, (ast.List, ast.Tuple)):
-                directories[first] = cwd.value
-    return directories
+class SubprocessContext:
+    """Look up literal working directories for string commands and argv nodes."""
+
+    def __init__(self, tree: ast.Module) -> None:
+        self._directories: dict[ast.AST, str] = {}
+        for call in subprocess_calls(tree):
+            keywords = {kw.arg: kw.value for kw in call.keywords}
+            cwd = keywords.get(_CWD)
+            if isinstance(cwd, ast.Constant) and isinstance(cwd.value, str):
+                self._directories[call] = cwd.value
+                first = call.args[0] if call.args else keywords.get(_ARGS)
+                if isinstance(first, (ast.List, ast.Tuple)):
+                    self._directories[first] = cwd.value
+
+    def directory(self, node: ast.AST) -> str:
+        return self._directories.get(node, ".")
 
 
 def _python_commands(source: SourceFile) -> list[Command]:
@@ -381,13 +385,13 @@ def _python_commands(source: SourceFile) -> list[Command]:
     lines = source.text.splitlines()
     out: list[Command] = []
     compared = compared_literals(tree)
-    directories = python_directories(tree)
+    context = SubprocessContext(tree)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
         for tokens in _node_tokens(node):
             where = node_source(lines, node)
-            out.append(Command(tokens, source.path, where.line, where.text, directories.get(node, ".")))
+            out.append(Command(tokens, source.path, where.line, where.text, context.directory(node)))
     return out
 
 

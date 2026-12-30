@@ -1093,6 +1093,7 @@ subprocess.run(["soldr","cargo","build"], env=child)
             "&>output",
             "3>&- 2>&1",
             "true && 2>&1",
+            "true&&2>&1",
             "env -C . 2>&1",
         )
         lines = [f"{prefix} {cmd}" for prefix in prefixes]
@@ -1162,3 +1163,21 @@ subprocess.check_call(["sh","-c","soldr cargo check"], cwd="sub/nested")
         self.assertEqual(
             ["sub/.cargo/config.toml", "sub/nested/.cargo/config.toml"], [f.path for f in check_gen_012(self.root)]
         )
+
+    def test_explicit_mapping_lifetime(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import subprocess
+child = {}
+child["SOLDR_CACHE_ENABLED"] = "0"
+child |= {"PATH": "."}
+subprocess.run(["soldr","build"], env=child)
+child["CARGO_BUILD_JOBS"] = "1"
+other = {}
+subprocess.run(["soldr","build"], env=other)
+other["SOLDR_NATIVE_CACHE"] = "0"
+""",
+        )
+        self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
+        self.assertFalse(check_gen_012(self.root))

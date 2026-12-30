@@ -16,6 +16,7 @@ from ci_lint.rules.command_scan import (
     Command,
     Scan,
     SourceFile,
+    SubprocessContext,
     call_name,
     commands_in,
     compared_literals,
@@ -25,7 +26,6 @@ from ci_lint.rules.command_scan import (
     launch,
     parse_python,
     parse_toml_statements,
-    python_directories,
     resolve_program,
     scan_repo,
     shell_lines,
@@ -97,7 +97,7 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
         return
     aliases = _aliases(tree)
     compared = compared_literals(tree)
-    directories = python_directories(tree)
+    context = SubprocessContext(tree)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
@@ -115,7 +115,7 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
                 tokens.extend(element_token(v) for v in ast.walk(arg) if isinstance(v, ast.Constant))
             else:
                 tokens.append(element_token(arg))
-        yield Command(tuple(tokens), src.path, node.lineno, "", directories.get(node, "."))
+        yield Command(tuple(tokens), src.path, node.lineno, "", context.directory(node))
 
 
 _CONFIGS = (".cargo/config", ".cargo/config.toml", ".soldr/config.toml", ".config/nextest.toml")
@@ -529,22 +529,25 @@ def _environment_bindings(tree: ast.Module) -> set[ast.Name]:
         for kw in call.keywords
         if kw.arg == _ENV_KEY and isinstance(kw.value, ast.Name)
     }
-    result: set[ast.Name] = set()
+    # Scan backwards so each binding has a start and a final use. Augmented
+    # updates mutate the same mapping and do not start a new binding.
+    boundaries: set[ast.Name] = set()
 
-    def visit(node: ast.AST, bindings: dict[str, ast.Name]) -> None:
+    def visit(node: ast.AST, pending: dict[str, ast.Name]) -> None:
         if isinstance(node, _SCOPES):
-            bindings = {}
-        if isinstance(node, ast.Name):
-            if isinstance(node.ctx, ast.Store):
-                bindings[node.id] = node
-            elif node in uses and node.id in bindings:
-                result.add(bindings[node.id])
-        for child in ast.iter_child_nodes(node):
-            visit(child, bindings)
+            pending = {}
+        if isinstance(node, ast.Name) and node in uses:
+            pending.setdefault(node.id, node)
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
+                if isinstance(target, ast.Name) and target.id in pending:
+                    boundaries.update((target, pending.pop(target.id)))
+        for child in reversed(list(ast.iter_child_nodes(node))):
+            visit(child, pending)
 
     if uses:
         visit(tree, {})
-    return result
+    return boundaries
 
 
 def _python_settings(src: SourceFile) -> Iterator[Setting]:
@@ -567,6 +570,8 @@ def _visit_settings(
     elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr) and _environment(node.target, copies):
         yield from _dict_settings(src, node.value)
     elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
+        if isinstance(node.value, ast.Name) and node.value in bindings:
+            copies.discard(node.value.id)
         yield from _dict_settings(src, node.value)
     elif isinstance(node, ast.Call) and _writes_env(node.func, putenv, copies):
         yield from {entry.name: entry for entry in _method_settings(src, node)}.values()
