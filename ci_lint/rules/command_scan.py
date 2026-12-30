@@ -89,6 +89,7 @@ class Command:
     line: int
     raw: str  # the source line(s), comments included, for allow markers
     directory: str = "."
+    python_input: bool = False
 
 
 def excluded_dir(rel: str) -> bool:
@@ -394,7 +395,12 @@ def python_documents(src: SourceFile) -> list[SourceFile]:
         fields = execution_fields(src.text)
         for run in fields.runs if fields else ():
             if "<<" in run.command:
-                _shell_documents(_decoded_block(run.command, lines, run.span.line), scripts)
+                start = run.span.line
+                if lines[start - 1][run.span.col - 1 :].startswith(("|", ">")):
+                    body = _decoded_block(run.command, lines, start)
+                else:
+                    body = [SourceLine(line, start) for line in run.command.splitlines()]
+                _shell_documents(body, scripts)
     else:
         _shell_documents([SourceLine(line, n) for n, line in enumerate(lines, 1)], scripts)
     return [SourceFile(src.path, "python", script) for script in scripts]
@@ -508,6 +514,16 @@ def node_source(lines: list[str], node: ast.AST) -> SourceLine:
     return SourceLine("\n".join(lines[start - 1 : end]), start)
 
 
+def _launches_item(loop: ast.For | ast.AsyncFor) -> bool:
+    """Keep nested argv literals when the loop passes them to a launcher."""
+    names = {item.id for item in ast.walk(loop.target) if isinstance(item, ast.Name)}
+    for call in ast.walk(loop):
+        if isinstance(call, ast.Call) and _PY_RUNNER_RE.search(call_name(call.func)):
+            if any(isinstance(item, ast.Name) and item.id in names for item in ast.walk(call)):
+                return True
+    return False
+
+
 def compared_literals(tree: ast.Module) -> set[int]:
     """Ids of the list/tuple literals an argv is compared WITH (`argv[:2] ==
     ["cargo", "fmt"]`, `x in (("cargo", "clippy"), ...)`): code that parses
@@ -518,6 +534,8 @@ def compared_literals(tree: ast.Module) -> set[int]:
         if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             if isinstance(node.iter, (ast.List, ast.Tuple)):
                 out.add(id(node.iter))
+                if isinstance(node, (ast.For, ast.AsyncFor)) and not _launches_item(node):
+                    out.update(id(item) for item in node.iter.elts if isinstance(item, (ast.List, ast.Tuple)))
         if isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
                 if isinstance(side, (ast.List, ast.Tuple, ast.Set, ast.Dict)):

@@ -330,7 +330,7 @@ def _commands(
             embedded.append(script)
             calls = [replace(c, path=src.path) for c in commands_in("ci/input.py", script.text)]
             calls.extend(_soldr_argv(script))
-            commands.extend(calls)
+            commands.extend(replace(c, python_input=True) for c in calls)
             if SourceKind(src.kind) is SourceKind.YAML:
                 arrays.extend(calls)
     return [_normalize(cmd) for cmd in commands]
@@ -704,7 +704,7 @@ def _command_settings(scan: Scan) -> Iterator[Setting]:
     for cmd in scan.commands:
         if "--config" in cmd.raw or any(t.startswith("--config") for t in cmd.tokens):
             yield from _inline_config(cmd)
-        if cmd.path.endswith((".py", ".toml")):
+        if cmd.python_input or cmd.path.endswith((".py", ".toml")):
             yield from _shell_settings(cmd)
         for tokens in inline_shell(resolve_program(cmd.tokens), keep_assignments=True):
             yield from _shell_settings(Command(tokens, cmd.path, cmd.line, cmd.raw))

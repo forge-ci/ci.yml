@@ -1840,3 +1840,35 @@ subprocess.run(["soldr", "cargo", "build", "-j1"])
         self.assertEqual([12], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([12], [f.line for f in check_cache_010(self.ci, self.root)])
         self.assertFalse(check_rust_017(self.root))
+
+    def test_python_input_command_environment(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  ci:
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import subprocess
+          subprocess.run("CARGO_BUILD_JOBS=1 soldr build", shell=True)
+          subprocess.run(["env", "SOLDR_CACHE_ENABLED=0", "soldr", "build"])
+          PY
+      - run: python3 - <<< 'import os; os.environ.update(RUST_TEST_THREADS="1")'
+""",
+        )
+        self.assertEqual([7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([8], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([10], [f.line for f in check_rust_017(self.root)])
+
+    def test_python_iterated_argv(self) -> None:
+        self.write(
+            "ci/check.py",
+            """import subprocess
+for command in (["soldr", "--no-cache", "build", "-j1"], ["soldr", "test"]):
+    assert violations(command)
+for argv in (["soldr", "build", "-j2"], ["soldr", "test"]):
+    subprocess.run(argv)
+""",
+        )
+        self.assertEqual([4], [f.line for f in check_gen_012(self.root)])
+        self.assertFalse(check_gen_048(self.root))
