@@ -1501,3 +1501,80 @@ soldr build -j1
         self.assertEqual([7], [f.line for f in check_cache_010(self.ci, self.root)])
         self.assertEqual([8, 11], [f.line for f in check_gen_012(self.root)])
         self.assertEqual([9], [f.line for f in check_rust_017(self.root)])
+
+    def test_shell_input_heredocs(self) -> None:
+        self.workflow("bash ci/check.sh")
+        for header in (
+            "cat <<'EOF'|bash",
+            "cat <<'EOF' | sh",
+            "cat <<EOF | env bash -eu",
+            "cat <<'EOF' |& bash",
+            "cat - <<'EOF' | sh",
+            "bash <<'EOF'",
+            "sh -s -- arg <<EOF",
+        ):
+            with self.subTest(header=header):
+                self.write(
+                    "ci/check.sh",
+                    header
+                    + """
+export SOLDR_CACHE_ENABLED=0
+export CARGO_BUILD_JOBS=1
+export RUST_TEST_THREADS=1
+soldr cargo test
+EOF
+""",
+                )
+                self.assertEqual([2], [f.line for f in check_gen_048(self.root)])
+                self.assertEqual([2], [f.line for f in check_cache_010(self.ci, self.root)])
+                self.assertEqual([3], [f.line for f in check_gen_012(self.root)])
+                self.assertEqual([4], [f.line for f in check_rust_017(self.root)])
+
+    def test_shell_input_data_controls(self) -> None:
+        self.workflow("bash ci/check.sh")
+        for header in (
+            "cat <<'EOF' >>backup",
+            "cat <<'EOF' >backup | bash",
+            "cat <<'EOF' | bash </dev/null",
+            "cat /dev/null <<'EOF' | bash",
+            "bash <<'EOF' </dev/null",
+            "cat <<'EOF' | bash -n",
+            "cat <<'EOF' | bash -c cat",
+            "cat <<'EOF' | sh script.sh",
+            "bash -n <<'EOF'",
+            "sh script.sh <<'EOF'",
+            "bash -c cat <<'EOF'",
+        ):
+            with self.subTest(header=header):
+                self.write(
+                    "ci/check.sh",
+                    header
+                    + """
+export SOLDR_CACHE_ENABLED=0
+soldr cargo test -j1 -- --test-threads=1
+EOF
+""",
+                )
+                self.assertFalse(check_gen_012(self.root))
+                self.assertFalse(check_gen_048(self.root))
+                self.assertFalse(check_cache_010(self.ci, self.root))
+                self.assertFalse(check_rust_017(self.root))
+
+    def test_shell_input_workflow(self) -> None:
+        self.workflow("""cat <<'EOF' | /bin/bash -s
+          soldr build -j1 # ci-lint: allow GEN-012 shared device
+          soldr build -j1
+          soldr cargo nextest run -j1
+          EOF""")
+        self.assertEqual([7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_forwarded_build_config(self) -> None:
+        self.workflow("""soldr build -- --config 'build.rustflags=["-Zthreads=1"]'
+          env -- soldr build --release -- --config='build.rustflags=["-Zthreads=2"]'
+          soldr cargo build --config 'build.rustflags=["-Zthreads=1"]'
+          soldr cargo run -- --config 'build.rustflags=["-Zthreads=1"]'
+          soldr test -- --config 'build.rustflags=["-Zthreads=1"]'
+          soldr check -- --config 'build.rustflags=["-Zthreads=1"]'
+          soldr build -- -- --config 'build.rustflags=["-Zthreads=1"]'""")
+        self.assertEqual([5, 6, 7], [f.line for f in check_gen_012(self.root)])

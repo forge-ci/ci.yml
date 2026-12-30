@@ -18,6 +18,7 @@ from ci_lint.rules.command_scan import (
     SourceFile,
     SubprocessContext,
     assignment_commands,
+    build_arguments,
     call_name,
     commands_in,
     compared_literals,
@@ -601,7 +602,7 @@ def _inline_config(cmd: Command) -> Iterator[Setting]:
     program = resolve_program(cmd.tokens)
     if not program.via_soldr and program.name != _CARGO:
         return
-    args = iter(unwrap_command(cmd.tokens))
+    args = iter(build_arguments(cmd.tokens))
     for arg in args:
         if arg == "--":
             break
