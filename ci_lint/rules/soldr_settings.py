@@ -437,18 +437,42 @@ def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign) -> I
             yield from _dict_settings(src, node.value)
 
 
+_OS = "os"
+_PUTENV = "putenv"
+
+
+def _putenv_names(tree: ast.Module) -> set[str]:
+    names = {"os.putenv"}
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            names.update(f"{alias.asname}.putenv" for alias in node.names if alias.name == _OS and alias.asname)
+        elif isinstance(node, ast.ImportFrom) and node.module == _OS and not node.level:
+            names.update(alias.asname or alias.name for alias in node.names if alias.name == _PUTENV)
+    return names
+
+
+def _writes_env(func: ast.expr, putenv: set[str]) -> bool:
+    if isinstance(func, ast.Name):
+        return func.id in putenv
+    if not isinstance(func, ast.Attribute):
+        return False
+    if func.attr == _PUTENV:
+        return isinstance(func.value, ast.Name) and f"{func.value.id}.putenv" in putenv
+    return func.attr in _ENV_METHODS and _environment(func.value)
+
+
 def _python_settings(src: SourceFile) -> Iterator[Setting]:
     tree = parse_python(src.text)
     if tree is None:
         return
+    putenv = _putenv_names(tree)
     for node in ast.walk(tree):
         if isinstance(node, (ast.Assign, ast.AnnAssign)):
             yield from _assignment_settings(src, node)
         elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
             yield from _dict_settings(src, node.value)
-        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in _ENV_METHODS:
-            if _environment(node.func.value):
-                yield from _method_settings(src, node)
+        elif isinstance(node, ast.Call) and _writes_env(node.func, putenv):
+            yield from _method_settings(src, node)
 
 
 def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:

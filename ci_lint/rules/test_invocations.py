@@ -184,6 +184,23 @@ def is_cargo_token(token: str) -> bool:
     return base in ("cargo", "cargo.exe") or _CARGO_VAR_RE.match(token) is not None
 
 
+_NEXTEST_OPTIONS = frozenset(
+    {"--color", "--manifest-path", "--config-file", "--user-config-file", "--tool-config-file", "-P", "--profile"}
+)
+_NEXTEST_RUN = frozenset({"run", "r"})
+_CARGO_TEST = frozenset({"test", "t"})
+NEXTEST_JOB_FLAGS = frozenset({"-j", "--jobs"})
+
+
+def _nextest_run(tokens: tuple[str, ...]) -> TestCommand | None:
+    index = 0
+    while index < len(tokens) and tokens[index].startswith("-"):
+        index += 2 if tokens[index] in _NEXTEST_OPTIONS else 1
+    if index < len(tokens) and tokens[index] in _NEXTEST_RUN:
+        return TestCommand("nextest", tokens[index + 1 :])
+    return None
+
+
 def find_test_invocation(tokens: tuple[str, ...], *, executable_only: bool = False) -> TestCommand | None:
     """`("nextest", args)` / `("cargo-test", args)` or `None`. Accepts any
     wrapper prefix (`soldr cargo ...`, `rustup run <tc> cargo ...`,
@@ -194,17 +211,15 @@ def find_test_invocation(tokens: tuple[str, ...], *, executable_only: bool = Fal
             j = i + 1
             if j < len(tokens) and tokens[j] == "nextest":
                 j += 1
-            if j < len(tokens) and tokens[j] == "run":
-                return TestCommand("nextest", tokens[j + 1 :])
-            continue
+            return _nextest_run(tokens[j:])
         if not is_cargo_token(tok):
             continue
         j = i + 1
         while j < len(tokens) and tokens[j].startswith("+"):
             j += 1
-        if j + 1 < len(tokens) and tokens[j] == "nextest" and tokens[j + 1] == "run":
-            return TestCommand("nextest", tokens[j + 2 :])
-        if j < len(tokens) and tokens[j] == "test":
+        if j < len(tokens) and tokens[j] == "nextest":
+            return _nextest_run(tokens[j + 1 :])
+        if j < len(tokens) and tokens[j] in _CARGO_TEST:
             return TestCommand("cargo-test", tokens[j + 1 :])
     return None
 

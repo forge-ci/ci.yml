@@ -775,9 +775,6 @@ ci_lint/rules/test_invocations.py <module>.TestCommand ARGV cd88240b66938466
 ci_lint/rules/test_invocations.py <module>.TestCommand FIELD 7102fe1a5cb06385
 ci_lint/rules/test_invocations.py <module>.TestInvocation ARGV cd88240b66938466
 ci_lint/rules/test_invocations.py <module>.TestInvocation FIELD 7102fe1a5cb06385
-ci_lint/rules/test_invocations.py <module>.find_test_invocation TAG 11f375fef2f71426
-ci_lint/rules/test_invocations.py <module>.find_test_invocation TAG 17fc90e2a2ebed53
-ci_lint/rules/test_invocations.py <module>.find_test_invocation TAG 44c1a8917565aa90
 ci_lint/rules/test_invocations.py <module>.find_test_invocation TAG 528152d2f9e0589d
 ci_lint/rules/test_invocations.py <module>.find_test_invocation TAG f9ca072843483e1a
 ci_lint/rules/test_invocations.py <module>.find_test_invocation TAG f9ca072843483e1a

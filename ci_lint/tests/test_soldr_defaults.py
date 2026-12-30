@@ -705,3 +705,69 @@ jobs:
         self.workflow("(cd lib && soldr build); bash tools/check.sh")
         self.assertEqual(["lib/.cargo/config.toml"], [f.path for f in check_gen_012(self.root)])
         self.assertEqual(["tools/check.sh"], [f.path for f in check_gen_048(self.root)])
+
+    def test_nextest_capture_tail(self) -> None:
+        for flag in ("--nocapture", "--no-capture"):
+            with self.subTest(flag=flag):
+                cmd = f"soldr cargo nextest run -- {flag}"
+                self.workflow(cmd)
+                self.assertEqual(1, len(check_rust_017(self.root)))
+                self.workflow(cmd + " # ci-lint: allow RUST-017 exclusive device")
+                self.assertFalse(check_rust_017(self.root))
+
+    def test_nextest_local_jobs(self) -> None:
+        for cmd in (
+            "soldr cargo nextest run",
+            "soldr nextest run",
+            "soldr cargo +nightly nextest -P ci r",
+            "soldr ci-test --",
+            "soldr test --",
+        ):
+            with self.subTest(cmd=cmd):
+                self.workflow(f"""{cmd} --jobs=4
+          {cmd} --jobs=1
+          {cmd} --jobs 1 # ci-lint: allow RUST-017 exclusive device
+          {cmd} --jobs=1 # ci-lint: allow GEN-012 low memory""")
+                self.assertFalse(check_gen_012(self.root))
+                self.assertEqual(2, len(check_rust_017(self.root)))
+
+    def test_nextest_global_jobs(self) -> None:
+        self.workflow("""soldr --jobs 1 cargo nextest run --jobs 4
+          soldr --jobs=4 nextest r -j4
+          soldr test -- --build-jobs=1
+          soldr cargo nextest list --build-jobs 1
+          soldr cargo nextest run -- --jobs=1
+          soldr cargo run -- other nextest run --jobs 1""")
+        self.assertEqual([5, 6, 7, 8], [f.line for f in check_gen_012(self.root)])
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_cargo_short_test(self) -> None:
+        self.workflow("""soldr cargo t -j1 -- --test-threads 1
+          soldr cargo +nightly --color always t -- --nocapture
+          soldr cargo t -- --jobs 1
+          soldr cargo nextest r --test-threads 1""")
+        self.assertEqual([5], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(3, len(check_rust_017(self.root)))
+
+    def test_python_putenv(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+from os import putenv as put
+import os as system
+os.putenv("SOLDR_CACHE_ENABLED", "0")
+os.putenv("CARGO_BUILD_JOBS", "2")
+system.putenv("ZCCACHE_FRONTEND_JOBS", "1")
+put("RUST_TEST_THREADS", "1")
+os.unsetenv("SOLDR_CACHE_ENABLED")
+os.putenv("SOLDR_CACHE_ENABLED", "1")
+other.putenv("SOLDR_CACHE_ENABLED", "0")
+os.putenv("ZCCACHE_FRONTEND_JOBS", "adaptive")
+subprocess.run(["soldr", "cargo", "test"], check=True)
+""",
+        )
+        self.assertEqual([4], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([5, 6], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([7], [f.line for f in check_rust_017(self.root)])
