@@ -142,26 +142,40 @@ _QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
 # Mark the producer of a PowerShell pipeline, never other commands on its line.
 _OUT_FILE = r"""(?P<pipe>(?<!\|)\|)(?=(?i:\s*Out-File\s+(?:-(?:Append|Force|NoClobber|NoNewline|Encoding\s+\S+)\s+)*
     (?:-(?:FilePath|LiteralPath)\s+)?(?P<quote>"?)\$env:GITHUB_ENV(?P=quote)(?=\s|[;|]|$)))"""
+_TEE = r"""(?P<tee>(?<!\|)\|)(?=\s*(?:/usr/bin/)?tee\s+(?:(?:-a|--append|--)\s+)*
+    (?P<tquote>"?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\})(?P=tquote)(?=\s|[;|>]|$))"""
 _REDIRECTION = re.compile(
-    rf"""(?:{_QUOTED})|{_OUT_FILE}|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
+    rf"""(?:{_QUOTED})|{_OUT_FILE}|{_TEE}|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
         \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
     re.VERBOSE,
 )
 ENV_DESTINATION = "\x00GITHUB_ENV"
-_OTHER_OUTPUT = "\x00OUTPUT"
+OTHER_OUTPUT = "\x00OUTPUT"
+_ENV_PIPE = "\x00PIPE"
 _ENV_PATH = re.compile(r'("?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\}|\$env:GITHUB_ENV)\1')
 
 
 def _redirect_token(match: re.Match[str]) -> str:
-    if match["pipe"]:
-        return f" {ENV_DESTINATION} |"
+    if match["pipe"] or match["tee"]:
+        return f" {_ENV_PIPE} |"
     if not match["redirect"]:
         return match[0]
     operator = match["redirect"].removesuffix(match["target"]).strip()
     if operator not in {">", ">>", "1>", "1>>", "&>", "&>>", ">|", "1>|", ">&", "1>&"}:
         return " "
-    marker = ENV_DESTINATION if _ENV_PATH.fullmatch(match["target"]) else _OTHER_OUTPUT
+    marker = ENV_DESTINATION if _ENV_PATH.fullmatch(match["target"]) else OTHER_OUTPUT
     return f" {marker} "
+
+
+def _pipeline_output(tokens: list[str], separator: str) -> None:
+    if separator != "|":
+        return
+    # The pipeline connects stdout before command-local redirects take effect.
+    destination = OTHER_OUTPUT
+    if tokens and tokens[-1] == _ENV_PIPE:
+        tokens.pop()
+        destination = ENV_DESTINATION
+    tokens.insert(0, destination)
 
 
 @functools.lru_cache(maxsize=4096)
@@ -175,6 +189,7 @@ def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -
     try:
         for tok in lexer:
             if tok and set(tok) <= set(";&|"):
+                _pipeline_output(commands[-1], tok)
                 commands.append([])
             else:
                 commands[-1].append(tok)
@@ -183,11 +198,11 @@ def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -
     out: list[_CachedShellCommand] = []
     for tokens in commands:
         # Shell redirects apply from left to right. Keep only the final stdout destination.
-        destinations = [t for t in tokens if t in (ENV_DESTINATION, _OTHER_OUTPUT)]
+        destinations = [t for t in tokens if t in (ENV_DESTINATION, OTHER_OUTPUT)]
         if destinations:
-            tokens = [t for t in tokens if t not in (ENV_DESTINATION, _OTHER_OUTPUT)]
-            if keep_assignments and destinations[-1] == ENV_DESTINATION:
-                tokens.append(ENV_DESTINATION)
+            tokens = [t for t in tokens if t not in (ENV_DESTINATION, OTHER_OUTPUT)]
+            if keep_assignments:
+                tokens.append(destinations[-1])
         env: dict[str, str] = {}
         i = 0
         while not keep_assignments and i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):

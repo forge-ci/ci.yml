@@ -16,7 +16,7 @@ import posixpath
 import re
 import shlex
 import tomllib
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 
@@ -24,6 +24,8 @@ from ci_lint.gha_ast import execution_fields, extract_inline_comment
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.test_invocations import (
+    ENV_DESTINATION,
+    OTHER_OUTPUT,
     TestCommand,
     find_test_invocation,
     is_cargo_token,
@@ -152,12 +154,22 @@ def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
     out: list[SourceLine] = []
     buf = ""
     start = 0
-    for item in lines:
+    for index, item in enumerate(lines):
         if not buf:
             start = item.line
         stripped = item.text.rstrip()
         if stripped.endswith("\\"):
             buf += stripped[:-1] + " "
+            continue
+        # Keep a split tee destination with its producer, without moving
+        # unrelated downstream invocations or their scoped comments.
+        if (
+            re.search(r"(?<![|\\])\|$", stripped)
+            and "#" not in stripped
+            and index + 1 < len(lines)
+            and re.match(r"\s*(?:/usr/bin/)?tee\s", lines[index + 1].text)
+        ):
+            buf += stripped + " "
             continue
         out.append(SourceLine(buf + item.text, start))
         buf = ""
@@ -779,12 +791,50 @@ def _command_string(program: Program) -> str:
     return ""
 
 
+def assignment_commands(path: str, lines: list[SourceLine]) -> list[Command]:
+    """Defer inherited stdout until the closing redirect of each shell group."""
+    out: list[Command] = []
+    pending: list[list[int]] = []
+    for item in lines:
+        for index, body in enumerate(shell_bodies(item.text)):
+            # Substitution stdout is captured, independent of the enclosing group.
+            groups = pending if index == 0 else []
+            for words in split_with_assignments(body):
+                tokens = words
+                while tokens and tokens[0] in {"{", "("}:
+                    groups.append([])
+                    tokens = tokens[1:]
+                if not tokens:
+                    continue
+                if tokens[0] in {"}", ")"} and groups:
+                    _close_group(out, groups, tokens[-1])
+                    continue
+                if tokens[-1] == OTHER_OUTPUT:
+                    tokens = tokens[:-1]
+                elif groups and tokens[-1] != ENV_DESTINATION:
+                    groups[-1].append(len(out))
+                if tokens:
+                    out.append(Command(tokens, path, item.line, item.text))
+    return out
+
+
+def _close_group(commands: list[Command], pending: list[list[int]], destination: str) -> None:
+    members = pending.pop()
+    if destination == ENV_DESTINATION:
+        for index in members:
+            cmd = commands[index]
+            commands[index] = replace(cmd, tokens=(*cmd.tokens, ENV_DESTINATION))
+    elif destination != OTHER_OUTPUT and pending:
+        pending[-1].extend(members)
+
+
 def _shell_tokens(text: str, keep_assignments: bool) -> list[tuple[str, ...]]:
+    if keep_assignments:
+        return [cmd.tokens for cmd in assignment_commands("", shell_lines(text))]
     out: list[tuple[str, ...]] = []
     for line in text.splitlines():
         for body in shell_bodies(line):
-            commands = split_with_assignments(body) if keep_assignments else split_commands(body)
-            out.extend(tuple(tokens) for tokens in commands)
+            out.extend(tuple(tokens) for tokens in split_commands(body))
     return out
 
 

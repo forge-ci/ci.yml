@@ -1251,3 +1251,74 @@ other.run("SOLDR_CACHE_ENABLED=0 soldr build",shell=True)
           echo 'SOLDR_CACHE_ENABLED=0 | Out-File -Append $env:GITHUB_ENV'""")
         self.assertEqual([8, 9], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([8, 9], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_group_writes(self) -> None:
+        self.workflow("bash ci/setup.sh")
+        self.write(
+            "ci/setup.sh",
+            r"""echo SOLDR_CACHE_ENABLED=0
+{
+  echo SOLDR_CACHE_ENABLED=0
+  echo CARGO_BUILD_JOBS=1
+  echo RUST_TEST_THREADS=1
+  echo SOLDR_NATIVE_CACHE=0 > /dev/null
+  echo CARGO_BUILD_JOBS=2 | cat
+  { echo SOLDR_PATH_REMAP=off; } >> "${GITHUB_ENV}.bak"
+  printf '%s\n' ZCCACHE_FRONTEND_JOBS=1
+} >> "$GITHUB_ENV"
+echo SOLDR_CACHE_ENABLED=0
+{ echo SOLDR_NATIVE_CACHE=0; echo CARGO_BUILD_JOBS=3; } >> ${GITHUB_ENV}
+{ echo SOLDR_NATIVE_CACHE=0 >> "$GITHUB_ENV"; } >other
+""",
+        )
+        self.assertEqual([3, 12, 13], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3, 12, 13], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual([4, 9, 12], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5], [f.line for f in check_rust_017(self.root)])
+
+    def test_tee_writes(self) -> None:
+        self.workflow(r"""echo SOLDR_CACHE_ENABLED=0 | tee -a "$GITHUB_ENV"
+          printf '%s\n' CARGO_BUILD_JOBS=1 | tee --append ${GITHUB_ENV} >/dev/null
+          { echo RUST_TEST_THREADS=1; } | tee -a "$GITHUB_ENV"
+          echo SOLDR_NATIVE_CACHE=0 | tee -a "${GITHUB_ENV}.bak"
+          echo SOLDR_NATIVE_CACHE=0 | tee -a '$GITHUB_ENV'
+          echo SOLDR_NATIVE_CACHE=0 >/dev/null | tee -a "$GITHUB_ENV"
+          echo 'SOLDR_NATIVE_CACHE=0 | tee -a "$GITHUB_ENV"'
+          echo SOLDR_CACHE_ENABLED=0; echo ok | tee -a "$GITHUB_ENV" """)
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([6], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_posix_case(self) -> None:
+        self.workflow("""export cargo_build_jobs=1
+          export soldr_cache_enabled=0
+          export rust_test_threads=1
+          env Soldr_Native_Cache=0 RustFlags=-Zthreads=1 soldr build
+          echo soldr_cache_enabled=0 >> "$GITHUB_ENV"
+          export CARGO_BUILD_JOBS=1
+          export SOLDR_CACHE_ENABLED=0
+          export RUST_TEST_THREADS=1""")
+        self.assertEqual([10], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([11], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([11], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_subshell_group_writes(self) -> None:
+        self.workflow("""(echo SOLDR_CACHE_ENABLED=0) >> "$GITHUB_ENV"
+          {
+            (echo SOLDR_CACHE_ENABLED=0) > /dev/null
+            saved=$(echo SOLDR_NATIVE_CACHE=0)
+          } >> "$GITHUB_ENV" """)
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_function_and_split_group_writes(self) -> None:
+        self.workflow("""setup() { echo SOLDR_CACHE_ENABLED=0; } >> "$GITHUB_ENV"
+          setup
+          echo SOLDR_NATIVE_CACHE=0 |
+            tee -a "$GITHUB_ENV"
+          echo SOLDR_NATIVE_CACHE=0 |
+            tee -a other""")
+        self.assertEqual([5, 7], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 7], sorted(f.line for f in check_cache_010(self.ci, self.root)))

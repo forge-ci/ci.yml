@@ -17,6 +17,7 @@ from ci_lint.rules.command_scan import (
     Scan,
     SourceFile,
     SubprocessContext,
+    assignment_commands,
     call_name,
     commands_in,
     compared_literals,
@@ -33,7 +34,6 @@ from ci_lint.rules.command_scan import (
     unwrap_command,
     yaml_command_lines,
 )
-from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.test_invocations import ENV_DESTINATION, split_with_assignments
 from ci_lint.toml_cursor import Cursor
 
@@ -396,7 +396,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
         match = _ASSIGN.fullmatch(word)
         if not match:
             break
-        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2], raw=cmd.raw)
+        yield Setting(cmd.path, cmd.line, match[1], match[2], raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:
@@ -622,10 +622,8 @@ def settings(scan: Scan) -> Iterator[Setting]:
             yield from _python_settings(src)
         else:
             lines = yaml_command_lines(src.text) if SourceKind(src.kind) is SourceKind.YAML else shell_lines(src.text)
-            for item in lines:
-                for body in shell_bodies(item.text):
-                    for tokens in split_with_assignments(body):
-                        yield from _shell_settings(Command(tokens, src.path, item.line, item.text))
+            for cmd in assignment_commands(src.path, lines):
+                yield from _shell_settings(cmd)
         if SourceKind(src.kind) is SourceKind.YAML:
             yield from _yaml_settings(src)
 
