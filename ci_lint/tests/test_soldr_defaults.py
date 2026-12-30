@@ -370,3 +370,15 @@ soldr cargo run -- other cargo test -- --test-threads 1
         )
         self.assertEqual([1], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([1], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_command_after_array(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """args=(foo); soldr build --jobs 1 --no-cache
+args=(
+  foo
+); soldr build -j1 --no-cache
+""",
+        )
+        self.assertEqual([1, 4], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([1, 4], [f.line for f in check_gen_048(self.root)])

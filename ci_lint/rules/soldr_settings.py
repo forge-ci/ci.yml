@@ -202,6 +202,11 @@ class _ArrayCommand:
 _SHELL_PART = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?:^|\s)#.*|[()]""")
 
 
+def _array_tokens(path: str, start: int, end: int, raw: str) -> Iterator[_ArrayCommand]:
+    for tokens in split_with_assignments(raw):
+        yield _ArrayCommand(Command(tokens, path, start, raw), end)
+
+
 def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
     """A Bash argv array stores the executable inside the assignment prefix."""
     kind = SourceKind(src.kind)
@@ -226,14 +231,14 @@ def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
                 break
             depth += int(token == "(") - int(token == ")")
             if not depth:
+                # A semicolon or logical operator can start a new command on this line.
+                yield from _array_tokens(src.path, line.line, line.line, body[part.end() :])
                 body = body[: part.start()]
                 break
         words.append(body)
         if not depth:
             depth = 1
-            raw = " ".join(words)
-            for tokens in split_with_assignments(raw):
-                yield _ArrayCommand(Command(tokens, src.path, start, raw), line.line)
+            yield from _array_tokens(src.path, start, line.line, " ".join(words))
             words.clear()
             start = 0
 
