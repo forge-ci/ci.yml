@@ -150,7 +150,7 @@ def source_files(repo_root: Path) -> list[SourceFile]:
     return out
 
 
-_CAT_DOC = re.compile(r"""^\s*(?:/usr/bin/)?cat\s+(?:1?>{1,2}\s*\S+\s+)?<<-?\s*(['"]?)(\w+)\1(?=\s|$)""")
+_CAT_DOC = re.compile(r"""^\s*(?:/usr/bin/)?cat\s+(?:1?>{1,2}\s*\S+\s+)?<<-?\s*(['"]?)([^\s'"<>;&|]+)\1(?=\s|$)""")
 
 
 def _cat_documents(lines: list[SourceLine]) -> list[SourceLine]:

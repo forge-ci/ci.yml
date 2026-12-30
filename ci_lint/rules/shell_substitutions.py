@@ -27,10 +27,7 @@ def _literal(frame: _Frame, text: str, index: int) -> None:
     elif not frame.quote and char == ")" and (not frame.groups or frame.groups.pop()):
         # Emit standalone operators so directory tracking can restore the
         # parent after a group, including one opened on a previous line.
-        # A case pattern ends immediately before its arm's command.
-        # Redirects and pipelines instead belong to the closing subshell.
-        tail = text[index + 1 :].lstrip()
-        char = "; ) " if not tail or re.match(r"(?:\d*[<>]|[;&|)#])", tail) else "; "
+        char = "; ) "
     frame.parts.append(char)
 
 

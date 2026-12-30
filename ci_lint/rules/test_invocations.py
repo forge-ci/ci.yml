@@ -169,6 +169,20 @@ def _pipeline_output(tokens: list[str], separator: str) -> None:
     tokens.insert(0, destination)
 
 
+def _command_tokens(tokens: list[str], keep_assignments: bool) -> list[str]:
+    """Separate case arms from subshell closers after resolving redirections."""
+    destinations = [t for t in tokens if t in (ENV_DESTINATION, OTHER_OUTPUT)]
+    if destinations:
+        tokens = [t for t in tokens if t not in (ENV_DESTINATION, OTHER_OUTPUT)]
+    # A subshell closer can carry redirects but no arguments. Executable
+    # words after ')' start the arm, even when preceded by a redirect.
+    if len(tokens) > 1 and tokens[0] == ")":
+        tokens = tokens[1:]
+    if keep_assignments and destinations:
+        tokens.append(destinations[-1])
+    return tokens
+
+
 @functools.lru_cache(maxsize=4096)
 def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -> tuple[_CachedShellCommand, ...]:
     text = normalize_expr(_strip_comment(line))
@@ -188,12 +202,7 @@ def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -
         return ()
     out: list[_CachedShellCommand] = []
     for tokens in commands:
-        # Shell redirects apply from left to right. Keep only the final stdout destination.
-        destinations = [t for t in tokens if t in (ENV_DESTINATION, OTHER_OUTPUT)]
-        if destinations:
-            tokens = [t for t in tokens if t not in (ENV_DESTINATION, OTHER_OUTPUT)]
-            if keep_assignments:
-                tokens.append(destinations[-1])
+        tokens = _command_tokens(tokens, keep_assignments)
         env: dict[str, str] = {}
         i = 0
         while not keep_assignments and i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):

@@ -1427,3 +1427,13 @@ END
           END""")
         self.assertEqual([8], [f.line for f in check_gen_012(self.root)])
         self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
+
+    def test_followup_case_redirect(self) -> None:
+        self.workflow("""case "$RUNNER_OS" in
+            Linux) 2>&1 SOLDR_CACHE_ENABLED=0 soldr cargo build -j1 ;;
+          esac
+          cat <<'BACKUP-EOF' > "${GITHUB_ENV}.bak"
+          SOLDR_CACHE_ENABLED=0
+          BACKUP-EOF""")
+        self.assertEqual([6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([6], [f.line for f in check_gen_012(self.root)])
