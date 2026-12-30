@@ -166,6 +166,7 @@ class Setting:
     name: str
     value: str
     yaml_mapping: bool = False
+    raw: str = ""
 
 
 @dataclass(frozen=True)
@@ -245,24 +246,34 @@ def _locations(src: SourceFile, commands: list[Command], initial: str) -> Iterat
     directories = (
         {line: run for run in fields.runs for line in range(run.span.line, run.span.end_line + 1)} if fields else {}
     )
-    cwd = initial
+    cwd_stack = [initial]
     previous = None
     for cmd in sorted(commands, key=lambda c: c.line):
         step = directories.get(cmd.line)
         if step != previous:
-            cwd = step.directory if step else initial
+            cwd_stack = [step.directory if step else initial]
             previous = step
+        cwd = cwd_stack[-1]
         program = resolve_program(cmd.tokens)
-        if program.name == _CD and program.args:
-            cwd = posixpath.normpath(posixpath.join(cwd, program.args[-1]))
+        if cmd.tokens == ("(",):
+            cwd_stack.append(cwd)
+        elif cmd.tokens == (")",):
+            if len(cwd_stack) > 1:
+                cwd_stack.pop()
+        elif program.name == _CD and program.args:
+            cwd_stack[-1] = posixpath.normpath(posixpath.join(cwd, program.args[-1]))
         elif program.via_soldr or program.name == _CARGO:
             yield _Execution("", cwd)
-        elif argv := unwrap_command(cmd.tokens):
-            name = argv[0]
-            if program.name in _INTERPRETERS:
-                name = next((arg for arg in program.args if not arg.startswith("-")), "")
-            if name:
-                yield _Execution(posixpath.normpath(posixpath.join(cwd, name.replace("\\", "/"))), cwd)
+        elif name := _script_name(cmd):
+            yield _Execution(posixpath.normpath(posixpath.join(cwd, name.replace("\\", "/"))), cwd)
+
+
+def _script_name(cmd: Command) -> str:
+    program = resolve_program(cmd.tokens)
+    if program.name in _INTERPRETERS:
+        return next((arg for arg in program.args if not arg.startswith("-")), "")
+    argv = unwrap_command(cmd.tokens)
+    return argv[0] if argv else ""
 
 
 def _cargo_configs(directory: str, paths: set[str]) -> Iterator[str]:
@@ -394,7 +405,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
         match = _ASSIGN.fullmatch(word)
         if not match:
             break
-        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2])
+        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2], raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:
@@ -493,7 +504,7 @@ def settings(scan: Scan) -> Iterator[Setting]:
             for item in lines:
                 for body in shell_bodies(item.text):
                     for tokens in split_with_assignments(body):
-                        yield from _shell_settings(Command(tokens, src.path, item.line, body))
+                        yield from _shell_settings(Command(tokens, src.path, item.line, item.text))
         if SourceKind(src.kind) is SourceKind.YAML:
             yield from _yaml_settings(src)
 

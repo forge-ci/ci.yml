@@ -31,6 +31,7 @@ from collections import deque
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from enum import Enum
+from functools import lru_cache
 from typing import Protocol, cast, runtime_checkable
 
 _CI_PLAN_RE = re.compile(r"#\s*ci-plan:\s*(?P<script>[^\s#:]+)::(?P<cls>[A-Za-z_][A-Za-z0-9_]*)")
@@ -1709,6 +1710,7 @@ def extract_fromjson_accesses(root: ExprNode) -> tuple[FromJsonAccess, ...]:
 @dataclass(frozen=True)
 class RunDirectory:
     span: SourceSpan
+    command: str
     directory: str
 
 
@@ -1740,8 +1742,9 @@ def _scope_env(node: _YamlNode, lines: tuple[str, ...]) -> tuple[ScalarField, ..
     return _collect_mapping_scalars(env, lines, {}) if env is not None else ()
 
 
+@lru_cache(maxsize=64)
 def execution_fields(text: str) -> ExecutionFields | None:
-    """Decode only actual env scopes and run directories, including composite steps."""
+    """Decode only actual env scopes, commands and run directories, including composite steps."""
     root = _compose_yaml_root(text).root
     if root is None:
         return None
@@ -1764,5 +1767,5 @@ def execution_fields(text: str) -> ExecutionFields | None:
             env.extend(_scope_env(step, lines))
             run = _child(step, "run")
             if run is not None and _is_scalar(run):
-                runs.append(RunDirectory(_span_of(run, len(lines)), _workdir(step, directory)))
+                runs.append(RunDirectory(_span_of(run, len(lines)), _scalar_value(run), _workdir(step, directory)))
     return ExecutionFields(tuple(env), tuple(runs))

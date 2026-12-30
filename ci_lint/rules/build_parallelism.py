@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from ci_lint.finding import Finding
-from ci_lint.rules.command_scan import Command, Scan, cargo_subcommand, resolve_program, unwrap_command
+from ci_lint.rules.command_scan import Command, Program, Scan, cargo_subcommand, resolve_program, unwrap_command
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
 from ci_lint.rules.test_invocations import command_allowed
 
@@ -15,9 +15,11 @@ _ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
 _FRONTEND = "ZCCACHE_FRONTEND_JOBS"
 _ADAPTIVE = "adaptive"
 _FORWARD = frozenset({"build", "check", "rustc"})
-_CARGO_RUSTC = ("cargo", "rustc")
+_CARGO = "cargo"
+_CARGO_RUSTC = (_CARGO, "rustc")
+_NEXTEST = frozenset({"nextest", "cargo-nextest"})
 _ZCCACHE = "zccache"
-_TOOLS = frozenset({"cargo", "rustc"})
+_TOOLS = frozenset({"cargo", "rustc", "cargo-nextest"})
 PINNED_VARS = frozenset(
     {
         "CARGO_BUILD_JOBS",
@@ -46,6 +48,22 @@ def _override(entry: Setting) -> bool:
     return entry.name == _ADMISSION and explicitly_off(value)
 
 
+def _jobs(program: Program, tokens: tuple[str, ...]) -> str | None:
+    sub = cargo_subcommand(program.args) if program.name == _CARGO else program
+    nextest = sub.name in _NEXTEST
+    for i, token in enumerate(tokens):
+        if nextest and i >= len(tokens) - len(sub.args):
+            if token.startswith("-j"):
+                continue
+            if token.startswith("--build-jobs="):
+                return token
+            if token == "--build-jobs":
+                return " ".join(tokens[i : i + 2])
+        if _JOBS.fullmatch(token):
+            return " ".join(tokens[i : i + 2]) if token in {"-j", "--jobs", "--jobs-frontend"} else token
+    return None
+
+
 def _flag(cmd: Command) -> str | None:
     tokens = unwrap_command(cmd.tokens)
     if "--" in tokens:
@@ -68,18 +86,15 @@ def _flag(cmd: Command) -> str | None:
         return match[0].strip()
     if re.search(r"(?:^|\s)--config(?:=|\s+)build\.jobs\s*=", argv):
         return "--config build.jobs"
-    for i, token in enumerate(tokens):
-        if _JOBS.fullmatch(token):
-            return " ".join(tokens[i : i + 2]) if token in {"-j", "--jobs", "--jobs-frontend"} else token
-    return None
+    return _jobs(program, tokens)
 
 
 def check_gen_012(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
     scan = consumer_scan(repo_root, scan)
     sources = {src.path: src.text.splitlines() for src in scan.sources}
-    hits = {(s.path, s.line): s.name for s in scan.writes if _override(s)}
+    hits = {(s.path, s.line): s.name for s in scan.writes if _override(s) and not command_allowed(s.raw, "GEN-012")}
     for cmd in scan.commands:
-        if flag := _flag(cmd):
+        if (flag := _flag(cmd)) and not command_allowed(cmd.raw, "GEN-012"):
             hits.setdefault((cmd.path, cmd.line), flag)
     return [
         Finding(

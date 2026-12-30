@@ -17,6 +17,7 @@ import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 
+from ci_lint.gha_ast import execution_fields, extract_inline_comment
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.test_invocations import (
@@ -187,7 +188,7 @@ def _unquote(value: str) -> str:
     return f"{match.group(2)}{match.group(3) or ''}" if match else value
 
 
-def yaml_command_lines(text: str) -> list[SourceLine]:
+def _fallback_command_lines(text: str) -> list[SourceLine]:
     lines = text.splitlines()
     out: list[SourceLine] = []
     index = 0
@@ -206,6 +207,29 @@ def yaml_command_lines(text: str) -> list[SourceLine]:
         index += len(body)
         out.extend(_folded(body) if block.group("style") == ">" else join_continuations(body))
     return out
+
+
+def yaml_command_lines(text: str) -> list[SourceLine]:
+    """Decode run scalars, retaining physical sites for block scripts and non-step commands."""
+    fields = execution_fields(text)
+    fallback = _fallback_command_lines(text)
+    if not fields or not fields.runs:
+        return fallback
+    lines = text.splitlines()
+    decoded: list[SourceLine] = []
+    replaced: set[int] = set()
+    for run in fields.runs:
+        start = run.span.line
+        raw = lines[start - 1]
+        # Literal and folded blocks have their own physical line mapping.
+        if raw[run.span.col - 1 :].startswith(("|", ">")):
+            continue
+        replaced.update(range(start, run.span.end_line + 1))
+        comment = extract_inline_comment(raw)
+        command = f"{run.command} {comment}".rstrip()
+        decoded.extend(SourceLine(line, start) for line in command.splitlines())
+    decoded.extend(item for item in fallback if item.line not in replaced)
+    return sorted(decoded, key=lambda item: item.line)
 
 
 def shell_lines(text: str) -> list[SourceLine]:

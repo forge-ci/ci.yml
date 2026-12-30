@@ -735,7 +735,6 @@ ci_lint/rules/rust_nocapture.py <module>._calls_cargo_test_helper TAG 63f4586eec
 ci_lint/rules/rust_nocapture.py <module>._selects_single_test ARGV cd88240b66938466
 ci_lint/rules/rust_nocapture.py <module>._serializing_flag ARGV cd88240b66938466
 ci_lint/rules/rust_nocapture.py <module>.check_rust_017 TAG 41f2407669cde73b
-ci_lint/rules/rust_nocapture.py <module>.check_rust_017 TAG 7ca99aade7c97e32
 ci_lint/rules/rust_nocapture.py <module>.check_rust_017 TAG ad12303eb7284461
 ci_lint/rules/rust_nocapture.py <module>.check_rust_017 TAG f7dd6307a664731f
 ci_lint/rules/rust_system_packages.py <module>.CargoCall ARGV cd88240b66938466
