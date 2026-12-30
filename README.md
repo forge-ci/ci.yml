@@ -8,6 +8,8 @@ For repositories without `ci.toml`, use `ci-lint precheck --workflow-only --loca
 
 ## Decision
 
+**Reserve product builds for nightly and release validation ([GEN-047](docs/policy-general.md#product-builds-and-compile-proof-gen-047)).** No PR or merge queue job builds a product on Linux, macOS or Windows. Rust repositories use cross-target Clippy and Dylint through `soldr lint` as compile proof. The [fleet rollout](https://github.com/forge-ci/ci.yml/issues/799) starts with [Soldr](https://github.com/forge-ci/soldr/pull/5892), followed by [Clud](https://github.com/talos-hq/clud/issues/3656).
+
 Enforce fleet policy through `soldr lint` whenever possible. Every formal rule that can be attested belongs in the default lint plan. Treat a missing rule, a standalone check, or duplicate execution on a trusted attested PR as a policy error and [track it in an issue](docs/policy-general.md#policy-enforcement-and-attestation).
 
 Standardize each code repository on `.github/workflows/ci.yml` as the entry point for its required quick PR checks, backed by the 2026-12 Forge CI acceleration architecture:
