@@ -11,6 +11,14 @@ Shift deterministic multi-target **lint** verification off redundant CI reruns w
 - **Warm CI attestation engine + OIDC Sigstore (`prooft#29`):** unattested pushes (plain `git push`, Web UI, forks, WIP branches) are **never refused or failed**; CI cleanly dispatches them to the warm CI attestation engine (`soldr lint` on Dell runners), which can emit cryptographic OIDC Sigstore signed CI attestations verified via `prooft verify-signed` (`SEC-002` / `GATE-012` carve-out, PR #609).
 - **Lint-only skips (`GATE-019`):** CI skips only validly attested **lint** jobs (`skip_<job>`). Product tests always run on the self-hosted CI pool.
 
+## Rust coverage for a full attestation
+
+For `rust/all/lint`, require Clippy and Dylint on the host and all declared
+platforms by default under [RUST-034](policy-rust.md#single-engine-soldr-lint-manifest-contract-rust-034).
+For example, when Linux is the host and Windows is declared, Clippy on both
+plus Dylint on Linux alone leaves Windows Dylint outstanding. Run the missing
+check before skipping the lint job. A local opt-out cannot narrow CI policy.
+
 ## Canonical `ci-attestations.yml`
 
 Every Rust and Rust+Python repository declares its shipped targets and lint commands once in root `Cargo.toml` (`[workspace.metadata.soldr].targets`, `[workspace.metadata.soldr.lint]`, `[workspace.metadata.dylint]`, `RUST-034`), and wires `ci-attestations.yml` to `run: soldr` (`rust/all/lint`) plus `py-static` (`GATE-020`) when the repository contains Python sources:

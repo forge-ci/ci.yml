@@ -11,7 +11,7 @@ Apply these nine items in one pass to make any Rust or Rust+Python repository Fo
 | # | Requirement | Exact file / setting | Rule | What it unlocks |
 | --- | --- | --- | --- | --- |
 | 1 | Declare authoritative targets and lint steps once | Root `Cargo.toml`: `[workspace.metadata.soldr].targets`, `[workspace.metadata.soldr.lint]` (`steps`, `dylint_targets`, `extra`), `[workspace.metadata.dylint]`; root `pyproject.toml` for Python (`[tool.ruff]`, `[tool.basedpyright]`) | `RUST-034`, `GEN-039`, `GATE-020` | Single-pass metadata (`81 → 1`), shared host-triple Dylint store (`64 → 8`), unified Rust+Python linting via `soldr lint`, paired-worker offload (`SOLDR_REMOTE_BUILD=1`) |
-| 2 | Standardize exclusively on `soldr lint` + client-side `zccache fp` caching | `soldr lint --check` / `soldr lint rust --check --cross-dylint` (Rust/polyglot) or `soldr lint python --check` (pure Python) — NO standalone `ruff`/`basedpyright`/ad-hoc lint wrappers; local invocations cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check\|mark-success\|mark-failure` | `RUST-034`, `GEN-039`, `#775` | Warm lint `< 120s` (target `~12s`), `< 1s` (`< 1ms` daemon hit) on unchanged trees, identical local, paired-worker, and hosted lint plans |
+| 2 | Standardize exclusively on `soldr lint` + client-side `zccache fp` caching | `soldr lint --check --cross-dylint` / `soldr lint rust --check --cross-dylint` (Rust/polyglot) or `soldr lint python --check` (pure Python) — NO standalone `ruff`/`basedpyright`/ad-hoc lint wrappers; local invocations cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check\|mark-success\|mark-failure` | `RUST-034`, `GEN-039`, `#775` | Warm lint `< 120s` (target `~12s`), `< 1s` (`< 1ms` daemon hit) on unchanged trees, identical local, paired-worker, and hosted lint plans |
 | 3 | Float on the fleet stable Rust channel | Root `Cargo.toml`: `[workspace.metadata.soldr.toolchain]` `channel = "floating"`; `rust-toolchain.toml`: concrete MSRV floor (e.g. `channel = "1.100.1"`) | `RUST-035` | Single-PR fleet Rust/Dylint upgrades via `toolchain-channels.v1.json`, cross-repo `zccache` sharing, and warm `public/rustup` / `soldrix` layer hits |
 | 4 | Set the canonical dependency profile block | Root `Cargo.toml`: `[profile.dev.package."*"]` and `[profile.test.package."*"]` with `debug = false`, `opt-level = 0`, `codegen-units = 256`; no undeclared global `--cfg` `rustflags` | `RUST-035` | `≥85–90%` cross-repo third-party `zccache` hit rate (`0/187` fresh `lokr` baseline fixed; `#585`) |
 | 5 | Pin `setup-soldr` `v0.9.65+` and keep threads uncapped | `forge-ci/setup-soldr` `v0.9.65+` (or `@v0` resolving to `v0.9.65+`); no global `NEXTEST_TEST_THREADS=1`; per-slot `SOLDR_CACHE_DIR` unless `FORGE_SOLDR_DELTA=1` | `RUST-034`, `RUST-035` | Warm FS toolchain fast-path, host-shared `nodeSoldrRoot`, v1 extracted-tree reuse, auto-sized Dell test threads |
@@ -26,12 +26,17 @@ Apply these nine items in one pass to make any Rust or Rust+Python repository Fo
 
 **Single Linting Engine (`soldr lint` ONLY).** Every repository (Rust, Python, and polyglot Rust+Python) MUST lint exclusively via `soldr lint` — no standalone `ruff`/`basedpyright`/ad-hoc lint wrappers or alternative linting strategies. Rust and polyglot workspaces declare their shipped target triples, lint steps (`fmt`, `clippy`, `dylint`, `python`), Dylint library roots, and repo-policy `extra` checks once in root `Cargo.toml` (plus root `pyproject.toml` for Python); pure-Python repositories configure Ruff and basedpyright in root `pyproject.toml` and run `soldr lint python --check`. Both client-optional attestation (`./push` / `prooft --push`) and CI workflows execute `soldr lint` directly.
 
+[Full Rust attestations](policy-rust.md#single-engine-soldr-lint-manifest-contract-rust-034)
+include Clippy and Dylint across all declared platforms by default. The Rust
+example below keeps the explicit flag for older clients. A local fingerprint
+hit alone cannot prove that scope.
+
 **Warm Lint SLA (`< 120s`, target `~12s`) & Client-Side `zccache fp` Caching.** Warm `soldr lint` runs MUST complete in `< 120s`, targeting `~12s`. Local/client-side lint entrypoints MUST wrap/cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check|mark-success|mark-failure` (two-layer fingerprinting, or `soldr lint`'s built-in `zccache::fingerprint::TwoLayerCache`) so unchanged trees skip in `< 1s` (`< 1ms` daemon hit):
 
 ```bash
 # Client-side zccache fp cache pattern (exit 1 = skip / unchanged; exit 0 = run lint)
 if zccache fp --cache-file .cache/soldr-lint-fp.json check --root . --ext rs --ext py --ext toml --exclude target --exclude .cache --exclude .git; then
-  if soldr lint --check; then
+  if soldr lint --check --cross-dylint; then
     zccache fp --cache-file .cache/soldr-lint-fp.json mark-success
   else
     zccache fp --cache-file .cache/soldr-lint-fp.json mark-failure
