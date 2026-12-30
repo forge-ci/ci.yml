@@ -27,6 +27,7 @@ from ci_lint.rules.command_scan import (
     shell_lines,
     yaml_command_lines,
 )
+from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.test_invocations import split_with_assignments
 from ci_lint.toml_cursor import Cursor
 
@@ -167,6 +168,13 @@ def extra_scripts(root: Path, scan: Scan) -> list[SourceFile]:
 
 
 OFF = frozenset({"0", "false", "off", "no"})
+_OFF_BRANCH = re.compile(r"""(?:&&|\|\|)\s*['"]?(?:0|false|off|no)['"]?(?=\s|\}|$)""", re.I)
+
+
+def explicitly_off(value: str) -> bool:
+    return value.lower() in OFF or (value.startswith("${{") and bool(_OFF_BRANCH.search(value)))
+
+
 _MAPPING = re.compile(
     r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
 )
@@ -273,6 +281,29 @@ def _normalize(cmd: Command) -> Command:
     return Command(tokens, cmd.path, cmd.line, cmd.raw)
 
 
+_PRINTF = "printf"
+_REDIRECT = re.compile(r""">>?\s*["']?\$(?:\{GITHUB_ENV\}|GITHUB_ENV\b|env:GITHUB_ENV\b)""", re.I)
+
+
+def _output_assignments(cmd: Command) -> tuple[str, ...]:
+    if not _REDIRECT.search(" ".join(cmd.tokens)) and not ("Out-File" in cmd.raw and "GITHUB_ENV" in cmd.raw):
+        return ()
+    words = cmd.tokens[1:]
+    if cmd.tokens[0] != _PRINTF or not words:
+        return words
+    fmt, *values = words
+    values = [v for v in values if not v.startswith(">") and "GITHUB_ENV" not in v]
+    fmt = fmt.replace(r"\n", "\n")
+    if "%s" not in fmt:
+        return tuple(fmt.splitlines())
+    size = fmt.count("%s")
+    lines: list[str] = []
+    for index in range(0, len(values), size):
+        chunk = iter(values[index : index + size])
+        lines.extend(re.sub("%s", lambda _: next(chunk, ""), fmt).splitlines())
+    return tuple(lines)
+
+
 def _shell_settings(cmd: Command) -> Iterator[Setting]:
     words = cmd.tokens
     if not words:
@@ -280,9 +311,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
     if words[0].lower().startswith("$env:"):
         words = ("".join(words),)
     elif words[0] in _ENV_OUTPUT:
-        if "GITHUB_ENV" not in cmd.raw or not (">" in cmd.raw or "Out-File" in cmd.raw):
-            return
-        words = words[1:]
+        words = _output_assignments(cmd)
     args = iter(words)
     for word in args:
         if word in _UNSET_FLAGS:
@@ -315,8 +344,10 @@ def _dict_settings(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
                 yield Setting(src.path, key.lineno, str(key.value), _python_value(value))
 
 
-def _assignment_settings(src: SourceFile, node: ast.Assign) -> Iterator[Setting]:
-    for target in node.targets:
+def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign) -> Iterator[Setting]:
+    if node.value is None:
+        return
+    for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
         if isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant) and _environment(target.value):
             yield Setting(src.path, node.lineno, str(target.slice.value), _python_value(node.value))
         elif _environment(target):
@@ -328,7 +359,7 @@ def _python_settings(src: SourceFile) -> Iterator[Setting]:
     if tree is None:
         return
     for node in ast.walk(tree):
-        if isinstance(node, ast.Assign):
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
             yield from _assignment_settings(src, node)
         elif isinstance(node, ast.keyword) and node.arg == _ENV_KEY:
             yield from _dict_settings(src, node.value)
@@ -347,12 +378,39 @@ def _method_settings(src: SourceFile, node: ast.Call) -> Iterator[Setting]:
         yield Setting(src.path, node.lineno, str(node.args[0].value), _python_value(node.args[1]))
 
 
-def settings(scan: Scan) -> Iterator[Setting]:
+def _inline_config(cmd: Command) -> Iterator[Setting]:
+    program = resolve_program(cmd.tokens)
+    if not program.via_soldr and program.name != _CARGO:
+        return
+    args = iter(cmd.tokens)
+    for arg in args:
+        if arg == "--":
+            break
+        if arg == "--config":
+            value = next(args, "")
+        elif arg.startswith("--config="):
+            value = arg.partition("=")[2]
+        else:
+            continue
+        for stmt in parse_toml_statements(value):
+            yield from _config_entries(cmd.path, cmd.line, stmt.cursor)
+
+
+_CARGO = "cargo"
+
+
+def _command_settings(scan: Scan) -> Iterator[Setting]:
     for cmd in scan.commands:
+        if "--config" in cmd.raw or any(t.startswith("--config") for t in cmd.tokens):
+            yield from _inline_config(cmd)
         if cmd.path.endswith((".py", ".toml")):
             yield from _shell_settings(cmd)
         for tokens in inline_shell(resolve_program(cmd.tokens), keep_assignments=True):
             yield from _shell_settings(Command(tokens, cmd.path, cmd.line, cmd.raw))
+
+
+def settings(scan: Scan) -> Iterator[Setting]:
+    yield from _command_settings(scan)
     for src in scan.sources:
         if src.path in _CONFIGS:
             yield from _config_settings(src)
@@ -361,8 +419,9 @@ def settings(scan: Scan) -> Iterator[Setting]:
         else:
             lines = yaml_command_lines(src.text) if SourceKind(src.kind) is SourceKind.YAML else shell_lines(src.text)
             for item in lines:
-                for tokens in split_with_assignments(item.text):
-                    yield from _shell_settings(Command(tokens, src.path, item.line, item.text))
+                for body in shell_bodies(item.text):
+                    for tokens in split_with_assignments(body):
+                        yield from _shell_settings(Command(tokens, src.path, item.line, body))
         if SourceKind(src.kind) is SourceKind.YAML:
             yield from _yaml_settings(src)
 

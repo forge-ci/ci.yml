@@ -18,7 +18,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.repo_files import list_repo_files, read_source_text
-from ci_lint.rules.test_invocations import is_cargo_token, split_commands, split_with_assignments
+from ci_lint.rules.shell_substitutions import shell_bodies
+from ci_lint.rules.test_invocations import (
+    TestCommand,
+    find_test_invocation,
+    is_cargo_token,
+    split_commands,
+    split_with_assignments,
+)
 from ci_lint.toml_cursor import Cursor, TomlValue
 
 DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
@@ -208,8 +215,9 @@ def shell_lines(text: str) -> list[SourceLine]:
 def _shell_commands(path: str, lines: list[SourceLine]) -> list[Command]:
     out: list[Command] = []
     for item in lines:
-        for tokens in split_commands(item.text):
-            out.append(Command(tuple(tokens), path, item.line, item.text))
+        for body in shell_bodies(item.text):
+            for tokens in split_commands(body):
+                out.append(Command(tuple(tokens), path, item.line, item.text))
     return out
 
 
@@ -481,6 +489,20 @@ def resolve_program(tokens: tuple[str, ...]) -> Program:
         return Program("", (), via_soldr)
     name = "cargo" if is_cargo_token(tokens[0]) else program_name(tokens[0])
     return Program(name, tokens[1:], via_soldr)
+
+
+_TEST_ALIASES = frozenset({"test", "nextest"})
+_TEST_PROGRAMS = frozenset({"cargo", "cargo-nextest"})
+
+
+def test_command(tokens: tuple[str, ...]) -> TestCommand | None:
+    """Resolve wrappers once, then classify only the executable, never child argv."""
+    program = resolve_program(tokens)
+    if program.via_soldr and program.name in _TEST_ALIASES:
+        return find_test_invocation(("cargo", program.name, *program.args), executable_only=True)
+    if program.name in _TEST_PROGRAMS:
+        return find_test_invocation((program.name, *program.args), executable_only=True)
+    return None
 
 
 def cargo_subcommand(args: tuple[str, ...]) -> Program:

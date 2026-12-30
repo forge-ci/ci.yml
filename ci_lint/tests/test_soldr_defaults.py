@@ -382,3 +382,118 @@ args=(
         )
         self.assertEqual([1, 4], [f.line for f in check_gen_012(self.root)])
         self.assertEqual([1, 4], [f.line for f in check_gen_048(self.root)])
+
+    def test_two_jobs(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  ports:
+    steps:
+      - run: soldr cargo test -- --test-threads=1 # ci-lint: allow RUST-017 shared port
+  ordinary:
+    steps:
+      - run: soldr cargo test -- --test-threads=1
+""",
+        )
+        self.assertEqual(["jobs.ordinary.steps[0]"], [f.message.split(":")[0] for f in check_rust_017(self.root)])
+
+    def test_yaml_aliases_and_child(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  check:
+    steps:
+      - run: soldr test -- --test-threads=1
+      - run: soldr nextest run --test-threads 1
+      - run: soldr cargo run -- other cargo test -- --test-threads 1
+""",
+        )
+        self.write(
+            "action.yml",
+            """runs:
+  using: composite
+  steps:
+    - run: soldr test -- --test-threads=1
+    - run: soldr test -- --test-threads=1 # ci-lint: allow RUST-017 fixed socket
+""",
+        )
+        self.assertEqual(
+            ["jobs.check.steps[0]", "jobs.check.steps[1]", "runs.steps[0]"],
+            [f.message.split(":")[0] for f in check_rust_017(self.root)],
+        )
+
+    def test_substitutions(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """output="$(soldr build --jobs 1 --no-cache)"
+echo "$(echo "$(soldr build -j1 --no-cache)")"
+echo '$(soldr build --jobs 1 --no-cache)'
+# $(soldr build --jobs 1 --no-cache)
+""",
+        )
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual([1, 2], [f.line for f in check(self.root)])
+        self.assertEqual([1, 2], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def assert_overrides(self) -> None:
+        self.assertEqual(
+            [1, 1, 1, 1],
+            [len(check(self.root)) for check in (check_gen_012, check_gen_048, check_rust_017)]
+            + [len(check_cache_010(self.ci, self.root))],
+        )
+
+    def test_printf_env(self) -> None:
+        self.workflow(r'printf "%s\n" CARGO_BUILD_JOBS=1 SOLDR_CACHE_ENABLED=0 RUST_TEST_THREADS=1 >> "$GITHUB_ENV"')
+        self.assert_overrides()
+
+    def test_environment_annotations(self) -> None:
+        for annotation in ("", ": dict[str, str]"):
+            with self.subTest(annotation=annotation):
+                self.write(
+                    "ci/check.py",
+                    "env"
+                    + annotation
+                    + """ = {
+    "SOLDR_CACHE_ENABLED": "0",
+    "CARGO_BUILD_JOBS": "1",
+    "RUST_TEST_THREADS": "1",
+}
+subprocess.run(["soldr","cargo","test"],env=env)
+""",
+                )
+                self.assert_overrides()
+
+    def test_frontend_indirect(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """env:
+  SOLDR_PARALLEL_FRONTEND: ${{ github.ref == 'refs/heads/main' && '0' || '1' }}
+jobs:
+  check:
+    steps:
+      - run: soldr cargo build --config 'build.rustflags=["-Zthreads=1"]'
+      - run: soldr cargo build --config='target.x86_64-linux-gnu.rustflags=["-Z", "threads=4"]'
+""",
+        )
+        self.assertEqual([2, 6, 7], [f.line for f in check_gen_012(self.root)])
+
+    def test_console_and_other_commands(self) -> None:
+        self.write(
+            "ci/check.sh",
+            r"""printf "%s\n" CARGO_BUILD_JOBS=1 SOLDR_CACHE_ENABLED=0 RUST_TEST_THREADS=1
+printf "%s\n" CARGO_BUILD_JOBS=1 SOLDR_CACHE_ENABLED=0 RUST_TEST_THREADS=1 >> "$GITHUB_OUTPUT"
+echo "\$(soldr build -j1 --no-cache)"
+soldr build "$(make -j1 --no-cache)"
+other --config 'build.rustflags=["-Zthreads=1"]'
+soldr cargo run -- other --config 'build.rustflags=["-Zthreads=1"]'
+""",
+        )
+        self.write("ci/check.py", 'expected: dict[str,str] = {"SOLDR_JOBS":"1","SOLDR_NATIVE_CACHE":"0"}')
+        self.workflow('echo "CARGO_BUILD_JOBS=1" ; echo "OK=1" >> "$GITHUB_ENV"')
+        self.assertFalse(check_gen_012(self.root))
+        self.assertFalse(check_gen_048(self.root))
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_nested_test_alias(self) -> None:
+        self.workflow('summary="$(soldr test -- --test-threads=1)"')
+        self.assertEqual(1, len(check_rust_017(self.root)))

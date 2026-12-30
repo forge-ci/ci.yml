@@ -33,13 +33,12 @@ import ast
 from pathlib import Path
 
 from ci_lint.finding import Finding, Status
-from ci_lint.rules.command_scan import resolve_program
+from ci_lint.rules.command_scan import test_command
 from ci_lint.rules.soldr_settings import ConsumerScan, SourceKind, consumer_scan
 from ci_lint.rules.test_invocations import (
     CommandSite,
     TestInvocation,
     allowed,
-    find_test_invocation,
     iter_test_invocations,
     referenced_scripts,
     script_calls,
@@ -136,8 +135,6 @@ def _calls_cargo_test_helper(script: Path) -> bool:
 
 _THREAD_ENV = frozenset({"RUST_TEST_THREADS", "NEXTEST_TEST_THREADS", "SOLDR_NEXTEST_MAX_THREADS"})
 _ONE = "1"
-_TEST_ALIASES = frozenset({"test", "nextest"})
-_TEST_PROGRAMS = frozenset({"cargo", "cargo-nextest"})
 _SCRIPT_KINDS = frozenset({SourceKind.SHELL, SourceKind.TOML, SourceKind.DOCKER})
 
 
@@ -148,15 +145,7 @@ def _script_invocations(scan: ConsumerScan) -> list[TestInvocation]:
     for cmd in scan.commands:
         if cmd.path not in scripts:
             continue
-        program = resolve_program(cmd.tokens)
-        if program.via_soldr and program.name in _TEST_ALIASES:
-            tokens = ("cargo", program.name, *program.args)
-        elif program.name in _TEST_PROGRAMS:
-            tokens = (program.name, *program.args)
-        else:
-            continue
-        # Only the executable may identify the test runner, never a child's argv.
-        found = find_test_invocation(tokens, executable_only=True)
+        found = test_command(cmd.tokens)
         if found:
             site = CommandSite(cmd.tokens, cmd.path, cmd.line, f"line {cmd.line}", cmd.raw)
             out.append(TestInvocation(found.kind, found.args, site))
@@ -204,7 +193,7 @@ def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Fi
     flagged_paths = {f.path for f in findings}
     for rel in referenced_scripts(repo_root):
         script = repo_root / rel
-        builds_tests = any(find_test_invocation(c.tokens) is not None for c in script_calls(script))
+        builds_tests = any(test_command(c.tokens) is not None for c in script_calls(script))
         constants = script_string_constants(script)
         if not builds_tests:
             builds_tests = any(v in ("nextest", "test") for v in (c.value for c in constants)) and any(
