@@ -21,14 +21,14 @@ from ci_lint.rules.command_scan import (
     excluded_dir,
     inline_shell,
     parse_python,
+    parse_toml_statements,
     resolve_program,
     scan_repo,
     shell_lines,
-    toml_statements,
     yaml_command_lines,
 )
 from ci_lint.rules.test_invocations import split_with_assignments
-from ci_lint.toml_cursor import TomlValue
+from ci_lint.toml_cursor import Cursor
 
 
 class SourceKind(Enum):
@@ -119,14 +119,13 @@ _CONFIG_NAMES = {
 }
 
 
-def _config_entries(path: str, line: int, key: str, value: TomlValue) -> Iterator[Setting]:
-    if key.startswith("env.") and isinstance(value, dict):
-        value = value.get("value")
-    if isinstance(value, dict):
-        for name, child in value.items():
-            yield from _config_entries(path, line, f"{key}.{name}".lstrip("."), child)
-    elif value is not None:
-        name = _CONFIG_NAMES.get(key, key.removeprefix("env."))
+def _config_entries(path: str, line: int, cursor: Cursor) -> Iterator[Setting]:
+    for field, value in cursor.table.items():
+        key = cursor.key_path(field)
+        if isinstance(value, dict):
+            yield from _config_entries(path, line, Cursor(value, key, []))
+            continue
+        name = _CONFIG_NAMES.get(key, key.removeprefix("env.").removesuffix(".value"))
         if path.endswith("/nextest.toml") and re.fullmatch(r"profile\.[^.]+\.test-threads", key):
             name = "NEXTEST_TEST_THREADS"
         if key.startswith("target.") and key.endswith(".rustflags"):
@@ -136,8 +135,8 @@ def _config_entries(path: str, line: int, key: str, value: TomlValue) -> Iterato
 
 
 def _config_settings(src: SourceFile) -> Iterator[Setting]:
-    for stmt in toml_statements(src.text):
-        yield from _config_entries(src.path, stmt.line, "", stmt.value)
+    for stmt in parse_toml_statements(src.text):
+        yield from _config_entries(src.path, stmt.line, stmt.cursor)
 
 
 def extra_scripts(root: Path, scan: Scan) -> list[SourceFile]:
@@ -200,12 +199,16 @@ class _ArrayCommand:
     end: int
 
 
+_SHELL_PART = re.compile(r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?:^|\s)#.*|[()]""")
+
+
 def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
     """A Bash argv array stores the executable inside the assignment prefix."""
     kind = SourceKind(src.kind)
     if kind not in _SHELL_SOURCES or "=(" not in src.text:
         return
     lines = yaml_command_lines(src.text) if kind is SourceKind.YAML else shell_lines(src.text)
+    depth = 1
     start = 0
     words: list[str] = []
     for line in lines:
@@ -216,9 +219,18 @@ def _array_commands(src: SourceFile) -> Iterator[_ArrayCommand]:
                 continue
             start = line.line
             body = match[1]
-        body = re.sub(r"(?:^|\s)#.*", "", body).rstrip()
-        words.append(body.removesuffix(")"))
-        if body.endswith(")"):
+        for part in _SHELL_PART.finditer(body):
+            token = part[0]
+            if token.lstrip().startswith("#"):
+                body = body[: part.start()]
+                break
+            depth += int(token == "(") - int(token == ")")
+            if not depth:
+                body = body[: part.start()]
+                break
+        words.append(body)
+        if not depth:
+            depth = 1
             raw = " ".join(words)
             for tokens in split_with_assignments(raw):
                 yield _ArrayCommand(Command(tokens, src.path, start, raw), line.line)

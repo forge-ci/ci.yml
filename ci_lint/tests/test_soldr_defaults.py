@@ -358,3 +358,15 @@ soldr cargo run -- other cargo test -- --test-threads 1
             [(".config/nextest.toml", 2), ("scripts/run.sh", 1), ("scripts/run.sh", 2)],
             sorted((f.path, f.line) for f in check_rust_017(self.root)),
         )
+
+    def test_array_substitution(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """argv=(soldr build
+   --jobs $(nproc)
+   --no-cache
+)
+""",
+        )
+        self.assertEqual([1], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([1], [f.line for f in check_cache_010(self.ci, self.root)])

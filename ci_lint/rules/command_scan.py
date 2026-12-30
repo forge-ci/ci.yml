@@ -14,13 +14,12 @@ import ast
 import json
 import re
 import tomllib
-from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.test_invocations import is_cargo_token, split_commands, split_with_assignments
-from ci_lint.toml_cursor import TomlValue
+from ci_lint.toml_cursor import Cursor, TomlValue
 
 DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
 SPLAT = "<*>"  # a `*args` element: any number of unknown arguments
@@ -330,10 +329,10 @@ def _toml_values(value: TomlValue, key: str) -> list[list[str] | str]:
 class TomlStatement:
     line: int
     text: str
-    value: TomlValue
+    cursor: Cursor
 
 
-def toml_statements(text: str) -> Iterator[TomlStatement]:
+def parse_toml_statements(text: str) -> list[TomlStatement]:
     """Decode each assignment with its table and first physical line.
 
     Validate the full document first so incomplete values are distinguishable
@@ -342,7 +341,8 @@ def toml_statements(text: str) -> Iterator[TomlStatement]:
     try:
         tomllib.loads(text)
     except tomllib.TOMLDecodeError:
-        return
+        return []
+    statements: list[TomlStatement] = []
     header = ""
     pending = ""
     start = 0
@@ -359,15 +359,16 @@ def toml_statements(text: str) -> Iterator[TomlStatement]:
             value = tomllib.loads(header + pending)
         except tomllib.TOMLDecodeError:
             continue
-        yield TomlStatement(start, pending, value)
+        statements.append(TomlStatement(start, pending, Cursor(value, "", [])))
         pending = ""
+    return statements
 
 
 def _toml_commands(source: SourceFile) -> list[Command]:
     out: list[Command] = []
-    for stmt in toml_statements(source.text):
+    for stmt in parse_toml_statements(source.text):
         lines = stmt.text.splitlines()
-        for value in _toml_values(stmt.value, ""):
+        for value in _toml_values(stmt.cursor.table, ""):
             if isinstance(value, list):
                 out.append(Command(tuple(value), source.path, stmt.line, lines[0]))
                 continue
