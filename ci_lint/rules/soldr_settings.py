@@ -6,7 +6,7 @@ import ast
 import posixpath
 import re
 from collections.abc import Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import Enum
 from pathlib import Path
 
@@ -17,12 +17,12 @@ from ci_lint.rules.command_scan import (
     Scan,
     SourceFile,
     call_name,
-    command_prefix,
     commands_in,
     compared_literals,
     element_token,
     excluded_dir,
     inline_shell,
+    launch,
     parse_python,
     parse_toml_statements,
     resolve_program,
@@ -156,8 +156,7 @@ _MAPPING = re.compile(
     r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
 )
 _ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)\+?=(.*)")
-_UNSET_FLAGS = frozenset({"-u", "--unset"})
-_PREFIX = frozenset({"if", "then", "else", "env", "export", "set", "local", "declare", "readonly", "exec", "do"})
+_PREFIX = frozenset({"export", "set", "local", "declare", "readonly"})
 
 
 @dataclass(frozen=True)
@@ -254,7 +253,7 @@ def _locations(src: SourceFile, commands: list[Command], initial: str) -> Iterat
         if step != previous:
             cwd_stack = [step.directory if step else initial]
             previous = step
-        cwd = cwd_stack[-1]
+        cwd = posixpath.normpath(posixpath.join(cwd_stack[-1], cmd.directory, launch(cmd.tokens).directory))
         program = resolve_program(cmd.tokens)
         if cmd.tokens == ("(",):
             cwd_stack.append(cwd)
@@ -338,7 +337,7 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
                 continue
             sources[site.path] = src
             name = "ci/step.py" if SourceKind(src.kind) is SourceKind.PYTHON else "ci/step.sh"
-            original = [Command(c.tokens, src.path, c.line, c.raw) for c in commands_in(name, src.text)]
+            original = [replace(c, path=src.path) for c in commands_in(name, src.text)]
             commands[site.path] = _commands(src, original, arrays)
         for target in _locations(sources[site.path], commands[site.path], site.directory):
             if target.path:
@@ -354,7 +353,7 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
 
 def _normalize(cmd: Command) -> Command:
     tokens = tuple("soldr" if _EXE.fullmatch(t) else t for t in cmd.tokens)
-    return Command(tokens, cmd.path, cmd.line, cmd.raw)
+    return replace(cmd, tokens=tokens)
 
 
 _PRINTF = "printf"
@@ -389,20 +388,15 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
 
 
 def _shell_settings(cmd: Command) -> Iterator[Setting]:
-    words = cmd.tokens
-    while skip := command_prefix(words):
-        words = words[skip:]
+    parsed = launch(cmd.tokens)
+    words = parsed.assignments + parsed.tokens
     if not words:
         return
     if words[0].lower().startswith("$env:"):
         words = ("".join(words),)
     elif words[0] in _ENV_OUTPUT:
         words = _output_assignments(cmd)
-    args = iter(words)
-    for word in args:
-        if word in _UNSET_FLAGS:
-            next(args, None)
-            continue
+    for word in words:
         if word in _PREFIX or word.startswith("-"):
             continue
         match = _ASSIGN.fullmatch(word)
@@ -439,6 +433,14 @@ def _mapping_entries(src: SourceFile, node: ast.expr) -> Iterator[Setting]:
         yield from _mapping_entries(src, node.right)
     elif isinstance(node, ast.Call) and call_name(node.func) == _DICT:
         yield from _method_settings(src, node)
+    elif isinstance(node, (ast.List, ast.Tuple)):
+        for pair in node.elts:
+            if (
+                isinstance(pair, (ast.List, ast.Tuple))
+                and len(pair.elts) == 2
+                and isinstance(pair.elts[0], ast.Constant)
+            ):
+                yield Setting(src.path, pair.lineno, _python_value(pair.elts[0]), _python_value(pair.elts[1]))
     elif isinstance(node, ast.Dict):
         for key, value in zip(node.keys, node.values):
             if key is None:
@@ -468,7 +470,9 @@ def _environment_source(node: ast.expr, copies: set[str]) -> bool:
     return any(_environment_source(arg, copies) for arg in _mapping_sources(node))
 
 
-def _assignment_settings(src: SourceFile, node: ast.Assign | ast.AnnAssign, copies: set[str]) -> Iterator[Setting]:
+def _assignment_settings(
+    src: SourceFile, node: ast.Assign | ast.AnnAssign | ast.AugAssign, copies: set[str]
+) -> Iterator[Setting]:
     if node.value is None:
         return
     for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
@@ -523,6 +527,8 @@ def _visit_settings(src: SourceFile, node: ast.AST, putenv: set[str], copies: se
     if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)):
         copies = set()
     if isinstance(node, (ast.Assign, ast.AnnAssign)):
+        yield from _assignment_settings(src, node, copies)
+    elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.Add) and isinstance(node.target, ast.Subscript):
         yield from _assignment_settings(src, node, copies)
     elif isinstance(node, ast.AugAssign) and isinstance(node.op, ast.BitOr) and _environment(node.target, copies):
         yield from _dict_settings(src, node.value)
