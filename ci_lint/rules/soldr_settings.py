@@ -34,7 +34,7 @@ from ci_lint.rules.command_scan import (
     yaml_command_lines,
 )
 from ci_lint.rules.shell_substitutions import shell_bodies
-from ci_lint.rules.test_invocations import split_with_assignments
+from ci_lint.rules.test_invocations import ENV_DESTINATION, split_with_assignments
 from ci_lint.toml_cursor import Cursor
 
 
@@ -360,19 +360,11 @@ def _normalize(cmd: Command) -> Command:
 
 
 _PRINTF = "printf"
-_REDIRECT = re.compile(
-    r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?P<redirect>>>?\s*"?\$(?:\{GITHUB_ENV\}|GITHUB_ENV\b|env:GITHUB_ENV\b))""",
-    re.I,
-)
+_OUT_FILE = re.compile(r"""\|\s*Out-File\b[^|;]*?("?)(?:\$env:GITHUB_ENV|\$GITHUB_ENV)\1(?=\s|$)""", re.I)
 
 
 def _output_assignments(cmd: Command) -> tuple[str, ...]:
-    # shlex removes quotes, so require a real redirection in the source and
-    # the destination in this command, not just in a neighbour on the line.
-    if not any("GITHUB_ENV" in word for word in cmd.tokens) and "Out-File" not in cmd.raw:
-        return ()
-    redirected = any(m.group("redirect") for m in _REDIRECT.finditer(cmd.raw))
-    if not redirected and not ("Out-File" in cmd.raw and "GITHUB_ENV" in cmd.raw):
+    if ENV_DESTINATION not in cmd.tokens and not _OUT_FILE.search(cmd.raw):
         return ()
     words = cmd.tokens[1:]
     if cmd.tokens[0] != _PRINTF or not words:

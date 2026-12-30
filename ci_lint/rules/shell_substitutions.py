@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -34,15 +35,27 @@ def _opens(text: str, index: int) -> bool:
     return text.startswith("$(", index) and not text.startswith("$((", index)
 
 
+_FUNCTION = re.compile(r"\s*(?:function\s+[\w-]+(?:\s*\(\s*\))?|[\w-]+\s*\(\s*\))\s*\{(?=\s)")
+
+
+def _function_start(frame: _Frame, text: str, index: int) -> int:
+    """Skip a declaration only at an unquoted command boundary."""
+    if not frame.quote and (index == 0 or text[index - 1] in ";&|"):
+        if match := _FUNCTION.match(text, index):
+            return match.end()
+    return index
+
+
 def shell_bodies(text: str) -> list[str]:
     """Each nested $(...) starts a fresh quoting context. Mask it in the parent."""
-    if "(" not in text and ")" not in text:
+    if "(" not in text and ")" not in text and "function" not in text:
         return [text]
     stack = [_Frame()]
     bodies: list[str] = []
     i = 0
     while i < len(text):
         frame = stack[-1]
+        i = _function_start(frame, text, i)
         char = text[i]
         if char == "\\" and frame.quote != "'":
             frame.parts.append(text[i : i + 2])

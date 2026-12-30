@@ -1181,3 +1181,63 @@ other["SOLDR_NATIVE_CACHE"] = "0"
         )
         self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
         self.assertFalse(check_gen_012(self.root))
+
+    def test_buffering_and_functions(self) -> None:
+        cmd = "soldr --no-cache cargo test -j1 -- --test-threads=1"
+        lines = [
+            f"stdbuf -oL {cmd}",
+            f"stdbuf -i 0 -o L -e0 -- {cmd}",
+            f"stdbuf --output=L --error 0 {cmd}",
+            f"build() {{ {cmd}; }}; build",
+            f"function build {{ {cmd}; }}; build",
+            f"true && build () {{ {cmd}; }}; build",
+            f"echo 'build() {{ {cmd}; }}; build'",
+            f"echo 'stdbuf -oL {cmd}'",
+            f"soldr cargo run -- other stdbuf -oL {cmd}",
+            f"stdbuf -oL echo {cmd}",
+            f"echo 'build()' '{{' {cmd}",
+        ]
+        self.workflow("\n          ".join(lines))
+        expected = list(range(5, 11))
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual(expected, [f.line for f in check(self.root)])
+        self.assertEqual(expected, sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual(len(expected), len(check_rust_017(self.root)))
+
+    def test_literal_python_shell(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import subprocess
+from subprocess import check_call as launch
+subprocess.run(
+    "SOLDR_CACHE_ENABLED=0 CARGO_BUILD_JOBS=1 "
+    "RUST_TEST_THREADS=1 soldr cargo test",
+    shell=True, check=True)
+subprocess.Popen('RUSTFLAGS="-Zthreads=1" soldr cargo check', shell=True)
+launch(args="SOLDR_NATIVE_CACHE=0 soldr build", shell=True)
+subprocess.run(["echo", "SOLDR_CACHE_ENABLED=0 soldr cargo test"], check=True)
+subprocess.run("echo 'SOLDR_CACHE_ENABLED=0 soldr build'",shell=True)
+subprocess.run("SOLDR_CACHE_ENABLED=0 soldr build",shell=False)
+other.run("SOLDR_CACHE_ENABLED=0 soldr build",shell=True)
+""",
+        )
+        self.assertEqual([3, 7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([3, 8], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3, 8], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual([3], [f.line for f in check_rust_017(self.root)])
+
+    def test_exact_destination(self) -> None:
+        self.workflow(r"""echo SOLDR_CACHE_ENABLED=0 >> "${GITHUB_ENV}.bak"
+          echo SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV.bak"
+          echo SOLDR_CACHE_ENABLED=0 >> '$GITHUB_ENV'
+          echo SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV_COPY"
+          echo SOLDR_CACHE_ENABLED=0 >> "prefix/${GITHUB_ENV}"
+          echo SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV"
+          echo SOLDR_CACHE_ENABLED=0 >> ${GITHUB_ENV}
+          printf '%s\n' SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV"
+          echo SOLDR_CACHE_ENABLED=0 2>> "$GITHUB_ENV"
+          echo SOLDR_CACHE_ENABLED=0 >> "$GITHUB_ENV" > /dev/null
+          soldr cargo test""")
+        self.assertEqual([10, 11, 12], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([10, 11, 12], sorted(f.line for f in check_cache_010(self.ci, self.root)))

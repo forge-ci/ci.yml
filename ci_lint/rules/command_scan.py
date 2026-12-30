@@ -289,11 +289,13 @@ def call_name(func: ast.expr) -> str:
     return func.attr if isinstance(func, ast.Attribute) else ""
 
 
-def _node_tokens(node: ast.AST) -> list[tuple[str, ...]]:
+def _node_tokens(node: ast.AST, context: SubprocessContext) -> list[tuple[str, ...]]:
     if isinstance(node, (ast.List, ast.Tuple)):
         if not any(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
             return []
         return [tuple(element_token(e) for e in node.elts)]
+    if node in context.shell_strings:
+        return _shell_tokens(context.shell_strings[node], keep_assignments=True)
     if isinstance(node, ast.Call) and node.args and _PY_RUNNER_RE.search(call_name(node.func)):
         first = node.args[0]
         if isinstance(first, ast.Constant) and isinstance(first.value, str):
@@ -365,12 +367,21 @@ class SubprocessContext:
 
     def __init__(self, tree: ast.Module) -> None:
         self._directories: dict[ast.AST, str] = {}
+        self.shell_strings: dict[ast.AST, str] = {}
         for call in subprocess_calls(tree):
             keywords = {kw.arg: kw.value for kw in call.keywords}
+            first = call.args[0] if call.args else keywords.get(_ARGS)
+            shell = keywords.get("shell")
+            if (
+                isinstance(shell, ast.Constant)
+                and shell.value is True
+                and isinstance(first, ast.Constant)
+                and isinstance(first.value, str)
+            ):
+                self.shell_strings[call] = first.value
             cwd = keywords.get(_CWD)
             if isinstance(cwd, ast.Constant) and isinstance(cwd.value, str):
                 self._directories[call] = cwd.value
-                first = call.args[0] if call.args else keywords.get(_ARGS)
                 if isinstance(first, (ast.List, ast.Tuple)):
                     self._directories[first] = cwd.value
 
@@ -389,7 +400,7 @@ def _python_commands(source: SourceFile) -> list[Command]:
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
-        for tokens in _node_tokens(node):
+        for tokens in _node_tokens(node, context):
             where = node_source(lines, node)
             out.append(Command(tokens, source.path, where.line, where.text, context.directory(node)))
     return out
@@ -545,9 +556,11 @@ class _Options:
 _COMMAND = "command"
 _EXEC = "exec"
 _ENV = "env"
+_STDBUF = "stdbuf"
 _OPTIONS = {
     _COMMAND: _Options("p"),  # -v and -V query names, never execute
     _EXEC: _Options("cl", "a"),
+    _STDBUF: _Options("", "ioe", ("--input", "--output", "--error")),
     _ENV: _Options(
         "iv",
         "auCS",
