@@ -868,3 +868,103 @@ unrelated = {"SOLDR_CACHE_ENABLED":"0"} | {}
           bash -c 'export SOLDR_CACHE_ENABLED=${CACHE:-0}; soldr lint'""")
         self.assertEqual([5, 9, 10], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([5, 9, 10], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_shell_options(self) -> None:
+        shells = (
+            "bash -ceu",
+            "bash -euc",
+            "bash -uce",
+            "bash -c -eu",
+            "bash -c --",
+            "bash -ceuo pipefail",
+            "bash -o pipefail -ce",
+            "sh -ce",
+            "dash -c",
+            "bash --norc -c",
+            "bash -c 'sh -c \"{}\"'",
+        )
+        cmd = "SOLDR_CACHE_ENABLED=0 soldr cargo test -j1 -- --test-threads=1"
+        commands = [s.format(cmd) if "{}" in s else f"{s} '{cmd}'" for s in shells]
+        commands += [f"{s} '{cmd}'" for s in ("bash --norc", "bash script.sh -c", "sh -- -c", "bash -nc", "echo")]
+        self.workflow("\n          ".join(commands))
+        expected = list(range(5, 5 + len(shells)))
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual(expected, [f.line for f in check(self.root)])
+        self.assertEqual(expected, sorted(f.line for f in check_cache_010(self.ci, self.root)))
+        self.assertEqual(len(expected), len(check_rust_017(self.root)))
+
+    def test_copied_mapping(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+child = os.environ.copy()
+child["SOLDR_CACHE_ENABLED"] = "0"
+child.update(CARGO_BUILD_JOBS="1")
+child |= {"NEXTEST_TEST_THREADS":"1"}
+subprocess.run(["soldr","cargo","test"], env=child)
+child = {}
+child["SOLDR_CACHE_ENABLED"] = "0"
+def build():
+    options: dict[str,str] = dict(os.environ)
+    options["ZCCACHE_FRONTEND_JOBS"] = "1"
+    subprocess.run(["soldr","build"], env=options)
+def unrelated():
+    options = {}
+    options.update(SOLDR_CACHE_ENABLED="0")
+    child = options.copy()
+    child["SOLDR_CACHE_ENABLED"] = "0"
+""",
+        )
+        self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([4, 11], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5], [f.line for f in check_rust_017(self.root)])
+
+    def test_update_order(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os
+os.environ.update({"SOLDR_CACHE_ENABLED":"0"}, SOLDR_CACHE_ENABLED="1")
+os.environ.update({"SOLDR_NATIVE_CACHE":"1"}, SOLDR_NATIVE_CACHE="0")
+os.environ.update({"RUST_TEST_THREADS":"1"}, **{"RUST_TEST_THREADS":"4"})
+os.environ.update({"ZCCACHE_FRONTEND_JOBS":"1"}, ZCCACHE_FRONTEND_JOBS="adaptive")
+""",
+        )
+        self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertFalse(check_gen_012(self.root))
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_frontend_append(self) -> None:
+        self.workflow(r"""export RUSTFLAGS='-Zunstable-options --jobs-frontend=1'
+          export RUSTFLAGS+=" -Zthreads=1"
+          export CARGO_ENCODED_RUSTFLAGS=$'-Zunstable-options\x1f--jobs-frontend\x1f2'
+          CARGO_ENCODED_RUSTFLAGS+=$'\037-Zthreads=4'
+          export CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_RUSTFLAGS+=" --jobs-frontend 1"
+          export RUSTFLAGS+=" -Cdebuginfo=0"
+          export OTHER_FLAGS+=" --jobs-frontend 1"
+          echo 'RUSTFLAGS+=-Zthreads=1'
+          soldr cargo check""")
+        self.assertEqual([5, 6, 7, 8, 9], [f.line for f in check_gen_012(self.root)])
+
+    def test_unpacked_environment_copy(self) -> None:
+        self.workflow("python3 ci/build.py")
+        self.write(
+            "ci/build.py",
+            """import os, subprocess
+for_build = {**os.environ}
+for_build["SOLDR_CACHE_ENABLED"] = "0"
+subprocess.run(["soldr", "build"], env=for_build)
+for_test = dict(**os.environ)
+for_test.update(SOLDR_NATIVE_CACHE="0")
+subprocess.run(["soldr", "test"], env=for_test)
+unrelated = {**settings}
+unrelated["SOLDR_CACHE_ENABLED"] = "0"
+other = dict(**settings)
+other.update(SOLDR_NATIVE_CACHE="0")
+""",
+        )
+        self.assertEqual([3, 6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([3, 6], sorted(f.line for f in check_cache_010(self.ci, self.root)))
