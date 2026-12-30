@@ -68,6 +68,7 @@ from ci_lint.rules.pkg_sdist_pax import check_pkg_012
 from ci_lint.rules.pool_select_faults import check_gen_040
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.private_hosted import check_run_008
+from ci_lint.rules.product_builds import check_gen_047
 from ci_lint.rules.profile_required import check_group13
 from ci_lint.rules.py_benchmark import check_group14
 from ci_lint.rules.py_safety import check_py_004_timeout, check_py_005_regex_slice
@@ -197,6 +198,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "GEN-026",
     "GEN-031",
     "GEN-043",
+    "GEN-047",
     "TAG-003",
     "SEC-001",
     "SEC-002",
@@ -345,7 +347,12 @@ def run_precheck(
 
 
 def _workflow_findings(repo_root: Path) -> list[Finding]:
-    return check_gen_039(repo_root) + check_gate_008_repo(repo_root) + yaml_unavailable_findings(repo_root)
+    return (
+        check_gen_039(repo_root)
+        + check_gate_008_repo(repo_root)
+        + check_gen_047(repo_root)
+        + yaml_unavailable_findings(repo_root)
+    )
 
 
 def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start: float) -> PrecheckResult:
@@ -433,6 +440,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_fleet_build_config(repo_root, scan))
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
         all_findings.extend(check_gen_039(repo_root, scan))
+        all_findings.extend(check_gen_047(repo_root))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
         all_findings.extend(check_rel_006(repo_root))
@@ -501,9 +509,8 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
             all_findings.extend(_local_skip_findings(live=live))
     else:
         # Repositories without `ci.toml` (or with an unparseable one) still
-        # enforce GATE-008 attested-PR leakage and GEN-039 `soldr lint` entry
-        # point checks alongside the missing/invalid `ci.toml` finding
-        # (forge-ci/soldr#5888).
+        # enforce GATE-008, GEN-039 and GEN-047 alongside the missing or
+        # invalid configuration finding (forge-ci/soldr#5888, ci.yml#799).
         all_findings.extend(_workflow_findings(repo_root))
 
     elapsed = time.monotonic() - start
