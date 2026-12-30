@@ -72,7 +72,8 @@ _VAR_FROMJSON_RE = re.compile(r"fromJSON\(\s*vars\.FORGE_QUICK_LABELS\s*\)", re.
 _KILL_SWITCH_EXAMPLE = "${{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-latest' }}"
 _RUN_006_KILL_SWITCH = (
     "${{ vars.FORGE_QUICK_LABELS != '' && "
-    "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) "
+    "((!github.base_ref && !github.event.pull_request) || "
+    "github.event.pull_request.head.repo.full_name == github.repository) "
     "&& fromJSON(vars.FORGE_QUICK_LABELS) || 'ubuntu-24.04' }}"
 )
 _POOL_SELECT_ACTION = "forge-ci/ci.yml/actions/pool-select"
