@@ -16,7 +16,7 @@ from ci_lint.rules.command_scan import (
     unwrap_command,
 )
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
-from ci_lint.rules.test_invocations import NEXTEST_JOB_FLAGS, command_allowed
+from ci_lint.rules.test_invocations import NEXTEST_JOB_FLAGS, command_allowed, job_option
 
 _EMPTY = frozenset({"$null", "null", "~"})
 _ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
@@ -60,7 +60,9 @@ def _jobs(program: Program, tokens: tuple[str, ...]) -> str | None:
     sub = cargo_subcommand(program.args) if program.name == _CARGO else program
     nextest = sub.name in _NEXTEST
     for i, token in enumerate(tokens):
-        if nextest and i >= len(tokens) - len(sub.args):
+        local = nextest and i >= len(tokens) - len(sub.args)
+        token = job_option(token, nextest=local)
+        if local:
             if token.startswith("-j") or token.partition("=")[0] in NEXTEST_JOB_FLAGS:
                 continue
             if token.startswith("--build-jobs="):

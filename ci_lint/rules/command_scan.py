@@ -473,6 +473,26 @@ def _uv_tool_prefix(program: Program) -> int:
     return 0
 
 
+_COMMAND = "command"
+_BUILTIN = "builtin"
+
+
+def command_prefix(tokens: tuple[str, ...]) -> int:
+    """Skip Bash command [-p] [--] only in execution mode. -v/-V query names."""
+    index = int(tokens[:1] == (_BUILTIN,))
+    if tokens[index : index + 1] != (_COMMAND,):
+        return 0
+    index += 1
+    while index < len(tokens) and tokens[index].startswith("-"):
+        option = tokens[index]
+        if option == "--":
+            return index + 1
+        if not re.fullmatch("-p+", option):
+            return 0
+        index += 1
+    return index
+
+
 def _strip_one(tokens: tuple[str, ...]) -> int:
     """How many leading tokens are wrapper, 0 when `tokens[0]` is the program."""
 
@@ -496,7 +516,7 @@ def _strip_one(tokens: tuple[str, ...]) -> int:
         return 3
     if second == "-m" and (_PYTHON_RE.match(head) or tokens[0].startswith("$")):
         return 2  # `"$VENV_PY" -m ruff`
-    return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else 0
+    return 1 if tokens[0] == DYNAMIC and program_name(second) == "cargo" else command_prefix(tokens)
 
 
 def unwrap_command(tokens: tuple[str, ...]) -> tuple[str, ...]:
