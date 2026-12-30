@@ -398,9 +398,13 @@ class ReferenceIndexTest(unittest.TestCase):
         registry = EnvRegistry(entries, {entry.name: entry for entry in entries})
         cfg = EnvConfig(registry="keys.json", prefixes=("APP_",), rust_registry=("keys.rs",))
         text = "noise " * 1000
-        with patch("ci_lint.rules.env_registry.re.search", wraps=re.search) as search:
+        with (
+            patch("ci_lint.rules.env_registry.re.search", wraps=re.search) as search,
+            patch("ci_lint.rules.env_registry.re.finditer", wraps=re.finditer) as scans,
+        ):
             findings = _check_dead_and_docs(Path("."), [], cfg, registry, [text], [text])
         self.assertEqual(len(findings), 100)
+        self.assertLessEqual(sum(call.args[1] == text for call in scans.call_args_list), 3)
         self.assertEqual(sum(call.args[1] == text for call in search.call_args_list), 0)
 
     def test_boundaries_qualified_symbols_and_visibility(self) -> None:
