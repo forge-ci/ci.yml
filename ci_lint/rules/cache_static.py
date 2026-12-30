@@ -522,6 +522,14 @@ def _is_truthy(value: YamlValue) -> bool:
     return str(value).strip().lower() in _TRUTHY_STRINGS
 
 
+_DISABLE_BRANCH = re.compile(r"""(?:&&|\|\|)\s*['"]?(?:1|true|yes|on)['"]?(?=\s|\}|$)""", re.I)
+
+
+def _disables_cache(value: str) -> bool:
+    """A workflow expression can explicitly disable the layer on just one matrix leg."""
+    return _is_truthy(value) or (value.startswith("${{") and bool(_DISABLE_BRANCH.search(value)))
+
+
 def _iter_env_entries(doc: dict[str, YamlValue]) -> list[EnvEntry]:
     """`(name, value, loc)` for every env var set at workflow, job, or step
     level -- a kill-switch is just as effective set at any of the three."""
@@ -589,7 +597,7 @@ def check_cache_010(ci: CiToml, repo_root: Path, scan: Scan | None = None) -> li
         for entry in scan.writes
         if entry.name in KILL_SWITCH_ENV_VARS
         and (ccache_active if entry.name in _CCACHE_SWITCHES else soldr_active)
-        and _is_truthy(entry.value)
+        and _disables_cache(entry.value)
         and not (entry.yaml_mapping and _MappedSwitch(entry.path, entry.name) in mapped)
     }
     if soldr_active:

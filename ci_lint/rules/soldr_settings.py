@@ -160,7 +160,9 @@ def extra_scripts(root: Path, scan: Scan) -> list[SourceFile]:
 
 
 OFF = frozenset({"0", "false", "off", "no"})
-_MAPPING = re.compile(r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*([^,}#]+)""")
+_MAPPING = re.compile(
+    r"""(?:^\s*(?:-\s*)?|[{,]\s*)['"]?([A-Z][A-Z0-9_]*)['"]?\s*:\s*(['"]?\$\{\{.*?\}\}['"]?|[^,}#]+)"""
+)
 _ASSIGN = re.compile(r"(?i)(?:\$env:)?([A-Z][A-Z0-9_]*)=(.*)")
 _PREFIX = frozenset({"if", "then", "else", "env", "export", "set", "local", "declare", "readonly", "exec", "do"})
 
@@ -179,6 +181,22 @@ class ConsumerScan(Scan):
     writes: tuple[Setting, ...]
 
 
+_SHELL_SOURCES = frozenset({SourceKind.YAML, SourceKind.SHELL})
+_ARRAY = re.compile(r"^\s*(?:declare\s+-a\s+)?\w+=\((.*)\)\s*(?:#.*)?$")
+
+
+def _array_commands(src: SourceFile) -> Iterator[Command]:
+    """A Bash argv array stores the executable inside the assignment prefix."""
+    kind = SourceKind(src.kind)
+    if kind not in _SHELL_SOURCES or "=(" not in src.text:
+        return
+    lines = yaml_command_lines(src.text) if kind is SourceKind.YAML else shell_lines(src.text)
+    for line in lines:
+        if match := _ARRAY.fullmatch(line.text):
+            for tokens in split_with_assignments(match[1]):
+                yield Command(tokens, src.path, line.line, line.text)
+
+
 def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
     if isinstance(scan, ConsumerScan):
         return scan
@@ -193,6 +211,7 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
             extra.append(SourceFile(path, "toml", read_source_text(root / path) or ""))
     sources = (*base.sources, *extra)
     for src in sources:
+        commands.extend(_array_commands(src))
         if SourceKind(src.kind) is SourceKind.PYTHON and "-" in src.text:
             commands.extend(_soldr_argv(src))
     expanded = Scan(sources, tuple(_normalize(cmd) for cmd in commands))

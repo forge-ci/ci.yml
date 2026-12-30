@@ -13,6 +13,7 @@ _EMPTY = frozenset({"$null", "null", "~"})
 _SWITCHES = frozenset({"SOLDR_ADAPTIVE_ADMISSION", "SOLDR_PARALLEL_FRONTEND"})
 _FORWARD = frozenset({"build", "check", "rustc"})
 _CARGO_RUSTC = ("cargo", "rustc")
+_ZCCACHE = "zccache"
 _TOOLS = frozenset({"cargo", "rustc"})
 PINNED_VARS = frozenset(
     {
@@ -26,7 +27,7 @@ PINNED_VARS = frozenset(
 )
 _ALLOW_RE = re.compile(r"#\s*ci-lint:\s*allow\s+GEN-012\s+\S")
 _SERIAL = re.compile(r"(?:^|\s)-Z\s*threads(?:=|\s+)1(?:\s|$)")
-_JOBS = re.compile(r"--jobs(?:=.+)?|-j(?:[=$%0-9<+-].*)?")
+_JOBS = re.compile(r"--jobs(?:-frontend)?(?:=.+)?|-j(?:[=$%0-9<+-].*)?")
 
 
 def _override(entry: Setting) -> bool:
@@ -36,7 +37,9 @@ def _override(entry: Setting) -> bool:
     if entry.name in PINNED_VARS:
         return True
     if re.fullmatch(r"(?:CARGO_(?:TARGET_\w+|BUILD|ENCODED)_)?RUSTFLAGS", entry.name):
-        return bool(_SERIAL.search(entry.value))
+        # Bash ANSI-C quoting leaves a leading dollar and escaped unit separators in shlex.
+        flags = entry.value.removeprefix("$").replace(r"\x1f", " ").replace(r"\037", " ")
+        return bool(_SERIAL.search(flags))
     return entry.name in _SWITCHES and value in OFF
 
 
@@ -53,13 +56,15 @@ def _flag(cmd: Command) -> str | None:
         else:
             tokens = tokens[:index]
     program = resolve_program(tokens)
+    if program.name == _ZCCACHE:
+        return next((arg for arg in program.args if re.fullmatch(r"--jobs-frontend(?:=.+)?", arg)), None)
     if not program.via_soldr and program.name not in _TOOLS:
         return None
     if _SERIAL.search(" ".join(tokens)):
         return "-Zthreads=1"
     for i, token in enumerate(tokens):
         if _JOBS.fullmatch(token):
-            return " ".join(tokens[i : i + 2]) if token in {"-j", "--jobs"} else token
+            return " ".join(tokens[i : i + 2]) if token in {"-j", "--jobs", "--jobs-frontend"} else token
     return None
 
 

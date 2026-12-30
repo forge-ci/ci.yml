@@ -172,3 +172,57 @@ jobs:
 """,
         )
         self.assertEqual(2, len(check_cache_010(self.ci, self.root)))
+
+    def test_pyzest_and_zccache(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """export CARGO_BUILD_JOBS=${CARGO_BUILD_JOBS:-2}
+soldr cargo build --release -j 2
+""",
+        )
+        self.write(
+            ".github/actions/build-target/action.yml",
+            """runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: |
+        cargo_build=(soldr build --jobs 1 -j 1)
+        other=(make -j 1)
+""",
+        )
+        self.assertEqual([6, 1, 2], [f.line for f in check_gen_012(self.root)])
+
+    def test_kernal_and_canary(self) -> None:
+        self.write(
+            ".github/workflows/release.yml",
+            """jobs:
+  release:
+    env:
+      ZCCACHE_DISABLE: ${{ contains(matrix.target, 'apple') && '1' || '0' }}
+      SOLDR_NATIVE_CACHE: "0"
+    steps:
+      - run: SOLDR_PATH_REMAP=off soldr build
+      - run: if [[ "$target" == *apple* ]]; then export ZCCACHE_DISABLE=1; fi
+""",
+        )
+        self.assertEqual([4, 5, 7, 8], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_frontend_controls(self) -> None:
+        self.write(
+            "ci/check.sh",
+            r"""export ZCCACHE_FRONTEND_JOBS=1
+soldr build --jobs-frontend 1
+soldr build --jobs-frontend=$N
+export CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=2\x1f-Zthreads=1'
+export CARGO_ENCODED_RUSTFLAGS=$'-Z\x1fthreads=1'
+export RUSTFLAGS="-Z threads=1"
+zccache daemon --jobs-frontend 1
+unset ZCCACHE_FRONTEND_JOBS CARGO_ENCODED_RUSTFLAGS SOLDR_NATIVE_CACHE
+env -u SOLDR_PATH_REMAP soldr build
+other --jobs-frontend 1 -Zthreads=1
+export SOLDR_NATIVE_CACHE=1 SOLDR_PATH_REMAP=on
+""",
+        )
+        self.assertEqual(list(range(1, 8)), [f.line for f in check_gen_012(self.root)])
+        self.assertFalse(check_cache_010(self.ci, self.root))
