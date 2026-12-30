@@ -10,7 +10,9 @@ from ci_lint.rules.command_scan import Command, Scan, resolve_program
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
 
 _EMPTY = frozenset({"$null", "null", "~"})
-_SWITCHES = frozenset({"SOLDR_ADAPTIVE_ADMISSION", "SOLDR_PARALLEL_FRONTEND"})
+_ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
+_FRONTEND = "ZCCACHE_FRONTEND_JOBS"
+_ADAPTIVE = "adaptive"
 _FORWARD = frozenset({"build", "check", "rustc"})
 _CARGO_RUSTC = ("cargo", "rustc")
 _ZCCACHE = "zccache"
@@ -21,7 +23,6 @@ PINNED_VARS = frozenset(
         "SOLDR_JOBS",
         "ZCCACHE_MAX_PARALLEL_COMPILES",
         "SOLDR_HOST_MAX_PARALLEL_COMPILES",
-        "ZCCACHE_FRONTEND_JOBS",
         "SOLDR_LINT_PARALLELISM",
     }
 )
@@ -34,13 +35,15 @@ def _override(entry: Setting) -> bool:
     value = entry.value.strip().lower()
     if not value or value in _EMPTY:
         return False
+    if entry.name == _FRONTEND:
+        return value != _ADAPTIVE
     if entry.name in PINNED_VARS:
         return True
     if re.fullmatch(r"(?:CARGO_(?:TARGET_\w+|BUILD|ENCODED)_)?RUSTFLAGS", entry.name):
         # Bash ANSI-C quoting leaves a leading dollar and escaped unit separators in shlex.
         flags = entry.value.removeprefix("$").replace(r"\x1f", " ").replace(r"\037", " ")
         return bool(_THREADS.search(flags))
-    return entry.name in _SWITCHES and explicitly_off(value)
+    return entry.name == _ADMISSION and explicitly_off(value)
 
 
 def _flag(cmd: Command) -> str | None:

@@ -467,7 +467,7 @@ subprocess.run(["soldr","cargo","test"],env=env)
         self.write(
             ".github/workflows/check.yml",
             """env:
-  SOLDR_PARALLEL_FRONTEND: ${{ github.ref == 'refs/heads/main' && '0' || '1' }}
+  SOLDR_ADAPTIVE_ADMISSION: ${{ github.ref == 'refs/heads/main' && '0' || '1' }}
 jobs:
   check:
     steps:
@@ -507,3 +507,18 @@ soldr cargo run -- other --config 'build.rustflags=["-Zthreads=1"]'
     def test_literal_redirect(self) -> None:
         self.workflow(r"""printf '%s\n' SOLDR_CACHE_ENABLED=0 '>> $GITHUB_ENV'""")
         self.assertFalse(check_gen_048(self.root))
+
+    def test_verified_controls(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """export SOLDR_PARALLEL_FRONTEND=0
+export ZCCACHE_FRONTEND_JOBS=adaptive
+export ZCCACHE_FRONTEND_JOBS=1
+export ZCCACHE_FRONTEND_JOBS=4
+export SOLDR_CACHE_ENABLED=0
+export SOLDR_CACHE_ENABLED=1
+""",
+        )
+        self.assertEqual([3, 4], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
