@@ -250,16 +250,20 @@ def _continued_commands(parts: list[SourceLine]) -> Iterator[SourceLine]:
         start = end
 
 
-def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
+def join_continuations(lines: list[SourceLine], *, docker: bool = False) -> list[SourceLine]:
     out: list[SourceLine] = []
     pending: list[SourceLine] = []
     for item in _shell_documents(lines):
         text = item.text
-        if (len(text) - len(text.rstrip("\\"))) % 2:
+        if (len(text) - len(text.rstrip("\\"))) % 2 and not extract_inline_comment(text):
             pending.append(SourceLine(text[:-1], item.line))
         elif pending:
             pending.append(item)
-            out.extend(_continued_commands(pending))
+            if docker:
+                # A continued RUN still has just one Docker instruction prefix.
+                out.append(SourceLine("".join(part.text for part in pending), pending[0].line))
+            else:
+                out.extend(_continued_commands(pending))
             pending.clear()
         else:
             out.append(item)
@@ -376,7 +380,8 @@ def _shell_commands(path: str, lines: list[SourceLine]) -> list[Command]:
 
 def _docker_commands(source: SourceFile) -> list[Command]:
     out: list[Command] = []
-    for item in shell_lines(source.text):
+    lines = [SourceLine(line, n) for n, line in enumerate(source.text.splitlines(), 1)]
+    for item in join_continuations(lines, docker=True):
         match = _DOCKER_RE.match(item.text)
         if match is None:
             continue

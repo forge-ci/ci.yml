@@ -377,12 +377,32 @@ def _normalize(cmd: Command) -> Command:
 
 
 _PRINTF = "printf"
+_ECHO = "echo"
+_ESCAPES = {"n": "\n", "r": "\r", "\\": "\\"}
+_ENABLE_ESCAPES = "e"
+
+
+def _record_escapes(value: str) -> str:
+    return re.sub(r"\\([nr\\])", lambda m: _ESCAPES[m[1]], value)
+
+
+def _echo_text(words: tuple[str, ...]) -> str:
+    escapes = False
+    while words and re.fullmatch("-[neE]+", words[0]):
+        for flag in words[0]:
+            if flag in "eE":
+                escapes = flag == _ENABLE_ESCAPES
+        words = words[1:]
+    value = " ".join(words)
+    return _record_escapes(value) if escapes else value
 
 
 def _printf_value(code: str, chunk: Iterator[str]) -> str:
     if code == "%%":
         return "%"
     value = next(chunk, "")
+    if code == "%b":
+        return _record_escapes(value)
     if code == "%s":
         return value
     if not value:
@@ -396,11 +416,15 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     if ENV_DESTINATION not in cmd.tokens:
         return ()
     words = cmd.tokens[1:-1]
+    if cmd.tokens[0] == _ECHO:
+        return tuple(_echo_text(words).splitlines())
     if cmd.tokens[0] != _PRINTF or not words:
         return tuple(" ".join(words).splitlines())
-    fmt, *values = words
-    fmt = fmt.replace(r"\n", "\n")
-    conversions = re.compile(r"%[%sdiu]")
+    if words[0] == "--" and len(words) > 1:
+        words = words[1:]
+    fmt = _record_escapes(words[0])
+    values = words[1:]
+    conversions = re.compile(r"%[%sbdiu]")
     size = sum(m[0] != "%%" for m in conversions.finditer(fmt))
     if not size:
         return tuple(fmt.splitlines())
@@ -408,13 +432,15 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     lines: list[str] = []
     for index in range(0, max(1, len(values)), size):
         chunk = iter(values[index : index + size])
-        lines.extend(conversions.sub(lambda m: _printf_value(m[0], chunk), fmt).splitlines())
-    return tuple(lines)
+        lines.append(conversions.sub(lambda m: _printf_value(m[0], chunk), fmt))
+    return tuple("".join(lines).splitlines())
 
 
 def _declaration_assignments(words: tuple[str, ...]) -> Iterator[str]:
     for operand in words[1:]:
-        if words[0] == _EXPORT and operand == "-n":
+        if words[0] == _EXPORT and operand.startswith("-") and "n" in operand:
+            return
+        if operand.startswith("+") and "x" in operand:
             return
         if operand.startswith("-") or _NAME.fullmatch(operand):
             continue

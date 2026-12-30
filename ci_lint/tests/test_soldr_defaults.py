@@ -1729,3 +1729,37 @@ echo ok {op} \\
         self.assertEqual([5, 9], [f.line for f in check_gen_012(self.root)])
         self.assertEqual(1, len(check_rust_017(self.root)))
         self.assertEqual([11], [f.line for f in check_gen_048(self.root)])
+
+    def test_environment_record_boundaries(self) -> None:
+        self.workflow(r"""echo -n CARGO_BUILD_JOBS=1 >> "$GITHUB_ENV"
+          echo -e '\nCARGO_BUILD_JOBS=1' >> "$GITHUB_ENV"
+          printf '%s' 'note=' 'CARGO_BUILD_JOBS=1' >> "$GITHUB_ENV"
+          printf '%s' 'CARGO_BUILD_JOBS=' '1' >> "$GITHUB_ENV"
+          printf '%b' '\nRUST_TEST_THREADS=1\n' >> "$GITHUB_ENV"
+          echo -E '\nSOLDR_CACHE_ENABLED=0' >> "$GITHUB_ENV"
+          echo -e '\nSOLDR_CACHE_ENABLED=0' >> "${GITHUB_ENV}.bak" """)
+        self.assertEqual([5, 6, 8], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([9], [f.line for f in check_rust_017(self.root)])
+        self.assertFalse(check_gen_048(self.root))
+
+    def test_comment_backslash_and_printf_options(self) -> None:
+        self.workflow(r"""echo ok # prepare \
+          export PATH CARGO_BUILD_JOBS=1
+          # setup \
+          export RUST_TEST_THREADS=1
+          printf -- '\nSOLDR_CACHE_ENABLED=0\n' >> "$GITHUB_ENV"
+          printf -v record 'CARGO_BUILD_JOBS=1' >> "$GITHUB_ENV"
+          echo "# literal" && export \
+            PATH ZCCACHE_FRONTEND_JOBS=1""")
+        self.assertEqual([6, 11], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([8], [f.line for f in check_rust_017(self.root)])
+        self.assertEqual([9], [f.line for f in check_gen_048(self.root)])
+
+    def test_declaration_option_controls(self) -> None:
+        self.workflow("""export -np CARGO_BUILD_JOBS=1
+          declare +x SOLDR_CACHE_ENABLED=0
+          typeset +x RUST_TEST_THREADS=1
+          export -p PATH CARGO_BUILD_JOBS=1""")
+        self.assertEqual([8], [f.line for f in check_gen_012(self.root)])
+        self.assertFalse(check_gen_048(self.root))
+        self.assertFalse(check_rust_017(self.root))
