@@ -1241,3 +1241,13 @@ other.run("SOLDR_CACHE_ENABLED=0 soldr build",shell=True)
           soldr cargo test""")
         self.assertEqual([10, 11, 12], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([10, 11, 12], sorted(f.line for f in check_cache_010(self.ci, self.root)))
+
+    def test_exact_out_file_destination(self) -> None:
+        self.workflow(r"""echo SOLDR_CACHE_ENABLED=0 | Out-File -Append -FilePath prefix/$env:GITHUB_ENV
+          echo SOLDR_CACHE_ENABLED=0; echo ok | Out-File -Append -FilePath "$env:GITHUB_ENV"
+          echo SOLDR_CACHE_ENABLED=0 | Out-File -Append "$env:GITHUB_ENV.bak"
+          echo SOLDR_CACHE_ENABLED=0 | Out-File -Append -FilePath "$env:GITHUB_ENV"
+          Write-Output SOLDR_CACHE_ENABLED=0 | Out-File -Encoding utf8 -Append $env:GITHUB_ENV
+          echo 'SOLDR_CACHE_ENABLED=0 | Out-File -Append $env:GITHUB_ENV'""")
+        self.assertEqual([8, 9], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([8, 9], sorted(f.line for f in check_cache_010(self.ci, self.root)))

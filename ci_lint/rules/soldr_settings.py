@@ -360,11 +360,10 @@ def _normalize(cmd: Command) -> Command:
 
 
 _PRINTF = "printf"
-_OUT_FILE = re.compile(r"""\|\s*Out-File\b[^|;]*?("?)(?:\$env:GITHUB_ENV|\$GITHUB_ENV)\1(?=\s|$)""", re.I)
 
 
 def _output_assignments(cmd: Command) -> tuple[str, ...]:
-    if ENV_DESTINATION not in cmd.tokens and not _OUT_FILE.search(cmd.raw):
+    if ENV_DESTINATION not in cmd.tokens:
         return ()
     words = cmd.tokens[1:]
     if cmd.tokens[0] != _PRINTF or not words:

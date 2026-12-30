@@ -139,8 +139,11 @@ class _CachedShellCommand:
 # Consume redirections before shlex discards quotes and splits >& at the ampersand.
 # Match escaped characters and quoted words first so their operators stay literal.
 _QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
+# Mark the producer of a PowerShell pipeline, never other commands on its line.
+_OUT_FILE = r"""(?P<pipe>(?<!\|)\|)(?=(?i:\s*Out-File\s+(?:-(?:Append|Force|NoClobber|NoNewline|Encoding\s+\S+)\s+)*
+    (?:-(?:FilePath|LiteralPath)\s+)?(?P<quote>"?)\$env:GITHUB_ENV(?P=quote)(?=\s|[;|]|$)))"""
 _REDIRECTION = re.compile(
-    rf"""(?:{_QUOTED})|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
+    rf"""(?:{_QUOTED})|{_OUT_FILE}|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
         \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
     re.VERBOSE,
 )
@@ -150,6 +153,8 @@ _ENV_PATH = re.compile(r'("?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\}|\$env:GITHUB_ENV)\
 
 
 def _redirect_token(match: re.Match[str]) -> str:
+    if match["pipe"]:
+        return f" {ENV_DESTINATION} |"
     if not match["redirect"]:
         return match[0]
     operator = match["redirect"].removesuffix(match["target"]).strip()
@@ -162,7 +167,7 @@ def _redirect_token(match: re.Match[str]) -> str:
 @functools.lru_cache(maxsize=4096)
 def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -> tuple[_CachedShellCommand, ...]:
     text = normalize_expr(_strip_comment(line))
-    if ">" in text or "<" in text:
+    if ">" in text or "<" in text or "|" in text:
         text = _REDIRECTION.sub(_redirect_token, text)
     lexer = shlex.shlex(text, posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
