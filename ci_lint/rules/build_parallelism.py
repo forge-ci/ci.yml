@@ -13,6 +13,7 @@ _EMPTY = frozenset({"$null", "null", "~"})
 _SWITCHES = frozenset({"SOLDR_ADAPTIVE_ADMISSION", "SOLDR_PARALLEL_FRONTEND"})
 _FORWARD = frozenset({"build", "check", "rustc"})
 _CARGO_RUSTC = ("cargo", "rustc")
+_ZCCACHE = "zccache"
 _TOOLS = frozenset({"cargo", "rustc"})
 PINNED_VARS = frozenset(
     {
@@ -55,6 +56,8 @@ def _flag(cmd: Command) -> str | None:
         else:
             tokens = tokens[:index]
     program = resolve_program(tokens)
+    if program.name == _ZCCACHE:
+        return next((arg for arg in program.args if re.fullmatch(r"--jobs-frontend(?:=.+)?", arg)), None)
     if not program.via_soldr and program.name not in _TOOLS:
         return None
     if _SERIAL.search(" ".join(tokens)):

@@ -217,11 +217,12 @@ soldr build --jobs-frontend=$N
 export CARGO_ENCODED_RUSTFLAGS=$'-Copt-level=2\x1f-Zthreads=1'
 export CARGO_ENCODED_RUSTFLAGS=$'-Z\x1fthreads=1'
 export RUSTFLAGS="-Z threads=1"
+zccache daemon --jobs-frontend 1
 unset ZCCACHE_FRONTEND_JOBS CARGO_ENCODED_RUSTFLAGS SOLDR_NATIVE_CACHE
 env -u SOLDR_PATH_REMAP soldr build
 other --jobs-frontend 1 -Zthreads=1
 export SOLDR_NATIVE_CACHE=1 SOLDR_PATH_REMAP=on
 """,
         )
-        self.assertEqual(list(range(1, 7)), [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(list(range(1, 8)), [f.line for f in check_gen_012(self.root)])
         self.assertFalse(check_cache_010(self.ci, self.root))
