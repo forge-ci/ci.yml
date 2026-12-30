@@ -1437,3 +1437,67 @@ END
           BACKUP-EOF""")
         self.assertEqual([6], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([6], [f.line for f in check_gen_012(self.root)])
+
+    def test_folded_paragraph_sites(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  check:
+    steps:
+      - shell: bash
+        run: >-
+          echo preparing
+          soldr build -j2
+
+          SOLDR_CACHE_ENABLED=0 ZCCACHE_FRONTEND_JOBS=1 soldr cargo build -j1
+
+          soldr cargo
+          test -j2 # ci-lint: allow GEN-012 device
+
+          soldr cargo test -j2
+      - run: soldr build -j3
+""",
+        )
+        self.assertEqual([9], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([9], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual({9, 14, 15}, {f.line for f in check_gen_012(self.root)})
+
+    def test_folded_exception_scope(self) -> None:
+        self.write(
+            ".github/actions/check-build/action.yml",
+            """runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: >+
+        soldr build -j1 # ci-lint: allow GEN-012 shared device
+
+        soldr build -j1
+          SOLDR_NATIVE_CACHE=0 soldr cargo check
+        echo finished
+""",
+        )
+        self.assertEqual([8], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([9], [f.line for f in check_gen_048(self.root)])
+
+    def test_adjacent_heredoc_redirects(self) -> None:
+        self.workflow("bash ci/check.sh")
+        self.write(
+            "ci/check.sh",
+            """cat <<'EOF'>>backup
+SOLDR_CACHE_ENABLED=0
+soldr cargo build -j1
+soldr cargo nextest run -j1
+EOF
+cat<<'EOF'>>"$GITHUB_ENV"
+SOLDR_CACHE_ENABLED=0
+CARGO_BUILD_JOBS=1
+RUST_TEST_THREADS=1
+EOF
+soldr build -j1
+""",
+        )
+        self.assertEqual([7], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([7], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([8, 11], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([9], [f.line for f in check_rust_017(self.root)])

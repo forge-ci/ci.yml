@@ -150,7 +150,9 @@ def source_files(repo_root: Path) -> list[SourceFile]:
     return out
 
 
-_CAT_DOC = re.compile(r"""^\s*(?:/usr/bin/)?cat\s+(?:1?>{1,2}\s*\S+\s+)?<<-?\s*(['"]?)([^\s'"<>;&|]+)\1(?=\s|$)""")
+_CAT_DOC = re.compile(
+    r"""^\s*(?:/usr/bin/)?cat(?=[\s<>])\s*(?:1?>{1,2}\s*[^\s<>]+\s*)?<<-?\s*(['"]?)([^\s'"<>;&|]+)\1(?=[\s<>;&|]|$)"""
+)
 
 
 def _cat_documents(lines: list[SourceLine]) -> list[SourceLine]:
@@ -247,6 +249,28 @@ def _fallback_command_lines(text: str) -> list[SourceLine]:
     return out
 
 
+def _decoded_block(command: str, lines: list[str], start: int) -> list[SourceLine]:
+    """Use YAML's decoded newlines. Folding changes whitespace only, so each
+    decoded line consumes the same non-whitespace characters in source order.
+    """
+    body: list[SourceLine] = []
+    cursor = start  # one-based header number is the zero-based first content index
+    for line in command.splitlines():
+        if not line.strip():
+            body.append(SourceLine(line, min(cursor + 1, len(lines))))
+            cursor += 1
+            continue
+        while cursor < len(lines) and not lines[cursor].strip():
+            cursor += 1
+        site = cursor + 1
+        remaining = len("".join(line.split()))
+        while remaining > 0 and cursor < len(lines):
+            remaining -= len("".join(lines[cursor].split()))
+            cursor += 1
+        body.append(SourceLine(line, site))
+    return join_continuations(body)
+
+
 def yaml_command_lines(text: str) -> list[SourceLine]:
     """Decode run scalars, retaining physical sites for block scripts and non-step commands."""
     fields = execution_fields(text)
@@ -259,10 +283,10 @@ def yaml_command_lines(text: str) -> list[SourceLine]:
     for run in fields.runs:
         start = run.span.line
         raw = lines[start - 1]
-        # Literal and folded blocks have their own physical line mapping.
-        if raw[run.span.col - 1 :].startswith(("|", ">")):
-            continue
         replaced.update(range(start, run.span.end_line + 1))
+        if raw[run.span.col - 1 :].startswith(("|", ">")):
+            decoded.extend(_decoded_block(run.command, lines, start))
+            continue
         comment = extract_inline_comment(raw)
         command = f"{run.command} {comment}".rstrip()
         decoded.extend(SourceLine(line, start) for line in command.splitlines())
