@@ -12,18 +12,21 @@ class _Frame:
     parts: list[str] = field(default_factory=list)
 
 
-def _literal(frame: _Frame, char: str) -> None:
+def _literal(frame: _Frame, text: str, index: int) -> None:
+    char = text[index]
     if char in ("'", '"') and frame.quote in ("", char):
         frame.quote = "" if frame.quote else char
     elif not frame.quote and char == "(":
         # A subshell is a command boundary. Keep array initializers, arithmetic
         # expansions and function syntax intact.
-        group = not frame.parts or frame.parts[-1] in " \t;&|"
+        group = not text.startswith("((", index) and (not frame.parts or frame.parts[-1][-1] in " \t;&|")
         frame.groups.append(group)
         if group:
-            char = " "
-    elif not frame.quote and char == ")" and frame.groups and frame.groups.pop():
-        char = " "
+            char = "; ( ;"
+    elif not frame.quote and char == ")" and (not frame.groups or frame.groups.pop()):
+        # Emit standalone operators so directory tracking can restore the
+        # parent after a group, including one opened on a previous line.
+        char = "; ) ;"
     frame.parts.append(char)
 
 
@@ -55,6 +58,6 @@ def shell_bodies(text: str) -> list[str]:
         if len(stack) > 1 and not frame.quote and char == ")" and not frame.groups:
             bodies.append("".join(stack.pop().parts))
         else:
-            _literal(frame, char)
+            _literal(frame, text, i)
         i += 1
     return ["".join(stack[0].parts), *bodies]

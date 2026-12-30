@@ -695,3 +695,13 @@ jobs:
         for check in (check_gen_012, check_gen_048):
             self.assertEqual([4], [f.line for f in check(self.root)])
         self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_subshell_directory(self) -> None:
+        self.write("lib/.cargo/config.toml", "[build]\njobs = 1")
+        self.write("tools/check.sh", "soldr build --no-cache")
+        self.workflow("(cd lib && echo ok); bash tools/check.sh; soldr build")
+        self.assertFalse(check_gen_012(self.root))
+        self.assertEqual(["tools/check.sh"], [f.path for f in check_gen_048(self.root)])
+        self.workflow("(cd lib && soldr build); bash tools/check.sh")
+        self.assertEqual(["lib/.cargo/config.toml"], [f.path for f in check_gen_012(self.root)])
+        self.assertEqual(["tools/check.sh"], [f.path for f in check_gen_048(self.root)])
