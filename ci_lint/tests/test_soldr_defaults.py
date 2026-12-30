@@ -1763,3 +1763,123 @@ echo ok {op} \\
         self.assertEqual([8], [f.line for f in check_gen_012(self.root)])
         self.assertFalse(check_gen_048(self.root))
         self.assertFalse(check_rust_017(self.root))
+
+    def test_python_heredoc_environment(self) -> None:
+        self.workflow("""python3 - <<'PY'
+          import os, subprocess
+          os.environ.update(CARGO_BUILD_JOBS="1", SOLDR_CACHE_ENABLED="0")
+          if True:
+              subprocess.run(["soldr", "cargo", "test", "--", "--test-threads=1"])
+          PY""")
+        self.assertEqual([7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([7], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([7], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual([9], [f.line for f in check_rust_017(self.root)])
+
+    def test_python_heredoc_launchers(self) -> None:
+        self.workflow("bash ci/check.sh")
+        for header in ("python <<PY", "env python3 -u - <<'PY'", "cat <<'PY' | python3 -"):
+            with self.subTest(header=header):
+                self.write(
+                    "ci/check.sh",
+                    header
+                    + """
+import subprocess
+subprocess.run([
+    "soldr", "--no-cache", "cargo", "build", "-j1"
+])
+PY
+""",
+                )
+                self.assertEqual([3], [f.line for f in check_gen_012(self.root)])
+                self.assertEqual([3], [f.line for f in check_gen_048(self.root)])
+
+    def test_python_heredoc_data(self) -> None:
+        self.workflow("bash ci/check.sh")
+        for header in (
+            "python3 other.py <<PY",
+            "python3 -c pass <<PY",
+            "python3 -m json.tool <<PY",
+            "cat <<PY >backup",
+            "python3 - <<PY </dev/null",
+        ):
+            with self.subTest(header=header):
+                self.write(
+                    "ci/check.sh",
+                    header
+                    + """
+import os
+os.environ.update(CARGO_BUILD_JOBS="1", SOLDR_CACHE_ENABLED="0")
+PY
+""",
+                )
+                self.assertFalse(check_gen_012(self.root))
+                self.assertFalse(check_gen_048(self.root))
+
+    def test_delegated_negative_data(self) -> None:
+        self.workflow("bash ci/check.sh")
+        self.write("ci/check.sh", "python3 ci/test_scheduling.py")
+        self.write(
+            "ci/test_scheduling.py",
+            """import os, subprocess
+for command in (
+    "ZCCACHE_DISABLE=1",
+    "SOLDR_NATIVE_CACHE=0",
+    "ZCCACHE_FRONTEND_JOBS=1",
+    "soldr cargo build -j1",
+):
+    assert violations(command)
+examples = ["CARGO_BUILD_JOBS=1", "RUST_TEST_THREADS=1"]
+for example in examples:
+    assert violations(example)
+os.environ["SOLDR_CACHE_ENABLED"] = "0"
+subprocess.run(["soldr", "cargo", "build", "-j1"])
+""",
+        )
+        self.assertEqual([13], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([12], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([12], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_python_input_command_environment(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  ci:
+    steps:
+      - run: |
+          python3 - <<'PY'
+          import subprocess
+          subprocess.run("CARGO_BUILD_JOBS=1 soldr build", shell=True)
+          subprocess.run(["env", "SOLDR_CACHE_ENABLED=0", "soldr", "build"])
+          PY
+      - run: python3 - <<< 'import os; os.environ.update(RUST_TEST_THREADS="1")'
+""",
+        )
+        self.assertEqual([7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([8], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([10], [f.line for f in check_rust_017(self.root)])
+
+    def test_python_iterated_argv(self) -> None:
+        self.write(
+            "ci/check.py",
+            """import subprocess
+for command in (["soldr", "--no-cache", "build", "-j1"], ["soldr", "test"]):
+    assert violations(command)
+for argv in (["soldr", "build", "-j2"], ["soldr", "test"]):
+    subprocess.run(argv)
+""",
+        )
+        self.assertEqual([4], [f.line for f in check_gen_012(self.root)])
+        self.assertFalse(check_gen_048(self.root))
+
+    def test_python_aliased_loop_launcher(self) -> None:
+        self.write(
+            "ci/check.py",
+            """from subprocess import run as go
+for argv in (["soldr", "--no-cache", "build", "-j2"], ["soldr", "test"]):
+    go(argv)
+""",
+        )
+        self.assertEqual([2], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([2], [f.line for f in check_gen_048(self.root)])
