@@ -27,7 +27,7 @@ def _literal(frame: _Frame, text: str, index: int) -> None:
     elif not frame.quote and char == ")" and (not frame.groups or frame.groups.pop()):
         # Emit standalone operators so directory tracking can restore the
         # parent after a group, including one opened on a previous line.
-        char = "; ) ;"
+        char = "; ) "
     frame.parts.append(char)
 
 
