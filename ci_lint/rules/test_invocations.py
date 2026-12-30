@@ -170,9 +170,32 @@ def split_commands_with_env(line: str) -> list[ShellCommand]:
     return [ShellCommand(cmd.env, list(cmd.tokens)) for cmd in _split_commands_with_env_cached(line)]
 
 
+_SHELL_DEFAULT = re.compile(r"""\\.|['"]|\$\{[a-zA-Z_]\w*:?[=-]([a-zA-Z0-9_]+)\}""")
+
+
+def _literal_defaults(line: str) -> str:
+    """Resolve literal shell defaults before shlex loses per-word quoting."""
+    if "${" not in line:
+        return line
+    quote = ""
+    parts: list[str] = []
+    start = 0
+    for match in _SHELL_DEFAULT.finditer(line):
+        token = match[0]
+        if quote == "'":
+            if token.endswith("'"):
+                quote = ""
+        elif token in ("'", '"') and quote in ("", token):
+            quote = "" if quote else token
+        elif match[1]:
+            parts.extend((line[start : match.start()], match[1]))
+            start = match.end()
+    return "".join(parts) + line[start:]
+
+
 def split_with_assignments(line: str) -> list[tuple[str, ...]]:
     """Keep command prefixes and standalone shell assignments for environment rules."""
-    return [cmd.tokens for cmd in _split_commands_with_env_cached(line, True)]
+    return [cmd.tokens for cmd in _split_commands_with_env_cached(_literal_defaults(line), True)]
 
 
 def split_commands(line: str) -> list[list[str]]:

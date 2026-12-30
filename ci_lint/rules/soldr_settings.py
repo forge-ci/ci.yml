@@ -388,17 +388,6 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     return tuple(lines)
 
 
-_DEFAULT = re.compile(r"\$\{[a-zA-Z_]\w*:?[=-]([^{}$]*)\}")
-
-
-def _shell_value(value: str, raw: str) -> str:
-    """Read a literal default only where the shell can expand the parameter."""
-    match = _DEFAULT.fullmatch(value)
-    if match and f"'{value}'" not in raw and f"\\{value}" not in raw:
-        return match[1]
-    return value
-
-
 def _shell_settings(cmd: Command) -> Iterator[Setting]:
     words = cmd.tokens
     while skip := command_prefix(words):
@@ -419,7 +408,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
         match = _ASSIGN.fullmatch(word)
         if not match:
             break
-        yield Setting(cmd.path, cmd.line, match[1].upper(), _shell_value(match[2], cmd.raw), raw=cmd.raw)
+        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2], raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:

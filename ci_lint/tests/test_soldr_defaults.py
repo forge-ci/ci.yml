@@ -858,3 +858,13 @@ unrelated = {"SOLDR_CACHE_ENABLED":"0"} | {}
         self.assertEqual([5, 6, 7], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([5, 6, 7, 8], sorted(f.line for f in check_cache_010(self.ci, self.root)))
         self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_fallback_quotes(self) -> None:
+        self.workflow(r"""export SOLDR_CACHE_ENABLED=${CACHE:-0}; echo '${CACHE:-0}'
+          export 'SOLDR_CACHE_ENABLED=${CACHE:-0}'
+          echo 'SOLDR_CACHE_ENABLED=${CACHE:-0}' >> "$GITHUB_ENV"
+          export SOLDR_CACHE_ENABLED=\${CACHE:-0}
+          echo "SOLDR_CACHE_ENABLED=${CACHE:-0}" >> "$GITHUB_ENV"
+          bash -c 'export SOLDR_CACHE_ENABLED=${CACHE:-0}; soldr lint'""")
+        self.assertEqual([5, 9, 10], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 9, 10], sorted(f.line for f in check_cache_010(self.ci, self.root)))
