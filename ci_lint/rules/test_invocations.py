@@ -130,7 +130,7 @@ class _CachedShellCommand:
 
 
 @functools.lru_cache(maxsize=4096)
-def _split_commands_with_env_cached(line: str) -> tuple[_CachedShellCommand, ...]:
+def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -> tuple[_CachedShellCommand, ...]:
     lexer = shlex.shlex(normalize_expr(_strip_comment(line)), posix=True, punctuation_chars=";&|")
     lexer.whitespace_split = True
     commands: list[list[str]] = [[]]
@@ -146,7 +146,7 @@ def _split_commands_with_env_cached(line: str) -> tuple[_CachedShellCommand, ...
     for tokens in commands:
         env: dict[str, str] = {}
         i = 0
-        while i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):
+        while not keep_assignments and i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):
             key, value = tokens[i].split("=", 1)
             env[key] = value
             i += 1
@@ -161,6 +161,11 @@ def split_commands_with_env(line: str) -> list[ShellCommand]:
     (a quoted nextest filter like `'test(a) | test(b)'` stays one token)."""
 
     return [ShellCommand(cmd.env, list(cmd.tokens)) for cmd in _split_commands_with_env_cached(line)]
+
+
+def split_with_assignments(line: str) -> list[tuple[str, ...]]:
+    """Keep command prefixes and standalone shell assignments for environment rules."""
+    return [cmd.tokens for cmd in _split_commands_with_env_cached(line, True)]
 
 
 def split_commands(line: str) -> list[list[str]]:

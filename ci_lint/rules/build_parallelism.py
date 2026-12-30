@@ -1,24 +1,4 @@
-"""GEN-012: build parallelism must not be pinned.
-
-zackees/ci.yml#30: `CARGO_BUILD_JOBS` / `SOLDR_JOBS` set anywhere in a
-workflow or composite action (workflow-, job-, or step-level `env:`, or
-exported/assigned in a `run:` line), and `-j`/`--jobs` passed on a
-`cargo`/`soldr` command line, pin build parallelism to a fixed core count.
-That is wrong twice over: it leaves a multi-core runner running single- (or
-N-)threaded regardless of runner size, and a literal number goes stale the
-moment runner sizing changes. Left unset, cargo and soldr already default to
-every available core (evidence: zackees/zccache#1800, where a `cargo test
---no-run` compile step pinned to 1 job dominated the slowest PR job's
-median, 7.3 min).
-
-This is a pure text scan (workflow/composite-action YAML is treated as
-lines, not parsed) so a same-line trailing `# ci-lint: allow GEN-012
-<reason>` comment -- the escape hatch this issue asks for, e.g. a
-timing-sensitive test step that must legitimately serialize -- can be
-matched against the exact line it excuses, and so a comment that merely
-*mentions* one of the variable names (not a setting) never matches: it
-never appears left of the `#` that starts a comment.
-"""
+"""GEN-012. Leave the scheduler and compiler frontend under Soldr control."""
 
 from __future__ import annotations
 
@@ -26,82 +6,79 @@ import re
 from pathlib import Path
 
 from ci_lint.finding import Finding
-from ci_lint.workflow_scan import discover_composite_actions, discover_workflow_files
+from ci_lint.rules.command_scan import Command, Scan, resolve_program
+from ci_lint.rules.soldr_settings import OFF, Setting, consumer_scan
 
-PINNED_VARS: frozenset[str] = frozenset({"CARGO_BUILD_JOBS", "SOLDR_JOBS"})
-
-# A YAML mapping entry setting one of the pinned vars, e.g.:
-#   CARGO_BUILD_JOBS: "1"
-#   - SOLDR_JOBS: 4          (rare, but tolerate a leading "- ")
-_ENV_KEY_RE = re.compile(r'^\s*(?:-\s+)?["\']?(CARGO_BUILD_JOBS|SOLDR_JOBS)["\']?\s*:\s*\S')
-
-# A shell-style assignment inside a `run:` block, e.g.:
-#   export CARGO_BUILD_JOBS=1
-#   SOLDR_JOBS=4 soldr cargo build
-_EXPORT_RE = re.compile(r"\b(?:export\s+)?(CARGO_BUILD_JOBS|SOLDR_JOBS)\s*=\s*\S+")
-
-# `-j`/`--jobs` on a cargo/soldr command line, anywhere left of the comment
-# marker on the line: `cargo build -j 2`, `soldr cargo test -j2`,
-# `cargo build --jobs=4`.
-_JOBS_FLAG_RE = re.compile(r"\b(cargo|soldr)\b[^\n]*\s(-j\s*\d+|-j\d+|--jobs[= ]\d+)")
-
-_ALLOW_RE = re.compile(r"ci-lint:\s*allow\s+GEN-012\s+\S")
-
-
-def _rel(repo_root: Path, path: Path) -> str:
-    return path.relative_to(repo_root).as_posix()
+_EMPTY = frozenset({"$null", "null", "~"})
+_SWITCHES = frozenset({"SOLDR_ADAPTIVE_ADMISSION", "SOLDR_PARALLEL_FRONTEND"})
+_FORWARD = frozenset({"build", "check", "rustc"})
+_CARGO_RUSTC = ("cargo", "rustc")
+_TOOLS = frozenset({"cargo", "rustc"})
+PINNED_VARS = frozenset(
+    {
+        "CARGO_BUILD_JOBS",
+        "SOLDR_JOBS",
+        "ZCCACHE_MAX_PARALLEL_COMPILES",
+        "SOLDR_HOST_MAX_PARALLEL_COMPILES",
+        "ZCCACHE_FRONTEND_JOBS",
+        "SOLDR_LINT_PARALLELISM",
+    }
+)
+_ALLOW_RE = re.compile(r"#\s*ci-lint:\s*allow\s+GEN-012\s+\S")
+_SERIAL = re.compile(r"(?:^|\s)-Z\s*threads(?:=|\s+)1(?:\s|$)")
+_JOBS = re.compile(r"--jobs(?:=.+)?|-j(?:[=$%0-9<+-].*)?")
 
 
-def _scan_file(repo_root: Path, path: Path) -> list[Finding]:
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return []
-    rel = _rel(repo_root, path)
-    findings: list[Finding] = []
-    for lineno, line in enumerate(text.splitlines(), start=1):
-        code_part, _, comment_part = line.partition("#")
-        if not code_part.strip():
-            continue  # whole line is a comment -- mentioning a var name here is fine
+def _override(entry: Setting) -> bool:
+    value = entry.value.strip().lower()
+    if not value or value in _EMPTY:
+        return False
+    if entry.name in PINNED_VARS:
+        return True
+    if re.fullmatch(r"(?:CARGO_(?:TARGET_\w+|BUILD|ENCODED)_)?RUSTFLAGS", entry.name):
+        return bool(_SERIAL.search(entry.value))
+    return entry.name in _SWITCHES and value in OFF
 
-        detail: str | None = None
-        m = _ENV_KEY_RE.match(code_part)
-        if m:
-            detail = f"sets '{m.group(1)}' in env"
+
+def _flag(cmd: Command) -> str | None:
+    tokens = cmd.tokens
+    if "--" in tokens:
+        index = tokens.index("--")
+        # Soldr build forwards the tail to Cargo. Test/run forward it to a child.
+        program = resolve_program(tokens[:index])
+        if (program.name, *program.args[:1]) == _CARGO_RUSTC:
+            tokens = tokens[:index] + tokens[index + 1 :]
+        elif program.via_soldr and program.name in _FORWARD:
+            tokens = tokens[:index] + tokens[index + 1 :]
         else:
-            m2 = _EXPORT_RE.search(code_part)
-            if m2:
-                detail = f"assigns '{m2.group(1)}' in a run: step"
+            tokens = tokens[:index]
+    program = resolve_program(tokens)
+    if not program.via_soldr and program.name not in _TOOLS:
+        return None
+    if _SERIAL.search(" ".join(tokens)):
+        return "-Zthreads=1"
+    for i, token in enumerate(tokens):
+        if _JOBS.fullmatch(token):
+            return " ".join(tokens[i : i + 2]) if token in {"-j", "--jobs"} else token
+    return None
 
-        m3 = _JOBS_FLAG_RE.search(code_part)
-        if m3 and detail is None:
-            detail = f"passes '{m3.group(2)}' to a {m3.group(1)} command"
 
-        if detail is None:
-            continue
-
-        if _ALLOW_RE.search(comment_part):
-            continue  # explicit, reasoned exception on this exact line
-
-        findings.append(
-            Finding(
-                rule="GEN-012",
-                path=rel,
-                line=lineno,
-                message=f"{rel}:{lineno} {detail}, pinning build parallelism to a fixed core count",
-                fix="remove the pinned setting/flag and let cargo/soldr default to every available "
-                "core; if this exact step must legitimately serialize (e.g. timing-sensitive tests), "
-                "add a trailing '# ci-lint: allow GEN-012 <reason>' comment on this same line instead "
-                "of pinning a number that will go stale when runner sizing changes",
-            )
+def check_gen_012(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
+    scan = consumer_scan(repo_root, scan)
+    sources = {src.path: src.text.splitlines() for src in scan.sources}
+    hits = {(s.path, s.line): s.name for s in scan.writes if _override(s)}
+    for cmd in scan.commands:
+        if flag := _flag(cmd):
+            hits.setdefault((cmd.path, cmd.line), flag)
+    return [
+        Finding(
+            rule="GEN-012",
+            path=path,
+            line=line,
+            message=f"{path}:{line} overrides automatic build parallelism with {detail}",
+            fix="Remove the override to use Soldr scheduling. Document a required scoped exception "
+            "on this line with '# ci-lint: allow GEN-012 <reason>'.",
         )
-    return findings
-
-
-def check_gen_012(repo_root: Path) -> list[Finding]:
-    findings: list[Finding] = []
-    for path in discover_workflow_files(repo_root):
-        findings.extend(_scan_file(repo_root, path))
-    for path in discover_composite_actions(repo_root):
-        findings.extend(_scan_file(repo_root, path))
-    return findings
+        for (path, line), detail in sorted(hits.items())
+        if not _ALLOW_RE.search(sources[path][line - 1])
+    ]

@@ -18,7 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint.repo_files import list_repo_files, read_source_text
-from ci_lint.rules.test_invocations import is_cargo_token, split_commands
+from ci_lint.rules.test_invocations import is_cargo_token, split_commands, split_with_assignments
 from ci_lint.toml_cursor import TomlValue
 
 DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
@@ -90,7 +90,7 @@ def _is_yaml_source(rel: str) -> bool:
         return False
     if rel.startswith(".github/workflows/") or rel in ("action.yml", "action.yaml"):
         return True
-    return rel.startswith(".github/actions/") and Path(rel).stem == "action"
+    return rel.startswith((".github/actions/", "actions/")) and Path(rel).stem == "action"
 
 
 def _script_kind(rel: str, text: str) -> str:
@@ -235,6 +235,8 @@ def _docker_commands(source: SourceFile) -> list[Command]:
 def element_token(node: ast.expr) -> str:
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(str(part.value) if isinstance(part, ast.Constant) else DYNAMIC for part in node.values)
     if isinstance(node, ast.Starred):
         return SPLAT
     if isinstance(node, ast.Name):
@@ -277,7 +279,7 @@ def node_source(lines: list[str], node: ast.AST) -> SourceLine:
     return SourceLine("\n".join(lines[start - 1 : end]), start)
 
 
-def _compared_literals(tree: ast.Module) -> set[int]:
+def compared_literals(tree: ast.Module) -> set[int]:
     """Ids of the list/tuple literals an argv is compared WITH (`argv[:2] ==
     ["cargo", "fmt"]`, `x in (("cargo", "clippy"), ...)`): code that parses
     or blocks a command does not run it."""
@@ -286,7 +288,7 @@ def _compared_literals(tree: ast.Module) -> set[int]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
-                if isinstance(side, (ast.List, ast.Tuple, ast.Set)):
+                if isinstance(side, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
                     out.update(id(child) for child in ast.walk(side))
     return out
 
@@ -297,7 +299,7 @@ def _python_commands(source: SourceFile) -> list[Command]:
         return []
     lines = source.text.splitlines()
     out: list[Command] = []
-    compared = _compared_literals(tree)
+    compared = compared_literals(tree)
     for node in ast.walk(tree):
         if id(node) in compared:
             continue
@@ -461,14 +463,17 @@ def cargo_subcommand(args: tuple[str, ...]) -> Program:
     return Program(args[index], args[index + 1 :]) if index < len(args) else Program("", ())
 
 
-def inline_shell(program: Program) -> list[tuple[str, ...]]:
+def inline_shell(program: Program, *, keep_assignments: bool = False) -> list[tuple[str, ...]]:
     """The commands of `bash -c "..."`, else nothing."""
 
     if program.name not in ("bash", "sh", "zsh"):
         return []
     for index, arg in enumerate(program.args[:-1]):
         if arg.startswith("-") and arg.endswith("c"):
-            return [tuple(tokens) for tokens in split_commands(program.args[index + 1])]
+            body = program.args[index + 1]
+            if keep_assignments:
+                return split_with_assignments(body)
+            return [tuple(tokens) for tokens in split_commands(body)]
     return []
 
 

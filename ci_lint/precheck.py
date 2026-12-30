@@ -99,6 +99,7 @@ from ci_lint.rules.secrets_rules import check_group5
 from ci_lint.rules.setup_soldr_pins import check_rust_045
 from ci_lint.rules.shell import check_group3
 from ci_lint.rules.soldr_cache import check_gen_048
+from ci_lint.rules.soldr_settings import consumer_scan
 from ci_lint.rules.status_badges import check_gen_026
 from ci_lint.rules.swatinem_ban import check_cache_025
 from ci_lint.rules.test_parallelism import check_test_003
@@ -349,11 +350,13 @@ def run_precheck(
 
 
 def _workflow_findings(repo_root: Path) -> list[Finding]:
+    consumer = consumer_scan(repo_root)
     return (
-        check_gen_039(repo_root)
+        check_gen_012(repo_root, consumer)
+        + check_gen_039(repo_root)
         + check_gate_008_repo(repo_root)
         + check_gen_047(repo_root)
-        + check_gen_048(repo_root)
+        + check_gen_048(repo_root, consumer)
         + yaml_unavailable_findings(repo_root)
     )
 
@@ -374,7 +377,9 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_ct_006(ci, repo_root))
 
         all_findings.extend(check_group2(ci, repo_root))
-        all_findings.extend(check_gen_012(repo_root))
+        scan = scan_repo(repo_root)
+        consumer = consumer_scan(repo_root, scan)
+        all_findings.extend(check_gen_012(repo_root, consumer))
         all_findings.extend(check_gen_013(repo_root))
         all_findings.extend(check_group3(ci, repo_root))
         all_findings.extend(check_group4(ci, repo_root))
@@ -386,7 +391,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_pkg_012(repo_root))
         if ci.profile in NATIVE_WHEEL_PROFILES:
             all_findings.extend(check_pkg_010(repo_root))
-        group9 = check_group9(ci, repo_root)
+        group9 = check_group9(ci, repo_root, consumer)
         cache_arithmetic = group9.arithmetic
         all_findings.extend(group9.findings)
         all_findings.extend(check_cache_007_static(ci, repo_root))
@@ -438,13 +443,12 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_py_004_timeout(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_005_regex_slice(repo_root, repo_files=repo_files))
         all_findings.extend(check_pipe_001(repo_root))
-        scan = scan_repo(repo_root)
         all_findings.extend(check_py_006(repo_root, scan, repo_files=repo_files))
         all_findings.extend(check_fleet_build_config(repo_root, scan))
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
         all_findings.extend(check_gen_039(repo_root, scan))
         all_findings.extend(check_gen_047(repo_root))
-        all_findings.extend(check_gen_048(repo_root, scan))
+        all_findings.extend(check_gen_048(repo_root, consumer))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
         all_findings.extend(check_rel_006(repo_root))
