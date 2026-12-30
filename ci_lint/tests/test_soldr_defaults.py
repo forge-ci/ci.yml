@@ -640,3 +640,58 @@ jobs:
         self.write("tools/run.sh", "soldr --no-cache build -j1")
         for check in (check_gen_012, check_gen_048):
             self.assertEqual(["tools/run.sh"], [f.path for f in check(self.root)])
+
+    def test_subshells(self) -> None:
+        self.workflow("""(soldr cargo build -j1)
+          (export SOLDR_CACHE_ENABLED=0; soldr cargo build)
+          (export ZCCACHE_FRONTEND_JOBS=1; soldr cargo build)
+          (soldr cargo test -- --test-threads=1)
+          echo '(soldr build -j1 --no-cache)'
+          true && (soldr build -j2)""")
+        self.assertEqual([5, 7, 10], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([6], [f.line for f in check_cache_010(self.ci, self.root)])
+        self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_nextest_concurrency(self) -> None:
+        self.workflow("""soldr cargo nextest run --build-jobs 1
+          soldr nextest run --build-jobs=$N
+          soldr cargo nextest run -j 4
+          soldr cargo nextest run -j 1 # ci-lint: allow RUST-017 exclusive device
+          soldr cargo nextest run -j 1
+          soldr nextest run -j1
+          soldr cargo test -j1
+          soldr cargo nextest run -- -j1""")
+        self.assertEqual([5, 6, 11], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual(2, len(check_rust_017(self.root)))
+
+    def test_quoted_run_comment(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  x:
+    steps:
+      - run: 'soldr cargo build -j1 # ci-lint: allow GEN-012 device'
+      - run: 'soldr build -j1; echo "# ci-lint: allow GEN-012 fake"'
+      - run: 'export CARGO_BUILD_JOBS=1 # ci-lint: allow GEN-012 device'
+      - run: 'export RUST_TEST_THREADS=1 # ci-lint: allow RUST-017 device'
+""",
+        )
+        self.assertEqual([5], [f.line for f in check_gen_012(self.root)])
+
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_flow_run(self) -> None:
+        self.write(
+            ".github/workflows/check.yml",
+            """jobs:
+  x:
+    steps:
+      - {run: soldr --no-cache cargo build -j1}
+      - {run: 'soldr build -j1 # ci-lint: allow GEN-012 device'}
+      - {run: 'echo "soldr --no-cache build -j1"'}
+""",
+        )
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual([4], [f.line for f in check(self.root)])
+        self.assertEqual([4], [f.line for f in check_cache_010(self.ci, self.root)])

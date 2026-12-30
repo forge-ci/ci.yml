@@ -57,7 +57,18 @@ _FIX = (
 )
 
 
-def _serializing_flag(args: tuple[str, ...]) -> str | None:
+_NEXTEST_KIND = "nextest"
+
+
+def _serializing_flag(args: tuple[str, ...], *, nextest: bool) -> str | None:
+    if nextest:
+        if "--" in args:
+            args = args[: args.index("--")]
+        for i, arg in enumerate(args):
+            if arg in {"-j1", "-j=1"}:
+                return arg
+            if arg == "-j" and args[i + 1 : i + 2] == ("1",):
+                return "-j 1"
     for i, arg in enumerate(args):
         if arg in NOCAPTURE_FLAGS:
             return arg
@@ -166,6 +177,7 @@ def _serial_defaults(scan: ConsumerScan) -> list[Finding]:
         for entry in scan.writes
         if entry.name in _THREAD_ENV
         and entry.value.strip() == _ONE
+        and not command_allowed(entry.raw, RULE)
         and not command_allowed(lines[entry.path][entry.line - 1], RULE)
     ]
 
@@ -175,7 +187,7 @@ def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Fi
     findings = _serial_defaults(scan)
     seen: set[Reported] = set()
     for inv in iter_test_invocations(repo_root) + _script_invocations(scan):
-        flag = _serializing_flag(inv.args)
+        flag = _serializing_flag(inv.args, nextest=inv.kind == _NEXTEST_KIND)
         if flag is None or command_allowed(inv.site.raw, RULE):
             continue
         if flag not in NOCAPTURE_FLAGS and inv.kind == "cargo-test" and _selects_single_test(inv.args):
@@ -185,7 +197,7 @@ def check_rust_017(repo_root: Path, scan: ConsumerScan | None = None) -> list[Fi
             if site in seen:
                 continue
             seen.add(site)
-        what = "cargo nextest run" if inv.kind == "nextest" else "cargo test"
+        what = "cargo nextest run" if inv.kind == _NEXTEST_KIND else "cargo test"
         findings.append(
             Finding(
                 rule=RULE,

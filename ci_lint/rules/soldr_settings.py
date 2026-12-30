@@ -166,6 +166,7 @@ class Setting:
     name: str
     value: str
     yaml_mapping: bool = False
+    raw: str = ""
 
 
 @dataclass(frozen=True)
@@ -394,7 +395,7 @@ def _shell_settings(cmd: Command) -> Iterator[Setting]:
         match = _ASSIGN.fullmatch(word)
         if not match:
             break
-        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2])
+        yield Setting(cmd.path, cmd.line, match[1].upper(), match[2], raw=cmd.raw)
 
 
 def _python_value(node: ast.expr) -> str:
@@ -493,7 +494,7 @@ def settings(scan: Scan) -> Iterator[Setting]:
             for item in lines:
                 for body in shell_bodies(item.text):
                     for tokens in split_with_assignments(body):
-                        yield from _shell_settings(Command(tokens, src.path, item.line, body))
+                        yield from _shell_settings(Command(tokens, src.path, item.line, item.text))
         if SourceKind(src.kind) is SourceKind.YAML:
             yield from _yaml_settings(src)
 
