@@ -327,7 +327,8 @@ def forge_quick_runs_on(
     if trust_guard:
         return (
             "${{ vars.FORGE_QUICK_LABELS != '' && "
-            "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) "
+            "((!github.base_ref && !github.event.pull_request) || "
+            "github.event.pull_request.head.repo.full_name == github.repository) "
             f"&& fromJSON(vars.FORGE_QUICK_LABELS) || '{fallback}' }}}}"
         )
     return f"${{{{ vars.FORGE_QUICK_LABELS != '' && fromJSON(vars.FORGE_QUICK_LABELS) || '{fallback}' }}}}"
@@ -346,7 +347,8 @@ def forge_pool_runs_on(
     if trust_guard:
         return (
             "${{ vars.FORGE_POOL_LABELS != '' && "
-            "(github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) "
+            "((!github.base_ref && !github.event.pull_request) || "
+            "github.event.pull_request.head.repo.full_name == github.repository) "
             f"&& fromJSON(vars.FORGE_POOL_LABELS) || '{fallback}' }}}}"
         )
     return f"${{{{ vars.FORGE_POOL_LABELS != '' && fromJSON(vars.FORGE_POOL_LABELS) || '{fallback}' }}}}"

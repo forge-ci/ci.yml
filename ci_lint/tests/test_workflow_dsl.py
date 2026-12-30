@@ -154,6 +154,19 @@ class TypedExprAndGateTests(unittest.TestCase):
 
 @requires_yaml_tooling
 class WorkflowRenderAndPolicyComplianceTests(unittest.TestCase):
+    def test_runner_trust_checks_pr_metadata_without_event_name(self) -> None:
+        for labels, builder in (("QUICK", forge_quick_runs_on), ("POOL", forge_pool_runs_on)):
+            with self.subTest(labels=labels):
+                self.assertEqual(
+                    "${{ vars.FORGE_" + labels + "_LABELS != '' && "
+                    "((!github.base_ref && !github.event.pull_request) || "
+                    "github.event.pull_request.head.repo.full_name == github.repository) "
+                    "&& fromJSON(vars.FORGE_" + labels + "_LABELS) || 'ubuntu-24.04' }}",
+                    builder(),
+                )
+                self.assertEqual(("self-hosted", "forge-" + labels.lower()), builder(private=True))
+                self.assertNotIn("github.", builder(trust_guard=False))
+
     def test_generated_workflow_passes_gen043_run004_run006_and_sync_check(self) -> None:
         plan = plan_ref("plan", SamplePlan, script_path=".github/scripts/sample_plan.py")
         spec = WorkflowSpec(
