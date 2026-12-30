@@ -17,7 +17,7 @@ from ci_lint.rules.soldr_settings import OFF, SourceKind, consumer_scan
 
 _TYPED_FLAG = "no_cache"
 _FLAG = "--no-cache"
-_ENV = "SOLDR_CACHE_ENABLED"
+_CACHE_CONTROLS = frozenset({"SOLDR_CACHE_ENABLED", "SOLDR_NATIVE_CACHE", "SOLDR_PATH_REMAP"})
 
 
 def _bypass(tokens: tuple[str, ...]) -> bool:
@@ -63,15 +63,15 @@ def check_gen_048(repo_root: Path, scan: Scan | None = None) -> list[Finding]:
         if SourceKind(src.kind) is SourceKind.PYTHON and (_FLAG in src.text or _TYPED_FLAG in src.text):
             hits.setdefault(src.path, set()).update(_python_lines(src.text))
     for entry in scan.writes:
-        if entry.name == _ENV and entry.value.lower() in OFF:
+        if entry.name in _CACHE_CONTROLS and entry.value.lower() in OFF:
             hits.setdefault(entry.path, set()).add(entry.line)
     return [
         Finding(
             rule="GEN-048",
             path=path,
             line=line,
-            message="CI disables the managed Soldr cache.",
-            fix="Remove Soldr --no-cache or SOLDR_CACHE_ENABLED=0 and use the managed cache.",
+            message="CI disables managed Soldr caching or path remapping.",
+            fix="Remove Soldr --no-cache or the cache or path-remapping override.",
         )
         for path in sorted(hits)
         for line in sorted(hits[path])
