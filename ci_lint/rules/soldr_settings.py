@@ -362,6 +362,19 @@ def _normalize(cmd: Command) -> Command:
 _PRINTF = "printf"
 
 
+def _printf_value(code: str, chunk: Iterator[str]) -> str:
+    if code == "%%":
+        return "%"
+    value = next(chunk, "")
+    if code == "%s":
+        return value
+    if not value:
+        return "0"
+    if re.fullmatch(r"[+-]?[0-9]{1,20}", value):
+        return str(int(value))
+    return value
+
+
 def _output_assignments(cmd: Command) -> tuple[str, ...]:
     if ENV_DESTINATION not in cmd.tokens:
         return ()
@@ -371,13 +384,15 @@ def _output_assignments(cmd: Command) -> tuple[str, ...]:
     fmt, *values = words
     values = [v for v in values if not v.startswith(">") and "GITHUB_ENV" not in v]
     fmt = fmt.replace(r"\n", "\n")
-    if "%s" not in fmt:
+    conversions = re.compile(r"%[%sdiu]")
+    size = sum(m[0] != "%%" for m in conversions.finditer(fmt))
+    if not size:
         return tuple(fmt.splitlines())
-    size = fmt.count("%s")
+
     lines: list[str] = []
-    for index in range(0, len(values), size):
+    for index in range(0, max(1, len(values)), size):
         chunk = iter(values[index : index + size])
-        lines.extend(re.sub("%s", lambda _: next(chunk, ""), fmt).splitlines())
+        lines.extend(conversions.sub(lambda m: _printf_value(m[0], chunk), fmt).splitlines())
     return tuple(lines)
 
 

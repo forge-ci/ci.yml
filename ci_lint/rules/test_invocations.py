@@ -107,18 +107,9 @@ def _strip_comment(line: str) -> str:
 
 
 def logical_lines(text: str) -> list[str]:
-    out: list[str] = []
-    buf = ""
-    for line in text.splitlines():
-        stripped = line.rstrip()
-        if stripped.endswith("\\"):
-            buf += stripped[:-1] + " "
-            continue
-        out.append(buf + line)
-        buf = ""
-    if buf:
-        out.append(buf)
-    return out
+    from ci_lint.rules.command_scan import shell_lines  # noqa: PLC0415
+
+    return [item.text for item in shell_lines(text)]
 
 
 _EXPR_RE = re.compile(r"\$\{\{\s*(.*?)\s*\}\}")
@@ -142,8 +133,8 @@ _QUOTED = r"""\\.|'[^']*'|"(?:\\.|[^"\\])*" """
 # Mark the producer of a PowerShell pipeline, never other commands on its line.
 _OUT_FILE = r"""(?P<pipe>(?<!\|)\|)(?=(?i:\s*Out-File\s+(?:-(?:Append|Force|NoClobber|NoNewline|Encoding\s+\S+)\s+)*
     (?:-(?:FilePath|LiteralPath)\s+)?(?P<quote>"?)\$env:GITHUB_ENV(?P=quote)(?=\s|[;|]|$)))"""
-_TEE = r"""(?P<tee>(?<!\|)\|)(?=\s*(?:/usr/bin/)?tee\s+(?:(?:-a|--append|--)\s+)*
-    (?P<tquote>"?)(?:\$GITHUB_ENV|\$\{GITHUB_ENV\})(?P=tquote)(?=\s|[;|>]|$))"""
+_TEE = rf"""(?P<tee>(?<!\|)\|)(?=\s*(?:/usr/bin/)?tee\s+(?:(?:{_QUOTED}|[^\s"'\\;&|<>])+\s+)*
+    (?P<tquote>"?)(?:\$GITHUB_ENV|\$\{{GITHUB_ENV\}})(?P=tquote)(?=\s|[;|>]|$))"""
 _REDIRECTION = re.compile(
     rf"""(?:{_QUOTED})|{_OUT_FILE}|{_TEE}|(?P<redirect>(?:(?<![^\s;&|])\d+)?(?:&>>?|[<>]&|<>|>\||>>?|<<?)
         \s*(?P<target>(?:{_QUOTED}|[^\s"'\\;&|<>])+))""",
@@ -178,6 +169,20 @@ def _pipeline_output(tokens: list[str], separator: str) -> None:
     tokens.insert(0, destination)
 
 
+def _command_tokens(tokens: list[str], keep_assignments: bool) -> list[str]:
+    """Separate case arms from subshell closers after resolving redirections."""
+    destinations = [t for t in tokens if t in (ENV_DESTINATION, OTHER_OUTPUT)]
+    if destinations:
+        tokens = [t for t in tokens if t not in (ENV_DESTINATION, OTHER_OUTPUT)]
+    # A subshell closer can carry redirects but no arguments. Executable
+    # words after ')' start the arm, even when preceded by a redirect.
+    if len(tokens) > 1 and tokens[0] == ")":
+        tokens = tokens[1:]
+    if keep_assignments and destinations:
+        tokens.append(destinations[-1])
+    return tokens
+
+
 @functools.lru_cache(maxsize=4096)
 def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -> tuple[_CachedShellCommand, ...]:
     text = normalize_expr(_strip_comment(line))
@@ -197,12 +202,7 @@ def _split_commands_with_env_cached(line: str, keep_assignments: bool = False) -
         return ()
     out: list[_CachedShellCommand] = []
     for tokens in commands:
-        # Shell redirects apply from left to right. Keep only the final stdout destination.
-        destinations = [t for t in tokens if t in (ENV_DESTINATION, OTHER_OUTPUT)]
-        if destinations:
-            tokens = [t for t in tokens if t not in (ENV_DESTINATION, OTHER_OUTPUT)]
-            if keep_assignments:
-                tokens.append(destinations[-1])
+        tokens = _command_tokens(tokens, keep_assignments)
         env: dict[str, str] = {}
         i = 0
         while not keep_assignments and i < len(tokens) and ENV_ASSIGN_RE.match(tokens[i]):
@@ -245,8 +245,12 @@ def _literal_defaults(line: str) -> str:
     return "".join(parts) + line[start:]
 
 
-def split_with_assignments(line: str) -> list[tuple[str, ...]]:
+def split_with_assignments(line: str, following: str = "") -> list[tuple[str, ...]]:
     """Keep command prefixes and standalone shell assignments for environment rules."""
+    # Pass only the pipe destination across a newline. The consumer's commands
+    # and comments must keep their own source sites.
+    if re.search(r"(?<![|\\])\|\s*$", line) and re.match(_TEE, "|" + _strip_comment(following), re.VERBOSE):
+        line = line.rstrip()[:-1] + f" {_ENV_PIPE} |"
     return [cmd.tokens for cmd in _split_commands_with_env_cached(_literal_defaults(line), True)]
 
 
