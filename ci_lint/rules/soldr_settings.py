@@ -282,11 +282,19 @@ def _normalize(cmd: Command) -> Command:
 
 
 _PRINTF = "printf"
-_REDIRECT = re.compile(r""">>?\s*["']?\$(?:\{GITHUB_ENV\}|GITHUB_ENV\b|env:GITHUB_ENV\b)""", re.I)
+_REDIRECT = re.compile(
+    r"""\\.|'[^']*'|"(?:\\.|[^"\\])*"|(?P<redirect>>>?\s*"?\$(?:\{GITHUB_ENV\}|GITHUB_ENV\b|env:GITHUB_ENV\b))""",
+    re.I,
+)
 
 
 def _output_assignments(cmd: Command) -> tuple[str, ...]:
-    if not _REDIRECT.search(" ".join(cmd.tokens)) and not ("Out-File" in cmd.raw and "GITHUB_ENV" in cmd.raw):
+    # shlex removes quotes, so require a real redirection in the source and
+    # the destination in this command, not just in a neighbour on the line.
+    if not any("GITHUB_ENV" in word for word in cmd.tokens) and "Out-File" not in cmd.raw:
+        return ()
+    redirected = any(m.group("redirect") for m in _REDIRECT.finditer(cmd.raw))
+    if not redirected and not ("Out-File" in cmd.raw and "GITHUB_ENV" in cmd.raw):
         return ()
     words = cmd.tokens[1:]
     if cmd.tokens[0] != _PRINTF or not words:

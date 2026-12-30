@@ -410,27 +410,30 @@ def _trailing_comment(raw: str, needle: str) -> str | None:
     return rest if rest.startswith("#") else None
 
 
-def _run_comments(path: Path, *, composite: bool = False) -> dict[str, str]:
+def _run_comments(path: Path, *, composite: bool = False) -> MappingProxyType[str, str]:
     """Index scalar comments by owning step, never by shared command text."""
-    comments: dict[str, str] = {}
     lines = raw_lines_of(path)
     if not any("ci-lint:" in line for line in lines):
-        return comments
+        return MappingProxyType({})
     text = "\n".join(lines)
     if composite:
-        return {f"runs.steps[{s.index}]": s.run_field.inline_comment for s in composite_steps(text) if s.run_field}
+        return MappingProxyType(
+            {f"runs.steps[{s.index}]": s.run_field.inline_comment for s in composite_steps(text) if s.run_field}
+        )
     workflow = parse_workflow_ast(path.name, text).workflow
     if workflow is None:
-        return comments
-    return {
-        f"jobs.{job.job_id}.steps[{s.index}]": s.run_field.inline_comment
-        for job in workflow.jobs
-        for s in job.steps
-        if s.run_field
-    }
+        return MappingProxyType({})
+    return MappingProxyType(
+        {
+            f"jobs.{job.job_id}.steps[{s.index}]": s.run_field.inline_comment
+            for job in workflow.jobs
+            for s in job.steps
+            if s.run_field
+        }
+    )
 
 
-def _step_lines(text: str, path: str, loc: str, comments: dict[str, str]) -> list[RunLine]:
+def _step_lines(text: str, path: str, loc: str, comments: MappingProxyType[str, str]) -> list[RunLine]:
     lines = logical_lines(text)
     if len(lines) == 1 and comments.get(loc):
         lines[0] += " " + comments[loc]
@@ -498,12 +501,17 @@ def module_script(module: str) -> str | None:
 def iter_command_sites(repo_root: Path) -> list[CommandSite]:
     """Every run: line command, plus one level into referenced ci/*.py scripts."""
 
+    from ci_lint.rules.command_scan import inline_shell, resolve_program  # noqa: PLC0415
+
     out: list[CommandSite] = []
     runs = iter_run_lines(repo_root)
     for run in runs:
         for body in shell_bodies(run.line):
             for tokens in split_commands(body):
-                out.append(CommandSite(tuple(tokens), run.path, None, run.loc, run.line))
+                argv = tuple(tokens)
+                out.append(CommandSite(argv, run.path, None, run.loc, run.line))
+                for inner in inline_shell(resolve_program(argv)):
+                    out.append(CommandSite(inner, run.path, None, run.loc, run.line))
     for rel in _referenced_scripts_from_runs(repo_root, runs):
         script = repo_root / rel
         for call in script_calls(script):

@@ -497,3 +497,13 @@ soldr cargo run -- other --config 'build.rustflags=["-Zthreads=1"]'
     def test_nested_test_alias(self) -> None:
         self.workflow('summary="$(soldr test -- --test-threads=1)"')
         self.assertEqual(1, len(check_rust_017(self.root)))
+
+    def test_inline_shell_aliases(self) -> None:
+        self.workflow("bash -lc 'soldr test -- --test-threads=1'")
+        self.assertEqual(1, len(check_rust_017(self.root)))
+        self.workflow("bash -lc 'soldr test -- --test-threads=1' # ci-lint: allow RUST-017 port")
+        self.assertFalse(check_rust_017(self.root))
+
+    def test_literal_redirect(self) -> None:
+        self.workflow(r"""printf '%s\n' SOLDR_CACHE_ENABLED=0 '>> $GITHUB_ENV'""")
+        self.assertFalse(check_gen_048(self.root))

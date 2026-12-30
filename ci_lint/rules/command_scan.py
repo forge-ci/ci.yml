@@ -522,10 +522,10 @@ def inline_shell(program: Program, *, keep_assignments: bool = False) -> list[tu
         return []
     for index, arg in enumerate(program.args[:-1]):
         if arg.startswith("-") and arg.endswith("c"):
-            body = program.args[index + 1]
+            bodies = shell_bodies(program.args[index + 1])
             if keep_assignments:
-                return split_with_assignments(body)
-            return [tuple(tokens) for tokens in split_commands(body)]
+                return [tokens for body in bodies for tokens in split_with_assignments(body)]
+            return [tuple(tokens) for body in bodies for tokens in split_commands(body)]
     return []
 
 
