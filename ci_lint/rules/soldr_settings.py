@@ -28,6 +28,7 @@ from ci_lint.rules.command_scan import (
     launch,
     parse_python,
     parse_toml_statements,
+    python_documents,
     resolve_program,
     scan_repo,
     shell_lines,
@@ -314,7 +315,9 @@ def _load_script(root: Path, path: str) -> SourceFile | None:
     return SourceFile(path, "python" if path.endswith(".py") else "shell", text)
 
 
-def _commands(src: SourceFile, original: list[Command], arrays: list[Command]) -> list[Command]:
+def _commands(
+    src: SourceFile, original: list[Command], arrays: list[Command], embedded: list[SourceFile]
+) -> list[Command]:
     items = list(_array_commands(src))
     covered = {n for a in items for n in range(a.command.line, a.end + 1)}
     commands = [cmd for cmd in original if cmd.line not in covered]
@@ -322,6 +325,14 @@ def _commands(src: SourceFile, original: list[Command], arrays: list[Command]) -
     arrays.extend(_normalize(a.command) for a in items)
     if SourceKind(src.kind) is SourceKind.PYTHON and "-" in src.text:
         commands.extend(_soldr_argv(src))
+    if SourceKind(src.kind) in _SHELL_SOURCES:
+        for script in python_documents(src):
+            embedded.append(script)
+            calls = [replace(c, path=src.path) for c in commands_in("ci/input.py", script.text)]
+            calls.extend(_soldr_argv(script))
+            commands.extend(calls)
+            if SourceKind(src.kind) is SourceKind.YAML:
+                arrays.extend(calls)
     return [_normalize(cmd) for cmd in commands]
 
 
@@ -341,7 +352,8 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
     for cmd in base.commands:
         indexed.setdefault(cmd.path, []).append(cmd)
     arrays: list[Command] = []
-    commands = {path: _commands(src, indexed.get(path, []), arrays) for path, src in sources.items()}
+    embedded: list[SourceFile] = []
+    commands = {path: _commands(src, indexed.get(path, []), arrays, embedded) for path, src in sources.items()}
     pending = [_Execution(path) for path in sources]
     seen: set[_Execution] = set()
     configs = set(_cargo_configs(".", paths)) | set(_CONFIGS[2:])
@@ -357,7 +369,7 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
             sources[site.path] = src
             name = "ci/step.py" if SourceKind(src.kind) is SourceKind.PYTHON else "ci/step.sh"
             original = [replace(c, path=src.path) for c in commands_in(name, src.text)]
-            commands[site.path] = _commands(src, original, arrays)
+            commands[site.path] = _commands(src, original, arrays, embedded)
         for target in _locations(sources[site.path], commands[site.path], site.directory):
             if target.path:
                 pending.append(target)
@@ -368,7 +380,10 @@ def consumer_scan(root: Path, scan: Scan | None = None) -> ConsumerScan:
         (*sources.values(), *_config_sources(root, configs & paths)),
         tuple(c for group in commands.values() for c in group),
     )
-    return ConsumerScan(expanded.sources, expanded.commands, tuple(settings(expanded, configs)), tuple(arrays))
+    writes = list(settings(expanded, configs))
+    for script in embedded:
+        writes.extend(_python_settings(script))
+    return ConsumerScan(expanded.sources, expanded.commands, tuple(writes), tuple(arrays))
 
 
 def _normalize(cmd: Command) -> Command:

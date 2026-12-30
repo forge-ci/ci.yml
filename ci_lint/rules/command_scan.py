@@ -15,6 +15,7 @@ import json
 import posixpath
 import re
 import shlex
+import textwrap
 import tomllib
 from bisect import bisect_right
 from collections.abc import Iterator
@@ -159,6 +160,27 @@ _CAT = "cat"
 _BUILD = "build"
 
 
+_PYTHON_INPUT = "\x00PYTHON"
+
+
+def _interpreter_input(program: Program) -> str | None:
+    if _shell_source(program) is None:
+        return None
+    if not re.fullmatch(r"python(?:3(?:\.\d+)?)?", program.name):
+        return OTHER_OUTPUT
+    args = iter(arg for arg in program.args if arg not in (ENV_DESTINATION, OTHER_OUTPUT))
+    for arg in args:
+        if arg == "-":
+            return _PYTHON_INPUT
+        if arg == "--":
+            return _PYTHON_INPUT if next(args, "-") == "-" else OTHER_OUTPUT
+        if arg in ("-W", "-X"):
+            next(args, None)
+        elif not re.fullmatch(r"-[bBdEiIOPqRsStuUv]+", arg):
+            return OTHER_OUTPUT
+    return _PYTHON_INPUT
+
+
 def _document_destination(producer: str, consumer: str) -> str | None:
     """None means executable stdin. Otherwise preserve cat's output destination."""
     records = split_with_assignments(producer)
@@ -166,7 +188,7 @@ def _document_destination(producer: str, consumer: str) -> str | None:
         return OTHER_OUTPUT
     program = resolve_program(records[0])
     if program.name != _CAT:
-        return None if _shell_source(program) is None else OTHER_OUTPUT
+        return _interpreter_input(program)
     # cat reads stdin only without file operands or with an explicit dash.
     operands = [arg for arg in program.args if arg not in (OTHER_OUTPUT, ENV_DESTINATION)]
     if "-" not in operands and any(not arg.startswith("-") for arg in operands):
@@ -175,8 +197,10 @@ def _document_destination(producer: str, consumer: str) -> str | None:
     if not consumer or destination in (OTHER_OUTPUT, ENV_DESTINATION):
         return destination
     target = split_with_assignments(consumer)
-    if target and _shell_source(resolve_program(target[0])) is None:
-        return None
+    if target:
+        destination = _interpreter_input(resolve_program(target[0]))
+        if destination != OTHER_OUTPUT:
+            return destination
     # Preserve existing tee and Out-File destination handling.
     return split_with_assignments(producer + "|" + consumer)[0][-1]
 
@@ -207,7 +231,18 @@ def _document_body(doc: Heredoc, line: SourceLine, source: Iterator[SourceLine])
         yield SourceLine(text, item.line)
 
 
-def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
+def _capture_python(body: Iterator[SourceLine], scripts: list[str] | None) -> None:
+    script = list(body)
+    if scripts is not None and script:
+        # Keep the enclosing file's physical lines, including gaps in folded YAML.
+        first = script[0].line
+        lines = [""] * (script[-1].line - first + 1)
+        for item in script:
+            lines[item.line - first] = item.text
+        scripts.append("\n" * (first - 1) + textwrap.dedent("\n".join(lines)))
+
+
+def _shell_documents(lines: list[SourceLine], python: list[str] | None = None) -> list[SourceLine]:
     """Retain source sites for shell input and literal environment records."""
     if not any("<<" in line.text for line in lines):
         return lines
@@ -221,7 +256,11 @@ def _shell_documents(lines: list[SourceLine]) -> list[SourceLine]:
             if doc.operator != _HERE_STRING and ends.get(delimiter, 0) <= line.line:
                 continue
             destination = _document_destination(doc.producer, doc.consumer)
-            for item in _document_body(doc, line, source):
+            body = _document_body(doc, line, source)
+            if destination == _PYTHON_INPUT:
+                _capture_python(body, python)
+                continue
+            for item in body:
                 if destination is None:
                     result.append(item)
                     continue
@@ -339,7 +378,26 @@ def _decoded_block(command: str, lines: list[str], start: int) -> list[SourceLin
             remaining -= len("".join(lines[cursor].split()))
             cursor += 1
         body.append(SourceLine(line, site))
-    return join_continuations(body)
+    return body
+
+
+_YAML = "yaml"
+
+
+def python_documents(src: SourceFile) -> list[SourceFile]:
+    """Keep Python inputs separate so bindings cannot cross interpreter launches."""
+    if "<<" not in src.text:
+        return []
+    scripts: list[str] = []
+    lines = src.text.splitlines()
+    if src.kind == _YAML:
+        fields = execution_fields(src.text)
+        for run in fields.runs if fields else ():
+            if "<<" in run.command:
+                _shell_documents(_decoded_block(run.command, lines, run.span.line), scripts)
+    else:
+        _shell_documents([SourceLine(line, n) for n, line in enumerate(lines, 1)], scripts)
+    return [SourceFile(src.path, "python", script) for script in scripts]
 
 
 def yaml_command_lines(text: str) -> list[SourceLine]:
@@ -356,7 +414,7 @@ def yaml_command_lines(text: str) -> list[SourceLine]:
         raw = lines[start - 1]
         replaced.update(range(start, run.span.end_line + 1))
         if raw[run.span.col - 1 :].startswith(("|", ">")):
-            decoded.extend(_decoded_block(run.command, lines, start))
+            decoded.extend(join_continuations(_decoded_block(run.command, lines, start)))
             continue
         comment = extract_inline_comment(raw)
         command = f"{run.command} {comment}".rstrip()
@@ -422,7 +480,10 @@ def _node_tokens(node: ast.AST, context: SubprocessContext) -> list[tuple[str, .
     if isinstance(node, (ast.List, ast.Tuple)):
         if not any(isinstance(e, ast.Constant) and isinstance(e.value, str) for e in node.elts):
             return []
-        return [tuple(element_token(e) for e in node.elts)]
+        tokens = tuple(element_token(e) for e in node.elts)
+        # An argv starts with an executable. NAME=value is only an assignment
+        # in shell source or after an explicit launcher such as env.
+        return [] if _ENV_ASSIGN_RE.match(tokens[0]) else [tokens]
     if node in context.shell_strings:
         return _shell_tokens(context.shell_strings[node], keep_assignments=True)
     if isinstance(node, ast.Call) and node.args and _PY_RUNNER_RE.search(call_name(node.func)):
@@ -454,6 +515,9 @@ def compared_literals(tree: ast.Module) -> set[int]:
 
     out: set[int] = set()
     for node in ast.walk(tree):
+        if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
+            if isinstance(node.iter, (ast.List, ast.Tuple)):
+                out.add(id(node.iter))
         if isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
                 if isinstance(side, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
