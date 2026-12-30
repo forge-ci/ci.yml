@@ -517,19 +517,25 @@ _CHDIR = frozenset({"-C", "--chdir"})
 _SPLIT = frozenset({"-S", "--split-string"})
 
 
-def _option(word: str, spec: _Options) -> tuple[str, str | None] | None:
+@dataclass(frozen=True)
+class _Option:
+    key: str = ""
+    value: str | None = None
+
+
+def _option(word: str, spec: _Options) -> _Option | None:
     """Empty key for a switch, None for a query or unknown option."""
     if word.startswith("--"):
         key, sep, value = word.partition("=")
         if key in spec.long_operands:
-            return key, value if sep else None
-        return ("", None) if key in spec.long_switches else None
+            return _Option(key, value if sep else None)
+        return _Option() if key in spec.long_switches else None
     for i, flag in enumerate(word[1:], 1):
         if flag in spec.operands:
-            return "-" + flag, word[i + 1 :] or None
+            return _Option("-" + flag, word[i + 1 :] or None)
         if flag not in spec.switches:
             return None
-    return "", None
+    return _Option()
 
 
 def _options(tokens: tuple[str, ...], spec: _Options, directory: str) -> Launch:
@@ -541,7 +547,7 @@ def _options(tokens: tuple[str, ...], spec: _Options, directory: str) -> Launch:
         parsed = _option(word, spec)
         if parsed is None:
             return Launch(tokens)
-        key, value = parsed
+        key, value = parsed.key, parsed.value
         if not key:
             continue
         if value is None:
@@ -588,12 +594,13 @@ def launch(tokens: tuple[str, ...]) -> Launch:
     directory = "."
     assignments: list[str] = []
     while tokens:
-        if _ENV_ASSIGN_RE.match(tokens[0]):
+        head = tokens[0]
+        if _ENV_ASSIGN_RE.match(head):
             assignments.append(tokens[0])
             tokens = tokens[1:]
         elif tokens[0] == _BUILTIN and len(tokens) > 1 and tokens[1] in {_COMMAND, _EXEC}:
             tokens = tokens[1:]
-        elif spec := _OPTIONS.get(program_name(tokens[0])):
+        elif spec := _OPTIONS.get(program_name(head)):
             result = _options(tokens, spec, directory)
             if result.tokens == tokens:
                 break
