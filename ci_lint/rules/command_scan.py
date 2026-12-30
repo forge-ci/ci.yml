@@ -523,14 +523,29 @@ def resolve_program(tokens: tuple[str, ...]) -> Program:
 
 
 _CARGO_NAME = "cargo"
-_TEST_ALIASES = frozenset({"test", "nextest"})
+_SOLDR_TEST = frozenset({"test", "ci-test"})
+_NEXTEST = "nextest"
+
+
+def forwarded_nextest(program: Program) -> tuple[str, ...] | None:
+    """Soldr test passes the arguments after its separator to nextest run."""
+    if program.via_soldr and program.name in _SOLDR_TEST and "--" in program.args:
+        return program.args[program.args.index("--") + 1 :]
+    return None
+
+
 _TEST_PROGRAMS = frozenset({"cargo", "cargo-nextest"})
 
 
 def test_command(tokens: tuple[str, ...]) -> TestCommand | None:
     """Resolve wrappers once, then classify only the executable, never child argv."""
     program = resolve_program(tokens)
-    if program.via_soldr and program.name in _TEST_ALIASES:
+    forwarded = forwarded_nextest(program)
+    if forwarded is not None:
+        return TestCommand(_NEXTEST, forwarded)
+    if program.via_soldr and program.name in _SOLDR_TEST:
+        return TestCommand("cargo-test", program.args)
+    if program.via_soldr and program.name == _NEXTEST:
         return find_test_invocation(("cargo", program.name, *program.args), executable_only=True)
     if program.name == _CARGO_NAME:
         sub = cargo_subcommand(program.args)

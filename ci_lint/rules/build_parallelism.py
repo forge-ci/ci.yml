@@ -6,9 +6,17 @@ import re
 from pathlib import Path
 
 from ci_lint.finding import Finding
-from ci_lint.rules.command_scan import Command, Program, Scan, cargo_subcommand, resolve_program, unwrap_command
+from ci_lint.rules.command_scan import (
+    Command,
+    Program,
+    Scan,
+    cargo_subcommand,
+    forwarded_nextest,
+    resolve_program,
+    unwrap_command,
+)
 from ci_lint.rules.soldr_settings import Setting, consumer_scan, explicitly_off
-from ci_lint.rules.test_invocations import command_allowed
+from ci_lint.rules.test_invocations import NEXTEST_JOB_FLAGS, command_allowed
 
 _EMPTY = frozenset({"$null", "null", "~"})
 _ADMISSION = "SOLDR_ADAPTIVE_ADMISSION"
@@ -53,7 +61,7 @@ def _jobs(program: Program, tokens: tuple[str, ...]) -> str | None:
     nextest = sub.name in _NEXTEST
     for i, token in enumerate(tokens):
         if nextest and i >= len(tokens) - len(sub.args):
-            if token.startswith("-j"):
+            if token.startswith("-j") or token.partition("=")[0] in NEXTEST_JOB_FLAGS:
                 continue
             if token.startswith("--build-jobs="):
                 return token
@@ -64,9 +72,22 @@ def _jobs(program: Program, tokens: tuple[str, ...]) -> str | None:
     return None
 
 
+def _forwarded_build_jobs(tokens: tuple[str, ...]) -> str | None:
+    args = forwarded_nextest(resolve_program(tokens))
+    if args is not None:
+        for arg in args:
+            if arg == "--":
+                break
+            if arg.partition("=")[0] == "--build-jobs":
+                return arg
+    return None
+
+
 def _flag(cmd: Command) -> str | None:
     tokens = unwrap_command(cmd.tokens)
     if "--" in tokens:
+        if jobs := _forwarded_build_jobs(tokens):
+            return jobs
         index = tokens.index("--")
         # Soldr build forwards the tail to Cargo. Test/run forward it to a child.
         program = resolve_program(tokens[:index])

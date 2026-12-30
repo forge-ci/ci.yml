@@ -36,6 +36,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.rules.command_scan import Reported, test_command
 from ci_lint.rules.soldr_settings import ConsumerScan, SourceKind, consumer_scan
 from ci_lint.rules.test_invocations import (
+    NEXTEST_JOB_FLAGS,
     CommandSite,
     TestInvocation,
     command_allowed,
@@ -61,21 +62,25 @@ _NEXTEST_KIND = "nextest"
 
 
 def _serializing_flag(args: tuple[str, ...], *, nextest: bool) -> str | None:
-    if nextest:
-        if "--" in args:
-            args = args[: args.index("--")]
-        for i, arg in enumerate(args):
-            if arg in {"-j1", "-j=1"}:
-                return arg
-            if arg == "-j" and args[i + 1 : i + 2] == ("1",):
-                return "-j 1"
+    # Nextest emulates both capture switches after --, but thread flags
+    # only belong to the runner before that separator.
+    tail = False
     for i, arg in enumerate(args):
         if arg in NOCAPTURE_FLAGS:
             return arg
-        if arg == "--test-threads=1":
+        if nextest and arg == "--":
+            tail = True
+        if tail:
+            continue
+        if nextest and arg in {"-j1", "-j=1"}:
             return arg
-        if arg == "--test-threads" and i + 1 < len(args) and args[i + 1] == "1":
-            return "--test-threads 1"
+        flag, sep, value = arg.partition("=")
+        if flag != "--test-threads" and not (nextest and flag in NEXTEST_JOB_FLAGS):
+            continue
+        if sep and value == "1":
+            return arg
+        if not sep and args[i + 1 : i + 2] == ("1",):
+            return f"{flag} 1"
     return None
 
 
