@@ -154,12 +154,22 @@ def join_continuations(lines: list[SourceLine]) -> list[SourceLine]:
     out: list[SourceLine] = []
     buf = ""
     start = 0
-    for item in lines:
+    for index, item in enumerate(lines):
         if not buf:
             start = item.line
         stripped = item.text.rstrip()
         if stripped.endswith("\\"):
             buf += stripped[:-1] + " "
+            continue
+        # Keep a split tee destination with its producer, without moving
+        # unrelated downstream invocations or their scoped comments.
+        if (
+            re.search(r"(?<![|\\])\|$", stripped)
+            and "#" not in stripped
+            and index + 1 < len(lines)
+            and re.match(r"\s*(?:/usr/bin/)?tee\s", lines[index + 1].text)
+        ):
+            buf += stripped + " "
             continue
         out.append(SourceLine(buf + item.text, start))
         buf = ""

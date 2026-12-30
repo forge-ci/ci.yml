@@ -42,6 +42,7 @@ def _function_start(frame: _Frame, text: str, index: int) -> int:
     """Skip a declaration only at an unquoted command boundary."""
     if not frame.quote and (index == 0 or text[index - 1] in ";&|"):
         if match := _FUNCTION.match(text, index):
+            frame.parts.append("{ ; ")  # Keep the group for redirects on the closing brace.
             return match.end()
     return index
 

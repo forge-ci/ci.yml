@@ -1312,3 +1312,13 @@ echo SOLDR_CACHE_ENABLED=0
           } >> "$GITHUB_ENV" """)
         self.assertEqual([5], [f.line for f in check_gen_048(self.root)])
         self.assertEqual([5], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_function_and_split_group_writes(self) -> None:
+        self.workflow("""setup() { echo SOLDR_CACHE_ENABLED=0; } >> "$GITHUB_ENV"
+          setup
+          echo SOLDR_NATIVE_CACHE=0 |
+            tee -a "$GITHUB_ENV"
+          echo SOLDR_NATIVE_CACHE=0 |
+            tee -a other""")
+        self.assertEqual([5, 7], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 7], sorted(f.line for f in check_cache_010(self.ci, self.root)))
