@@ -8,6 +8,8 @@ For repositories without `ci.toml`, use `ci-lint precheck --workflow-only --loca
 
 ## Decision
 
+Enforce fleet policy through `soldr lint` whenever possible. Every formal rule that can be attested belongs in the default lint plan. Treat a missing rule, a standalone check, or duplicate execution on a trusted attested PR as a policy error and [track it in an issue](docs/policy-general.md#policy-enforcement-and-attestation).
+
 Standardize each code repository on `.github/workflows/ci.yml` as the entry point for its required quick PR checks, backed by the 2026-12 Forge CI acceleration architecture:
 
 - **Single-engine `soldr lint` (`RUST-034`):** Declare authoritative targets, lint steps (`fmt`, `clippy`, `dylint`), Dylint libraries, and extra static/Python checks once in root `Cargo.toml` (`[workspace.metadata.soldr]` / `[workspace.metadata.soldr.lint]` / `[workspace.metadata.dylint]`). Both optional local `./push` and the warm CI attestation engine execute the exact same `soldr lint` command.
