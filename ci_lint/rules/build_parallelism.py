@@ -26,7 +26,7 @@ PINNED_VARS = frozenset(
     }
 )
 _ALLOW_RE = re.compile(r"#\s*ci-lint:\s*allow\s+GEN-012\s+\S")
-_SERIAL = re.compile(r"(?:^|\s)-Z\s*threads(?:=|\s+)1(?:\s|$)")
+_THREADS = re.compile(r"(?:^|\s)-Z\s*threads(?:=|\s+)\S+")
 _JOBS = re.compile(r"--jobs(?:-frontend)?(?:=.+)?|-j(?:[=$%0-9<+-].*)?")
 
 
@@ -39,7 +39,7 @@ def _override(entry: Setting) -> bool:
     if re.fullmatch(r"(?:CARGO_(?:TARGET_\w+|BUILD|ENCODED)_)?RUSTFLAGS", entry.name):
         # Bash ANSI-C quoting leaves a leading dollar and escaped unit separators in shlex.
         flags = entry.value.removeprefix("$").replace(r"\x1f", " ").replace(r"\037", " ")
-        return bool(_SERIAL.search(flags))
+        return bool(_THREADS.search(flags))
     return entry.name in _SWITCHES and value in OFF
 
 
@@ -60,8 +60,11 @@ def _flag(cmd: Command) -> str | None:
         return next((arg for arg in program.args if re.fullmatch(r"--jobs-frontend(?:=.+)?", arg)), None)
     if not program.via_soldr and program.name not in _TOOLS:
         return None
-    if _SERIAL.search(" ".join(tokens)):
-        return "-Zthreads=1"
+    argv = " ".join(tokens)
+    if match := _THREADS.search(argv):
+        return match[0].strip()
+    if re.search(r"(?:^|\s)--config(?:=|\s+)build\.jobs\s*=", argv):
+        return "--config build.jobs"
     for i, token in enumerate(tokens):
         if _JOBS.fullmatch(token):
             return " ".join(tokens[i : i + 2]) if token in {"-j", "--jobs", "--jobs-frontend"} else token

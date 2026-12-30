@@ -8,6 +8,8 @@ from pathlib import Path
 
 from ci_lint.rules.build_parallelism import check_gen_012
 from ci_lint.rules.cache_static import check_cache_010
+from ci_lint.rules.rust_nocapture import check_rust_017
+from ci_lint.rules.soldr_cache import check_gen_048
 from ci_lint.schema import load_ci_toml
 from ci_lint.tests.helpers import fixture
 
@@ -136,7 +138,7 @@ run(["make", "-j2"])
             "env -u CARGO_BUILD_JOBS soldr build",
             "ZCCACHE_DISABLE=0 soldr --no-cache-states lint",
             "soldr cargo test -- --test-threads=1 # ci-lint: allow RUST-017 shared port",
-            'RUSTFLAGS="-Zthreads=12" soldr build',
+            'RUSTFLAGS="-Copt-level=2" soldr build',
             'RUSTFLAGS="-Zthreads=1" soldr dylint # ci-lint: allow GEN-012 Dylint 6.6.0 crash',
         ):
             with self.subTest(cmd=cmd):
@@ -226,3 +228,133 @@ export SOLDR_NATIVE_CACHE=1 SOLDR_PATH_REMAP=on
         )
         self.assertEqual(list(range(1, 8)), [f.line for f in check_gen_012(self.root)])
         self.assertFalse(check_cache_010(self.ci, self.root))
+
+    def test_lane_exception_scope(self) -> None:
+        self.write(
+            "local-gate.toml",
+            """[gate]
+tools = ["soldr"]
+[[gate.lanes]]
+run = ["soldr", "build", "-j1"] # ci-lint: allow GEN-012 benchmark
+[[gate.lanes]]
+run = ["soldr", "build", "-j1"]
+[[gate.lanes]]
+run = ['soldr', 'lint', '--jobs', '2']
+""",
+        )
+        self.assertEqual([6, 8], [f.line for f in check_gen_012(self.root)])
+
+    def test_multiline_array(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """argv=(
+  soldr build
+  --jobs 1
+  --no-cache
+)
+other=(
+  make -j1
+)
+""",
+        )
+        for check in (check_gen_012, check_gen_048):
+            self.assertEqual([1], [f.line for f in check(self.root)])
+        self.assertEqual([1], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_positive_conditional(self) -> None:
+        self.write(
+            "action.yml",
+            """runs:
+  using: composite
+  steps:
+    - env:
+        SOLDR_NATIVE_CACHE: ${{ matrix.apple && '0' || '1' }}
+        SOLDR_PATH_REMAP: ${{ inputs.enabled && 'on' || 'off' }}
+        SOLDR_CACHE_ENABLED: ${{ inputs.test && '1' || 'true' }}
+      run: soldr lint
+""",
+        )
+        self.assertEqual([5, 6], [f.line for f in check_gen_048(self.root)])
+        self.assertEqual([5, 6], [f.line for f in check_cache_010(self.ci, self.root)])
+
+    def test_explicit_overrides(self) -> None:
+        self.write(
+            "ci/check.sh",
+            """soldr cargo build --config build.jobs=1
+soldr cargo check --config=build.jobs=$N
+RUSTFLAGS="-Zthreads=4" soldr build
+RUSTFLAGS="-Z threads=12" soldr build
+make --config build.jobs=1
+""",
+        )
+        self.assertEqual([1, 2, 3, 4], [f.line for f in check_gen_012(self.root)])
+
+    def test_cargo_structured_values(self) -> None:
+        self.write(
+            ".cargo/config.toml",
+            """[build]
+rustflags = [
+  "-Zthreads=1",
+]
+[env]
+SOLDR_NATIVE_CACHE={value="0", force=true}
+CARGO_BUILD_JOBS={value="2", force=true}
+""",
+        )
+        self.assertEqual([2, 7], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([6], [f.line for f in check_gen_048(self.root)])
+
+    def test_serial_script(self) -> None:
+        self.workflow("bash ci/check.sh")
+        self.write(
+            "ci/check.sh",
+            """soldr cargo test -- --test-threads=1
+export RUST_TEST_THREADS=1
+unset RUST_TEST_THREADS
+soldr cargo test -- --test-threads=1 # ci-lint: allow RUST-017 shared port
+export RUST_TEST_THREADS=1 # ci-lint: allow RUST-017 fixed socket
+other --test-threads=1
+""",
+        )
+        self.assertEqual([1, 2], sorted(f.line for f in check_rust_017(self.root)))
+
+    def test_unset_then_override(self) -> None:
+        self.workflow("env -u CARGO_BUILD_JOBS SOLDR_NATIVE_CACHE=0 soldr build")
+        self.write("ci/check.py", 'run(cmd, env=dict(os.environ, SOLDR_NATIVE_CACHE="0", SOLDR_JOBS="1"))')
+        self.assertEqual(["ci/check.py"], [f.path for f in check_gen_012(self.root)])
+        self.assertEqual(2, len(check_gen_048(self.root)))
+
+    def test_array_is_one_command(self) -> None:
+        self.workflow("bash ci/run.sh")
+        self.write(
+            "ci/run.sh",
+            """argv=(
+  soldr build --jobs 1 --no-cache
+)
+""",
+        )
+        self.assertEqual([1], [f.line for f in check_gen_012(self.root)])
+        self.assertEqual([1], [f.line for f in check_gen_048(self.root)])
+
+    def test_other_serial_defaults(self) -> None:
+        self.write(
+            ".config/nextest.toml",
+            """[profile.default]
+test-threads = 1
+[profile.ports]
+test-threads = 1 # ci-lint: allow RUST-017 shared port
+[test-groups.database]
+max-threads = 1
+""",
+        )
+        self.write(
+            "scripts/run.sh",
+            """soldr test -- --test-threads=1
+soldr nextest run --test-threads 1
+soldr cargo run -- other cargo test -- --test-threads 1
+""",
+        )
+        self.assertEqual(
+            [(".config/nextest.toml", 2), ("scripts/run.sh", 1), ("scripts/run.sh", 2)],
+            sorted((f.path, f.line) for f in check_rust_017(self.root)),
+        )

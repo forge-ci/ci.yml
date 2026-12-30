@@ -14,6 +14,7 @@ import ast
 import json
 import re
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -325,29 +326,57 @@ def _toml_values(value: TomlValue, key: str) -> list[list[str] | str]:
     return []
 
 
-def _locate(lines: list[str], needle: str) -> SourceLine:
-    for number, line in enumerate(lines, 1):
-        if needle and needle in line:
-            return SourceLine(line, number)
-    return SourceLine("", 1)
+@dataclass(frozen=True)
+class TomlStatement:
+    line: int
+    text: str
+    value: TomlValue
+
+
+def toml_statements(text: str) -> Iterator[TomlStatement]:
+    """Decode each assignment with its table and first physical line.
+
+    Validate the full document first so incomplete values are distinguishable
+    from invalid files. Repeated array tables get independent source locations.
+    """
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:
+        return
+    header = ""
+    pending = ""
+    start = 0
+    for n, line in enumerate(text.splitlines(), 1):
+        if not pending:
+            if not line.strip() or line.lstrip().startswith("#"):
+                continue
+            if line.lstrip().startswith("["):
+                header = line + "\n"
+                continue
+            start = n
+        pending += line + "\n"
+        try:
+            value = tomllib.loads(header + pending)
+        except tomllib.TOMLDecodeError:
+            continue
+        yield TomlStatement(start, pending, value)
+        pending = ""
 
 
 def _toml_commands(source: SourceFile) -> list[Command]:
-    try:
-        doc = tomllib.loads(source.text)
-    except tomllib.TOMLDecodeError:
-        return []
-    lines = source.text.splitlines()
     out: list[Command] = []
-    for value in _toml_values(doc, ""):
-        if isinstance(value, list):
-            where = _locate(lines, f'"{value[0]}"')
-            out.append(Command(tuple(value), source.path, where.line, where.text))
-            continue
-        for text in value.splitlines():
-            where = _locate(lines, text.strip())
-            for tokens in split_commands(text):
-                out.append(Command(tuple(tokens), source.path, where.line, where.text or text))
+    for stmt in toml_statements(source.text):
+        lines = stmt.text.splitlines()
+        for value in _toml_values(stmt.value, ""):
+            if isinstance(value, list):
+                out.append(Command(tuple(value), source.path, stmt.line, lines[0]))
+                continue
+            offset = 0
+            for text in value.splitlines():
+                index = next((i for i in range(offset, len(lines)) if text.strip() in lines[i]), 0)
+                offset = index + 1
+                for tokens in split_commands(text):
+                    out.append(Command(tuple(tokens), source.path, stmt.line + index, lines[index]))
     return out
 
 

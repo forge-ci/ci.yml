@@ -357,6 +357,7 @@ def _workflow_findings(repo_root: Path) -> list[Finding]:
         + check_gate_008_repo(repo_root)
         + check_gen_047(repo_root)
         + check_gen_048(repo_root, consumer)
+        + check_rust_017(repo_root, consumer)
         + yaml_unavailable_findings(repo_root)
     )
 
@@ -406,7 +407,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_gen_010_static(repo_root).findings)
         all_findings.extend(check_group_m2_22(ci, repo_root))
         all_findings.extend(check_group_cook_cache(ci, repo_root))
-        all_findings.extend(check_rust_017(repo_root))
+        all_findings.extend(check_rust_017(repo_root, consumer))
         all_findings.extend(check_test_003(repo_root))
         all_findings.extend(check_test_005(repo_root))
         all_findings.extend(check_gen_019(repo_root))
