@@ -76,6 +76,7 @@ from ci_lint.rules.py_threads import check_py_006
 from ci_lint.rules.release_channels import check_rel_010
 from ci_lint.rules.release_forge_cache import check_rel_012
 from ci_lint.rules.release_gate import check_group11
+from ci_lint.rules.release_order import check_rel_016
 from ci_lint.rules.release_parallelism import check_rel_015
 from ci_lint.rules.release_recompute import check_rel_007
 from ci_lint.rules.release_sdist_gate import check_rel_011
@@ -259,6 +260,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "REL-007",
     "REL-009",
     "REL-010",
+    "REL-016",
     "REL-011",
     "REL-012",
     "REL-013",
@@ -457,6 +459,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_rel_008(repo_root))
         all_findings.extend(check_rel_009(repo_root))
         all_findings.extend(check_rel_010(repo_root))
+        all_findings.extend(check_rel_016(repo_root))
         all_findings.extend(check_rel_011(repo_root))
         all_findings.extend(check_rel_012(repo_root))
         all_findings.extend(check_rel_013(repo_root))
