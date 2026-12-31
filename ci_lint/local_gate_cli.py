@@ -781,6 +781,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.rules.cache_static import check_cache_010  # noqa: PLC0415
     from ci_lint.rules.cpp_ctest import check_cpp_001  # noqa: PLC0415
     from ci_lint.rules.host_sweeps import check_gen_030  # noqa: PLC0415
+    from ci_lint.rules.int_groups import check_gen_049  # noqa: PLC0415
     from ci_lint.rules.lint_entrypoint import check_gen_039  # noqa: PLC0415
     from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011  # noqa: PLC0415
     from ci_lint.rules.pkg_sdist_pax import check_pkg_012  # noqa: PLC0415
@@ -845,6 +846,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings = findings + check_gen_034(repo)
         findings = findings + check_gen_040(repo)
         findings = findings + check_gen_043(repo)
+        findings = findings + check_gen_049(repo)
         findings = findings + check_pkg_011(repo)
         findings = findings + check_pkg_012(repo)
         findings = findings + check_rel_016(repo)

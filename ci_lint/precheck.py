@@ -52,6 +52,7 @@ from ci_lint.rules.forge_quick import check_run_004, check_run_006
 from ci_lint.rules.full_label import check_gen_031
 from ci_lint.rules.ghapi_reread import check_ghapi_001
 from ci_lint.rules.host_sweeps import check_gen_030
+from ci_lint.rules.int_groups import check_gen_049
 from ci_lint.rules.layout import check_group6
 from ci_lint.rules.lint_entrypoint import check_gen_039
 from ci_lint.rules.lint_job_tests import check_gen_019
@@ -445,6 +446,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_rust_037_integration_tests(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_004_timeout(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_005_regex_slice(repo_root, repo_files=repo_files))
+        all_findings.extend(check_gen_049(repo_root, repo_files=repo_files))
         all_findings.extend(check_pipe_001(repo_root))
         all_findings.extend(check_py_006(repo_root, scan, repo_files=repo_files))
         all_findings.extend(check_fleet_build_config(repo_root, scan))
