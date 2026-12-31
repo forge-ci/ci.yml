@@ -114,6 +114,53 @@ external contract, add a suppression, or rewrite unrelated code to clear an
 advisory. The count cannot predict growth; agents apply the design rule before
 adding parameters, even when the linter is silent.
 
+## Named integer groups (GEN-049)
+
+**Give related integers one type.** Loose module-level constants evade the type
+checker and hide which values belong together. The scanner recognizes two
+shapes in Python, JavaScript and TypeScript:
+
+- **Codes:** three or more siblings with one name prefix, numbered `0, 1, 2` or
+  `1, 2, 4` (`EXIT_OK = 0`, `EXIT_HELD = 1`, `EXIT_USAGE = 2`). Use an enum:
+  plain `Enum` in Python (`IntEnum` or `IntFlag` only where the number crosses a
+  process, wire or C boundary), `enum` in TypeScript, `Object.freeze({...})` in
+  JavaScript. Numbered codes in a plain Python class count too.
+- **Settings:** three or more adjacent integer constants such as limits, sizes
+  and timeouts. Group the related ones in a named, immutable record.
+
+```js
+// Before: a list that grows by one line per change.
+export const CAPTURE_ATTEMPT_LIMIT = 100
+export const QUARANTINE_MAX_ROWS = 50
+export const QUARANTINE_MAX_BYTES = 25 * 1024 * 1024
+
+// After: the quarantine settings travel together.
+export const QUARANTINE = Object.freeze({ maxRows: 50, maxBytes: 25 * 1024 * 1024 })
+```
+
+```python
+@dataclass(frozen=True)
+class QuarantineLimits:
+    max_rows: int = 50
+    max_bytes: int = 25 * 1024 * 1024
+```
+
+Do not put settings in a Python `Enum`. `CLAIM_MS = 45_000` and
+`LEASE_MS = 45_000` would become one member with two names, and iteration
+would silently skip the second.
+
+A constant that a change adds to such a group is a violation. Groups already in
+the merge base fail nothing, and there is no baseline file to maintain.
+`ci-lint int-groups --all` lists them; the command also works in a repository
+without `ci.toml`. If the base commit is missing, the check asks for review
+and does not fail. Tests are checked for codes only.
+
+Values fixed by a file format, protocol or ABI may stay as they are: put
+`ci-lint: allow GEN-049 <reason>` in a comment on one of the lines. That excuses
+the whole group. The scanner reads literal arithmetic only. It does not see
+floats, values computed from other constants, or constants separated by other
+statements, and it cannot tell whether two adjacent settings are related.
+
 ## Agent-written prose (guidance, [issue #207](https://github.com/zackees/ci.yml/issues/207))
 
 This is a writing directive for agents, recorded so repositories can copy it into their `CLAUDE.md`/`AGENTS.md`. **It has no rule ID and ci-lint does not enforce it.** It covers what agents write for humans to review: issue bodies, PR descriptions, case studies, design docs, and final reports.
@@ -1181,6 +1228,7 @@ The **Status** column below reflects what `ci_lint` actually checks today, verif
 | `GEN-044` | **Decentralized agent instructions and OKF wiki-style knowledge bundle ([forge-ci/soldr#5411](https://github.com/forge-ci/soldr/issues/5411), [#5412](https://github.com/forge-ci/soldr/issues/5412), [talos-hq/clud#3521](https://github.com/talos-hq/clud/issues/3521)).** Root `AGENTS.md` / `CLAUDE.md` files silently truncate past ~22 KiB in agent harnesses (`soldr`'s 76 KiB `CLAUDE.md` dropped 54 KiB at turn 0). Keep root instructions thin (routing table + hard invariants only) and store deep operational traps and precedents in an Open Knowledge Format (OKF) wiki-style `docs/knowledge/` bundle (pioneered in `obs-rust/obs-studio`, `TechWatchProject/twp`, and `zackees/zachvorhies_com`). Five clauses: `GEN-044a` (`agent-doc-budget`: root doc `<= 16,384 B` and `<= 300` lines, no-growth ratchet), `GEN-044b` (`agent-doc-single-source`: no divergent `AGENTS.md` + `CLAUDE.md` pair — use symlink, 1-line `@AGENTS.md` include, or `<= 10`-line pointer), `GEN-044c` (`agent-doc-broken-link`: valid relative links, no local machine paths), `GEN-044d` (`knowledge-bundle-okf`: when `docs/knowledge/` exists, require `index.md` linked from root, flat YAML frontmatter `type`/`description`/`title` with quoted ` #`, and marker-bounded generated concept list via `ci-lint agent-docs --fix`), `GEN-044e` (`subtree-agent-doc-budget`: nested `AGENTS.md`/`CLAUDE.md` `<= 8,192 B` and `<= 150` lines). See [Decentralized agent instructions and OKF knowledge bundle](#decentralized-agent-instructions-and-okf-knowledge-bundle-gen-044). | Enforced by ci-lint (static precheck; standalone `ci-lint agent-docs [--fix]`, `ci_lint.rules.agent_docs`): merge-base ratchet — newly oversized or growing oversized docs are `violation`, steady/shrinking oversized docs stay `needs_review`; `<!-- ci-lint: allow GEN-044 <reason> -->` in top 5 lines or on a link line excuses one site |
 | `GEN-045` | [Structured function inputs](#structured-function-inputs-gen-045): group related inputs when options will grow; consider a named output for related results. | Advisory (`needs_review`): six or more inputs in Python, Rust and C/C++; `ci-lint complexity` and static precheck group 19. |
 | `GEN-046` | **Version-gated policy ratchets and risky-feature flag GC/promotion.** Ties both policy tightening and risky-feature rollouts to explicit typed `SemVer` milestones derived from the repository's version manifest (`Cargo.toml`, `pyproject.toml`, or `package.json`). **Half A (Tightening Ratchets):** when landing a new static lint/policy while release `N` is in flight, freeze legacy sites at `N` (zero new violations, zero slack) and attach typed `SemVer` milestones (`at_version: N+1 / N+2`, `max_total: 0`) that automatically activate and hard-fail CI when the repository bumps its version. **Half B (Risky Features & Automatic Flag GC/Promotion):** ship risky features requiring multi-release validation behind a declared version-gated flag/fallback in a tracked manifest (`{ id, introduced_at, promote_at, owner_issue, paths }`); once `current_version >= promote_at`, CI/lint automatically fails until the flag is promoted to always-on un-gated behavior (removing the flag and old fallback) — or removed if the experiment failed — and the manifest/baseline entry is garbage-collected. **Anti-evergreen rule:** silently bumping `at_version`/`promote_at` forward to silence CI without explicit justification and approval is forbidden, and completed `max_total: 0` baselines must be retired into permanent unconditional bans. See [Version-gated policy ratchets and risky-feature flag promotion](#version-gated-policy-ratchets-and-risky-feature-flag-promotion-gen-046). | Encouraged (piloted in `forge-ci/soldr` via `_version_ratchet.py`, `no_cache_ratchet.py`, and `.claude/skills/version-gated-ratchet/SKILL.md`; planned for `ci-lint` org-wide enforcement after pilot validation) |
+| `GEN-049` | [Named integer groups](#named-integer-groups-gen-049): numbered codes are enum members; adjacent integer settings are one frozen record. | Enforced by ci-lint (static precheck, `local-gate lint`, `ci-lint int-groups`): `violation` for a constant added since the merge base; older groups only with `--all` |
 | `PY-001` | Python benchmark inputs, results, or reports use raw dictionaries as internal models instead of dataclasses; boundary dictionaries use `Any` or lack concrete value types (including lists of records); or wire data is used without conversion and validation at the boundary. | Enforced by ci-lint (static precheck) -- an AST scan of the file(s) named by `[suites.perf].run` (and any local `ci/*.py` it references one level deep) for `typing.Any` and for a `result`/`record`/`benchmark`/`bench`-named function returning a bare/subscripted `dict`; a repository with no `[suites.perf]` declared is not scanned. `ci_lint`'s own source follows the rule by construction (AGENTS.md's working rule; see e.g. `ci_lint/perf.py`'s `JsonRecord` typing) |
 | `PY-002` | A heterogeneous `tuple[A, B, ...]` or a non-wire-boundary `dict[...]`/`Mapping[...]` annotation on a function return or a dataclass field; on a parameter or annotated variable, a heterogeneous tuple or a nested/untyped map (`ci_lint.typed_records`, also `ci-lint py lint`). | Enforced by ci-lint for its own source (selftest ratchet, `ci_lint/tests/typed_records_baseline.json`: counts only go down, new modules start at 0; burn-down #193); fleet repositories: `ci-lint py lint --baseline` ratchet |
 | `PY-003` | Capture-then-wait subprocess output: `run`/`call`/`check_call` with `capture_output=True` or `stdout`/`stderr`/`stdin=PIPE`; `check_output`, `getoutput`, `getstatusoutput` (`ci_lint.subprocess_capture`). Iterating a `Popen`/asyncio pipe while the child runs is allowed; `running-process` is strongly encouraged. | Enforced by ci-lint: zero in `ci_lint` itself (selftest); any repository via `ci-lint py lint --rules PY-003 [--baseline F]` (ratchet). soldr runs it in its local gate's guards lane |

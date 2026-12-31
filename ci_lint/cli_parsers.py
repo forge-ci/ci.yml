@@ -639,6 +639,12 @@ def _register_complexity(sub: argparse._SubParsersAction[argparse.ArgumentParser
     register(sub)
 
 
+def _register_int_groups(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
+    from ci_lint.rules.int_groups import register  # noqa: PLC0415
+
+    register(sub)
+
+
 def _register_env_registry(sub: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:  # pyright: ignore[reportPrivateUsage]
     from ci_lint.rules.env_registry import register  # noqa: PLC0415
 
@@ -703,6 +709,7 @@ _ALL_REGISTRARS: tuple[_Registrar, ...] = (
     _register_py,
     _register_remote_only,
     _register_complexity,
+    _register_int_groups,
     _register_env_registry,
     _register_lint_entrypoint,
     _register_workflow_gates,
@@ -749,6 +756,7 @@ _COMMAND_BINDINGS: tuple[_CommandBinding, ...] = (
     _CommandBinding("py", _register_py),
     _CommandBinding("remote-only", _register_remote_only),
     _CommandBinding("complexity", _register_complexity),
+    _CommandBinding("int-groups", _register_int_groups),
     _CommandBinding("env-registry", _register_env_registry),
     _CommandBinding("lint-entrypoint", _register_lint_entrypoint),
     _CommandBinding("workflow-gates", _register_workflow_gates),
