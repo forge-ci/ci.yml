@@ -15,6 +15,7 @@ from ci_lint.rules.command_scan import (
     unwrap_command,
 )
 from ci_lint.rules.soldr_settings import SourceKind, consumer_scan, explicitly_off
+from ci_lint.run_cache import walk
 
 _TYPED_FLAG = "no_cache"
 _FLAG = "--no-cache"
@@ -53,7 +54,7 @@ def _python_lines(text: str) -> set[int]:
     tree = parse_python(text)
     if tree is None:
         return set()
-    return {node.lineno for node in ast.walk(tree) if isinstance(node, ast.Call) and _typed_bypass(node)}
+    return {node.lineno for node in walk(tree) if isinstance(node, ast.Call) and _typed_bypass(node)}
 
 
 def check_gen_048(repo_root: Path, scan: Scan | None = None) -> list[Finding]:

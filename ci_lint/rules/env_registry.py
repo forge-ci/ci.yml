@@ -42,6 +42,7 @@ from ci_lint.proc import run_captured
 from ci_lint.py_lexer import strip_comments as strip_py_comments
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.test_invocations import allowed
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.rust_lexer import CharRange, cfg_test_ranges
 from ci_lint.rust_lexer import strip_comments as strip_rust_comments
 from ci_lint.schema import CiToml, EnvConfig, load_ci_toml
@@ -445,7 +446,7 @@ def _collect_py_aliases(tree: ast.Module) -> _PyEnvAliases:
     os_names: set[str] = {"os"}
     environ_names: set[str] = set()
     env_funcs: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "os":
@@ -547,13 +548,13 @@ def _scan_python_fallback(text: str, raw_lines: list[str]) -> list[KeyRef]:
 def scan_python(text: str) -> list[KeyRef]:
     raw_lines = text.splitlines()
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except SyntaxError:
         return _scan_python_fallback(text, raw_lines)
 
     aliases = _collect_py_aliases(tree)
     refs: list[KeyRef] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.Subscript) and _is_env_mapping_expr(node.value, aliases):
             key = _str_key(node.slice)
             if key is not None and not _line_allowed(raw_lines, node.slice.lineno, node.lineno):

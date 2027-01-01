@@ -28,6 +28,9 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from functools import lru_cache
+
+from ci_lint.run_cache import per_run
 
 
 def _is_blank(ch: str) -> str:
@@ -89,90 +92,87 @@ def _raw_string_prefix_len(source: str, i: int) -> _RawPrefix | None:
     return _RawPrefix(j + 1 - i, hashes)
 
 
-def strip_comments_and_strings(source: str) -> str:  # noqa: C901
+# Every position where a comment, string or char literal can start. The scanners
+# below copy the code between two such positions in one slice, so their cost
+# follows the number of literals, not the number of characters.
+_LITERAL_START_RE = re.compile(r"""//|/\*|b?r#*"|b"|"|'""")
+
+
+@per_run
+def strip_comments_and_strings(source: str) -> str:
     out: list[str] = []
     i = 0
     n = len(source)
-
     while i < n:
-        ch = source[i]
-
-        # `//`, `//!`, `///` line comments: blank to end of line.
-        if ch == "/" and i + 1 < n and source[i + 1] == "/":
-            while i < n and source[i] != "\n":
-                out.append(" ")
-                i += 1
-            continue
-
-        # `/* ... */` block comments, nestable.
-        if ch == "/" and i + 1 < n and source[i + 1] == "*":
-            depth = 1
-            out.append("  ")
-            i += 2
-            while i < n and depth > 0:
-                if source[i : i + 2] == "/*":
-                    depth += 1
-                    out.append("  ")
-                    i += 2
-                elif source[i : i + 2] == "*/":
-                    depth -= 1
-                    out.append("  ")
-                    i += 2
-                else:
-                    out.append(_is_blank(source[i]))
-                    i += 1
-            continue
-
-        # raw / raw-byte strings: (b)?r(#*)"..."(#*)
-        raw = _raw_string_prefix_len(source, i)
-        if raw is not None:
-            prefix_len, hashes = raw.prefix_len, raw.hashes
-            out.append(" " * prefix_len)
-            body_start = i + prefix_len
-            closer = '"' + "#" * hashes
-            end = source.find(closer, body_start)
-            if end == -1:
-                out.append("".join(_is_blank(c) for c in source[body_start:n]))
-                i = n
-            else:
-                out.append("".join(_is_blank(c) for c in source[body_start:end]))
-                out.append(" " * len(closer))
-                i = end + len(closer)
-            continue
-
-        # normal / byte strings: "..." or b"..." (with \-escapes).
-        if ch == '"' or (ch == "b" and i + 1 < n and source[i + 1] == '"'):
-            start = i
-            i += 1 if ch == '"' else 2
-            out.append(" " * (i - start))
-            while i < n and source[i] != '"':
-                if source[i] == "\\" and i + 1 < n:
-                    out.append(_is_blank(source[i]))
-                    out.append(_is_blank(source[i + 1]))
-                    i += 2
-                    continue
-                out.append(_is_blank(source[i]))
-                i += 1
-            if i < n:
-                out.append(" ")
-                i += 1
-            continue
-
-        # char literal vs. lifetime.
-        if ch == "'":
-            length = _char_literal_len(source, i)
-            if length is not None:
-                out.append(" " * length)
-                i += length
-                continue
-            out.append(ch)
-            i += 1
-            continue
-
-        out.append(ch)
-        i += 1
-
+        match = _LITERAL_START_RE.search(source, i)
+        if match is None:
+            out.append(source[i:])
+            break
+        start = match.start()
+        out.append(source[i:start])
+        i = _blank_literal(source, start, out)
     return "".join(out)
+
+
+_NOT_NEWLINE_RE = re.compile(r"[^\n]")
+
+
+def _blank(text: str) -> str:
+    """`text` with everything but its newlines turned into spaces."""
+
+    return _NOT_NEWLINE_RE.sub(" ", text)
+
+
+def _blank_literal(source: str, i: int, out: list[str]) -> int:
+    """Blank the comment or literal at `i` (keep a lifetime's quote) and return
+    the index after it."""
+
+    pair = source[i : i + 2]
+    if pair == "//":
+        end = source.find("\n", i)
+        end = len(source) if end == -1 else end
+        out.append(" " * (end - i))
+        return end
+    if pair == "/*":
+        return _blank_block_comment(source, i, out)
+    raw = _raw_string_prefix_len(source, i)
+    if raw is not None:
+        return _blank_raw_string(source, i, raw, out)
+    if source[i] != "'":
+        return _blank_quoted_string(source, i, out)
+    length = _char_literal_len(source, i)
+    if length is None:
+        out.append("'")
+        return i + 1
+    out.append(" " * length)
+    return i + length
+
+
+def _blank_raw_string(source: str, i: int, raw: _RawPrefix, out: list[str]) -> int:
+    out.append(" " * raw.prefix_len)
+    body_start = i + raw.prefix_len
+    closer = '"' + "#" * raw.hashes
+    end = source.find(closer, body_start)
+    if end == -1:
+        out.append(_blank(source[body_start:]))
+        return len(source)
+    out.append(_blank(source[body_start:end]))
+    out.append(" " * len(closer))
+    return end + len(closer)
+
+
+def _blank_quoted_string(source: str, i: int, out: list[str]) -> int:
+    n = len(source)
+    body_start = i + (1 if source[i] == '"' else 2)
+    out.append(" " * (body_start - i))
+    end = body_start
+    while end < n and source[end] != '"':
+        end += 2 if source[end] == "\\" and end + 1 < n else 1
+    out.append(_blank(source[body_start:end]))
+    if end >= n:
+        return end
+    out.append(" ")
+    return end + 1
 
 
 def _blank_line_comment(source: str, i: int, out: list[str]) -> int:
@@ -240,6 +240,7 @@ def _advance_non_comment_literal(source: str, i: int, out: list[str]) -> int | N
     return None
 
 
+@per_run
 def strip_comments(source: str) -> str:
     """Blank Rust `//`/`//!`/`///` and nestable `/* ... */` comments while
     preserving string literals and newlines verbatim."""
@@ -248,19 +249,24 @@ def strip_comments(source: str) -> str:
     i = 0
     n = len(source)
     while i < n:
-        pair = source[i : i + 2]
+        match = _LITERAL_START_RE.search(source, i)
+        if match is None:
+            out.append(source[i:])
+            break
+        start = match.start()
+        out.append(source[i:start])
+        pair = source[start : start + 2]
         if pair == "//":
-            i = _blank_line_comment(source, i, out)
+            i = _blank_line_comment(source, start, out)
             continue
         if pair == "/*":
-            i = _blank_block_comment(source, i, out)
+            i = _blank_block_comment(source, start, out)
             continue
-        next_i = _advance_non_comment_literal(source, i, out)
-        if next_i is not None:
-            i = next_i
-            continue
-        out.append(source[i])
-        i += 1
+        next_i = _advance_non_comment_literal(source, start, out)
+        if next_i is None:
+            out.append(source[start])
+            next_i = start + 1
+        i = next_i
     return "".join(out)
 
 
@@ -311,6 +317,7 @@ def _item_body_brace(code: str, start: int) -> int | None:
     return None
 
 
+@per_run
 def cfg_test_ranges(source: str) -> tuple[CharRange, ...]:
     """Return character offset ranges of `#[cfg(test)]` item blocks in Rust
     source, so rules can exempt inline unit-test modules cleanly."""
@@ -360,6 +367,11 @@ def _normalize_whitespace(text: str) -> str:
     return " ".join(text.split())
 
 
+@lru_cache
+def _bracket_pattern(open_ch: str, close_ch: str) -> re.Pattern[str]:
+    return re.compile("|".join((re.escape(open_ch), re.escape(close_ch))))
+
+
 def _match_bracket(code: str, open_index: int, open_ch: str, close_ch: str) -> int | None:
     """`code[open_index] == open_ch`; return the index of the `close_ch`
     that closes it. Depth is tracked only for `open_ch`/`close_ch`
@@ -370,17 +382,13 @@ def _match_bracket(code: str, open_index: int, open_ch: str, close_ch: str) -> i
     attribute)."""
 
     depth = 0
-    i = open_index
-    n = len(code)
-    while i < n:
-        c = code[i]
-        if c == open_ch:
+    for match in _bracket_pattern(open_ch, close_ch).finditer(code, open_index):
+        if match.group() == open_ch:
             depth += 1
-        elif c == close_ch:
+        else:
             depth -= 1
             if depth == 0:
-                return i
-        i += 1
+                return match.start()
     return None
 
 
@@ -416,8 +424,12 @@ def find_attribute_and_macro_spans(code: str) -> list[AttrSpan]:
     multi-line attribute or macro call is seen whole."""
 
     spans: list[AttrSpan] = []
-    spans.extend(_iter_bracket_spans(code, _ATTR_START_RE, "[", "]"))
-    spans.extend(_iter_bracket_spans(code, _CFG_MACRO_START_RE, "(", ")"))
-    spans.extend(_iter_bracket_spans(code, _CFG_SELECT_START_RE, "{", "}"))
+    # Each pattern needs its literal; testing for it first is far cheaper.
+    if "#" in code:
+        spans.extend(_iter_bracket_spans(code, _ATTR_START_RE, "[", "]"))
+    if "cfg!" in code:
+        spans.extend(_iter_bracket_spans(code, _CFG_MACRO_START_RE, "(", ")"))
+    if "cfg_select!" in code:
+        spans.extend(_iter_bracket_spans(code, _CFG_SELECT_START_RE, "{", "}"))
     spans.sort(key=lambda s: s.line)
     return spans

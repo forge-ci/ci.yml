@@ -912,7 +912,6 @@ ci_lint/rust_lexer.py <module>._advance_non_comment_literal TAG 5794dffed40e01a6
 ci_lint/rust_lexer.py <module>._char_literal_len TAG 1e0218b48b567f68
 ci_lint/rust_lexer.py <module>._raw_string_prefix_len TAG 7799550737925a18
 ci_lint/rust_lexer.py <module>._raw_string_prefix_len TAG d0774054a6769035
-ci_lint/rust_lexer.py <module>.strip_comments_and_strings TAG 5794dffed40e01a6
 ci_lint/schema.py <module> RECORD 248bd49e032334d5
 ci_lint/schema.py <module>.CachePromote FIELD 7102fe1a5cb06385
 ci_lint/schema.py <module>.EnvConfig FIELD 7102fe1a5cb06385

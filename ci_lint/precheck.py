@@ -112,6 +112,7 @@ from ci_lint.rules.wheel_soldr_only import check_pkg_010
 from ci_lint.rules.workflow_concurrency import check_wf_conc_001
 from ci_lint.rules.workflow_gates import check_gen_043
 from ci_lint.rules.workflows import check_group2
+from ci_lint.run_cache import run_scope
 from ci_lint.schema import CiToml, load_ci_toml, profile_excludes_rule
 from ci_lint.workflow_scan import discover_composite_actions, discover_workflow_files
 from ci_lint.yaml_io import yaml_tooling_available
@@ -345,7 +346,7 @@ def run_precheck(
     repo_root: Path, *, title: str = "", local: bool = False, live: bool = False, workflow_only: bool = False
 ) -> PrecheckResult:
     start = time.monotonic()
-    with share_inventory(repo_root):
+    with share_inventory(repo_root), run_scope():
         contract = repo_root / "ci.toml"
         if workflow_only and repo_root.is_dir() and not contract.exists() and not contract.is_symlink():
             findings = _workflow_findings(repo_root)

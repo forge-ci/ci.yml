@@ -34,6 +34,8 @@ from enum import Enum
 from functools import lru_cache
 from typing import Protocol, cast, runtime_checkable
 
+from ci_lint.run_cache import per_run
+
 _CI_PLAN_RE = re.compile(r"#\s*ci-plan:\s*(?P<script>[^\s#:]+)::(?P<cls>[A-Za-z_][A-Za-z0-9_]*)")
 _KEY_PREFIX_RE = re.compile(r"^\s*(?P<k>[A-Za-z0-9_-]+)\s*:")
 _NUMBER_RE = re.compile(r"0[xX][0-9a-fA-F]+|[0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?")
@@ -928,6 +930,7 @@ def composite_steps(text: str) -> tuple[StepAst, ...]:
     return ()
 
 
+@per_run
 def parse_workflow_ast(path: str, text: str) -> WorkflowParseResult:
     """Compose a workflow YAML file into a line-preserving `WorkflowAst`."""
 

@@ -57,6 +57,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.remote_only import WAIT_CHECK_NAMES
 from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.test_invocations import allowed, raw_lines_of, with_yaml_comment
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.workflow_scan import (
     as_dict,
     as_list,
@@ -253,7 +254,7 @@ def _receiver(call: ast.Call) -> str:
 
 
 def _strings(node: ast.AST) -> list[str]:
-    return [n.value for n in ast.walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+    return [n.value for n in walk(node) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
 
 
 def _bounded(strings: list[str]) -> bool:
@@ -307,7 +308,7 @@ class PyModule:
         self.lines = source.splitlines()
         self.mentions_api = "api.github.com" in source
         self.fns: list[_Fn] = [
-            _Fn(n.name, n) for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
+            _Fn(n.name, n) for n in walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))
         ]
         self.fn_names: frozenset[str] = frozenset(f.name for f in self.fns)
         self.wrappers = self._fixpoint(self._direct_wrapper, self._passes_to_wrapper)
@@ -329,7 +330,7 @@ class PyModule:
 
     @staticmethod
     def _direct_wrapper(fn: ast.AST) -> bool:
-        for call in (n for n in ast.walk(fn) if isinstance(n, ast.Call) and n.args):
+        for call in (n for n in walk(fn) if isinstance(n, ast.Call) and n.args):
             first = call.args[0]
             if (
                 isinstance(first, (ast.List, ast.Tuple))
@@ -344,16 +345,16 @@ class PyModule:
     def _passes_to_wrapper(fn: ast.AST, wrappers: set[str]) -> bool:
         return any(
             isinstance(n, ast.Call) and _call_name(n) in wrappers and n.args and isinstance(n.args[0], ast.Starred)
-            for n in ast.walk(fn)
+            for n in walk(fn)
         )
 
     @staticmethod
     def _direct_sleeper(fn: ast.AST) -> bool:
-        return any(isinstance(n, ast.Call) and _call_name(n) in _SLEEP_NAMES for n in ast.walk(fn))
+        return any(isinstance(n, ast.Call) and _call_name(n) in _SLEEP_NAMES for n in walk(fn))
 
     @staticmethod
     def _calls_sleeper(fn: ast.AST, sleepers: set[str]) -> bool:
-        return any(isinstance(n, ast.Call) and _call_name(n) in sleepers for n in ast.walk(fn))
+        return any(isinstance(n, ast.Call) and _call_name(n) in sleepers for n in walk(fn))
 
     def read_at(self, call: ast.Call, scope_strings: list[str]) -> PyRead | None:
         """Classify one call as a GitHub read, or None."""
@@ -396,7 +397,7 @@ class PyModule:
 
     def reads_in(self, node: ast.AST, scope_strings: list[str]) -> list[PyRead]:
         out: list[PyRead] = []
-        for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
+        for call in (n for n in walk(node) if isinstance(n, ast.Call)):
             read = self.read_at(call, scope_strings)
             if read is not None:
                 out.append(read)
@@ -411,7 +412,7 @@ class PyModule:
         """Reads in `node` plus, through same-module calls, in its callees."""
 
         out = self.reads_in(node, scope_strings)
-        for call in (n for n in ast.walk(node) if isinstance(n, ast.Call)):
+        for call in (n for n in walk(node) if isinstance(n, ast.Call)):
             name = _call_name(call)
             if name not in self.fn_names or name in seen or name in self.wrappers:
                 continue
@@ -431,7 +432,7 @@ class PyModule:
 
 
 def _enclosing_strings(tree: ast.AST, loop: ast.stmt) -> list[str]:
-    for fn in (n for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
+    for fn in (n for n in walk(tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))):
         if fn.lineno <= loop.lineno <= (fn.end_lineno or fn.lineno):
             return _strings(fn)
     return []
@@ -459,7 +460,7 @@ def _watch_findings(mod: PyModule, tree: ast.AST, rel: str, line_allowed, report
 def _sleeping_loop_reads(mod: PyModule, tree: ast.AST, loop, line_allowed, reported: set[int]) -> list:
     """GitHub reads a sleeping loop reaches that are not already reported or excused."""
     body = ast.Module(body=list(loop.body), type_ignores=[])
-    if not any(isinstance(n, ast.Call) and _call_name(n) in (_SLEEP_NAMES | mod.sleepers) for n in ast.walk(body)):
+    if not any(isinstance(n, ast.Call) and _call_name(n) in (_SLEEP_NAMES | mod.sleepers) for n in walk(body)):
         return []
     if line_allowed(loop.lineno):
         return []
@@ -492,7 +493,7 @@ def _loop_finding(loop, rel: str, unbounded: list, ambiguous: list) -> Finding:
 def check_python(path: Path, rel: str, *, gate_012_scope: bool) -> list[Finding]:
     try:
         source = path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(path))
+        tree = parse_module(source, filename=str(path))
     except (SyntaxError, UnicodeDecodeError, OSError, ValueError):
         return []
     mod = PyModule(tree, source)
@@ -503,7 +504,7 @@ def check_python(path: Path, rel: str, *, gate_012_scope: bool) -> list[Finding]
     reported: set[int] = set()
     findings = _watch_findings(mod, tree, rel, line_allowed, reported)
     loops = sorted(
-        (n for n in ast.walk(tree) if isinstance(n, (ast.While, ast.For, ast.AsyncFor))),
+        (n for n in walk(tree) if isinstance(n, (ast.While, ast.For, ast.AsyncFor))),
         key=lambda n: n.lineno,
     )
     for loop in loops:

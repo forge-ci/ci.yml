@@ -35,6 +35,7 @@ from ci_lint.rules.command_scan import (
     python_source,
 )
 from ci_lint.rules.test_invocations import split_commands
+from ci_lint.run_cache import per_run, walk
 from ci_lint.rust_lexer import CharRange, cfg_test_ranges, strip_comments
 
 SUBCOMMANDS: frozenset[str] = frozenset({"clippy", "dylint", "fmt"})
@@ -237,7 +238,7 @@ def helper_commands(path: str, text: str) -> list[Command]:
     tree = parse_python(text)
     lines = text.splitlines()
     out: list[Command] = []
-    for node in ast.walk(tree) if tree is not None else ():
+    for node in walk(tree) if tree is not None else ():
         if not isinstance(node, ast.Call) or not node.args or not isinstance(node.args[0], (ast.List, ast.Tuple)):
             continue
         argv = node.args[0]
@@ -271,6 +272,11 @@ def _is_own_source(rel: str) -> bool:
 def extra_commands(repo_root: Path) -> list[Command]:
     """Every command only GEN-039 reads, over the whole repository."""
 
+    return list(_extra_commands(repo_root))
+
+
+@per_run
+def _extra_commands(repo_root: Path) -> tuple[Command, ...]:
     out: list[Command] = []
     for rel in list_repo_files(repo_root):
         path = repo_root / rel
@@ -279,7 +285,7 @@ def extra_commands(repo_root: Path) -> list[Command]:
         text = read_source_text(path)
         if text is not None:
             out.extend(_own_commands(rel, text))
-    return out
+    return tuple(out)
 
 
 def text_commands(rel: str, text: str) -> list[Command]:

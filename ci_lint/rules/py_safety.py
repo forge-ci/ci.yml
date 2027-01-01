@@ -36,6 +36,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.new_since_base import Base, Hit, mark_new
 from ci_lint.rules.test_invocations import allowed
+from ci_lint.run_cache import parse_module, walk
 
 RULE_TIMEOUT = "PY-004"
 RULE_REGEX_SLICE = "PY-005"
@@ -105,7 +106,7 @@ def _is_test_path(rel: str) -> bool:
 
 def _imported_subprocess_run_names(tree: ast.AST) -> frozenset[str]:
     names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module == "subprocess":
             for alias in node.names:
                 if alias.name == "run":
@@ -137,14 +138,14 @@ def scan_subprocess_timeout_sites(path: str, source: str) -> tuple[SubprocessTim
     if _PY004_PREFILTER_RE.search(source) is None:
         return ()
     try:
-        tree = ast.parse(source)
+        tree = parse_module(source)
     except SyntaxError:
         return ()
     bare_names = _imported_subprocess_run_names(tree)
     lines = source.splitlines()
     is_test = _is_test_path(path)
     sites: list[SubprocessTimeoutSite] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
         call_name = _is_subprocess_run_call(node, bare_names)
@@ -233,7 +234,7 @@ class _ReImports:
 def _collect_re_imports(tree: ast.AST) -> _ReImports:
     aliases: set[str] = {"re"}
     direct: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.Import):
             for alias in node.names:
                 if alias.name == "re":
@@ -284,7 +285,7 @@ def scan_regex_slice_sites(path: str, source: str) -> tuple[RegexSliceSite, ...]
     if _PY005_PREFILTER_RE.search(source) is None:
         return ()
     try:
-        tree = ast.parse(source)
+        tree = parse_module(source)
     except SyntaxError:
         return ()
     re_imports = _collect_re_imports(tree)

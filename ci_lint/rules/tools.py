@@ -42,6 +42,7 @@ from ci_lint.python_toolchain import (
     soldr_lint_extra_commands,
 )
 from ci_lint.repo_files import list_repo_files
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.schema import CiToml
 from ci_lint.soldr_lint_steps import (
     BASEDPYRIGHT,
@@ -324,11 +325,11 @@ def _discover_python_command_files(repo_root: Path) -> list[Path]:
 def _extract_ast_commands(path: Path) -> list[AstCommand]:  # noqa: C901
     try:
         source = path.read_text(encoding="utf-8")
-        tree = ast.parse(source, filename=str(path))
+        tree = parse_module(source, filename=str(path))
     except (SyntaxError, UnicodeDecodeError, OSError):
         return []
     out: list[AstCommand] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
@@ -904,7 +905,7 @@ def _scan_commands_for_gen_004(  # noqa: C901
                 continue
             try:
                 source = script_path.read_text(encoding="utf-8")
-                ast.parse(source, filename=str(script_path))
+                parse_module(source, filename=str(script_path))
             except (SyntaxError, UnicodeDecodeError, OSError):
                 unresolved.append(f"{candidate} (referenced by {loc}, but fails to parse)")
                 continue

@@ -59,6 +59,7 @@ from ci_lint.gha_ast import (
     walk_expr,
     walk_workflow,
 )
+from ci_lint.run_cache import parse_module
 from ci_lint.workflow_scan import as_dict, get_on_section, jobs_of
 from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 
@@ -554,7 +555,7 @@ def parse_python_plan_schema(repo_root: Path, script_path: str, dataclass_name: 
     if resolved.suffix != ".py":
         return SchemaParseOutcome(None, None)
     try:
-        tree = ast.parse(resolved.read_text(encoding="utf-8"), filename=script_path)
+        tree = parse_module(resolved.read_text(encoding="utf-8"), filename=script_path)
     except (OSError, SyntaxError) as exc:
         return SchemaParseOutcome(None, f"`# ci-plan:` failed to parse '{script_path}': {exc}")
 

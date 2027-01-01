@@ -5,6 +5,7 @@ import json
 import re
 from dataclasses import dataclass
 
+from ci_lint.run_cache import walk
 from ci_lint.workflow_replay_identity import JobIdentity
 from ci_lint.workflow_replay_inputs import BoundInput
 from ci_lint.workflow_replay_outputs import ReplayOutput, dependency_output
@@ -84,7 +85,7 @@ def _parse(expression: str) -> ParsedGuard:
     if end != len(expression):
         raise ValueError("unsupported condition syntax")
     parsed = ast.parse(" ".join(parts), mode="eval")
-    if sum(1 for _ in ast.walk(parsed)) > 256:
+    if sum(1 for _ in walk(parsed)) > 256:
         raise ValueError("condition exceeds bounded syntax limit")
     return ParsedGuard(parsed, tuple(references))
 

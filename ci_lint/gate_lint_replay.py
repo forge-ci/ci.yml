@@ -44,6 +44,7 @@ from ci_lint.gate_lint_host import (
 from ci_lint.lane_cache import LaneConfig
 from ci_lint.repo_files import read_source_text
 from ci_lint.rules.test_invocations import split_commands
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.workflow_scan import as_dict, jobs_of, steps_of
 from ci_lint.yaml_io import LoadStatus, YamlValue, load_yaml_file
 
@@ -405,13 +406,13 @@ def _node_target(node: ast.AST, consts: _Consts) -> Target | None:
 
 def _python_scan(text: str) -> _PyScan:
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except SyntaxError:
         return _PyScan(frozenset(), frozenset())
     consts = _module_consts(tree)
     targets: set[Target] = set()
     imports: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             imports.add(node.module)
         elif isinstance(node, ast.Import):

@@ -19,6 +19,7 @@ from ci_lint.finding import Finding, Status
 from ci_lint.proc import run_captured
 from ci_lint.repo_files import read_source_text
 from ci_lint.rules.new_since_base import Base, BaseUnreadable, _base_commit
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.rust_lexer import strip_comments_and_strings
 
 RULE = "GEN-045"
@@ -45,10 +46,10 @@ def _finding(path: str, line: int, name: str, count: int) -> Finding:
 
 def _python(text: str, path: str) -> Iterator[Finding]:
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except (SyntaxError, ValueError, RecursionError):
         return
-    for parent in ast.walk(tree):
+    for parent in walk(tree):
         for node in ast.iter_child_nodes(parent):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                 continue

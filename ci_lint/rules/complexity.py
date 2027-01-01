@@ -225,6 +225,8 @@ def scan_rust_source(text: str, rel: str) -> RatchetScan:
 
     findings: list[Finding] = []
     expects = 0
+    if "allow" not in text and "expect" not in text:
+        return RatchetScan(findings=(), excused=0)
     for span in find_attribute_and_macro_spans(strip_comments_and_strings(text)):
         if _EXPECT_ATTR.search(span.text):
             expects += 1
@@ -353,6 +355,8 @@ def scan_python_source(text: str, rel: str) -> RatchetScan:
 
     findings: list[Finding] = []
     noqas = 0
+    if "noqa" not in text.lower():
+        return RatchetScan(findings=(), excused=0)
     for comment in _comments(text):
         if _waives_c901_file_wide(comment.text):
             findings.append(

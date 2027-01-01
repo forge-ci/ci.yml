@@ -40,6 +40,7 @@ from pathlib import Path
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.test_invocations import allowed, split_commands
+from ci_lint.run_cache import parse_module, walk
 
 RULE = "ACT-002"
 ACT_COMMANDS: frozenset[str] = frozenset({"act", "act2", "act.exe", "act2.exe"})
@@ -139,11 +140,11 @@ def _python_findings(text: str, path: str) -> list[Finding]:
     if _ACT_LITERAL_HINT_RE.search(text) is None:
         return out
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except SyntaxError:
         return out
     lines = text.splitlines()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not (isinstance(node, (ast.List, ast.Tuple)) and node.elts):
             continue
         first = node.elts[0]

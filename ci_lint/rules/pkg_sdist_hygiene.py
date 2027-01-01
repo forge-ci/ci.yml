@@ -41,6 +41,7 @@ from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.rust_async_guards import _member_dirs, _table
 from ci_lint.rules.test_invocations import allowed, iter_run_lines, source_line, split_commands
 from ci_lint.rules.tools import SUBPROCESS_METHODS
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.toml_cursor import TomlValue
 
 RULE = "PKG-011"
@@ -195,14 +196,14 @@ def _script_no_binary_hits(script: Path, pkg_norm: str) -> list[_NoBinaryHit]:
     if "--no-binary" not in text:
         return []
     try:
-        tree = ast.parse(text, filename=str(script))
+        tree = parse_module(text, filename=str(script))
     except SyntaxError:
         return []
     consts = _module_string_consts(tree)
     hits: list[_NoBinaryHit] = []
     seen_lines: set[int] = set()
 
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
             _scan_seq_node(node, consts, pkg_norm, script, hits, seen_lines)
         elif isinstance(node, ast.Call):

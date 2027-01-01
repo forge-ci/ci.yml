@@ -33,6 +33,8 @@ import ast
 import re
 from dataclasses import dataclass
 
+from ci_lint.run_cache import parse_module, walk
+
 RULE = "PY-003"
 # Capture-then-wait entry points. Popen and asyncio subprocesses are left alone:
 # their pipes are meant to be iterated while the child runs.
@@ -83,12 +85,12 @@ def _is_pipe(value: ast.expr) -> bool:
 
 def scan_source(path: str, source: str) -> list[CaptureViolation]:  # noqa: C901
     try:
-        tree = ast.parse(source)
+        tree = parse_module(source)
     except SyntaxError:
         return []
     lines = source.splitlines()
     out: list[CaptureViolation] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
         name = _func_name(node)

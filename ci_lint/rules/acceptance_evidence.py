@@ -63,6 +63,7 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files
+from ci_lint.run_cache import parse_module, walk
 
 RULE = "REL-008"
 POLICY = "docs/policy-general.md#a-release-acceptance-probe-is-total-rel-008"
@@ -222,7 +223,7 @@ def _clause_a_offenses(tree: ast.AST, source: str, lines: list[str]) -> list[_Of
         return []
     writes_row = _writes_row(source)
     offenses: list[_Offense] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         what: str | None = None
         if isinstance(node, ast.Call) and _bare_pytest_skip(node):
             what = _SKIP_CONSTRUCTS[0]
@@ -243,7 +244,7 @@ def _clause_a_offenses(tree: ast.AST, source: str, lines: list[str]) -> list[_Of
 
 def _skipif_reason_offense(tree: ast.AST, source: str, lines: list[str]) -> _Offense | None:
     """One `pytest.mark.skipif(...)` whose `reason=` names a workflow input."""
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call):
             continue
         func = node.func
@@ -327,7 +328,7 @@ def _scan_file(rel: str, source: str) -> list[Finding]:
     lines = source.splitlines()
     findings: list[Finding] = []
     try:
-        tree = ast.parse(source, filename=rel)
+        tree = parse_module(source, filename=rel)
     except (SyntaxError, ValueError):
         tree = None
     if tree is not None:
