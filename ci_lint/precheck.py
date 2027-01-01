@@ -225,6 +225,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "WF-002",
     "WF-003",
     "WF-004",
+    "WF-005",
     "WF-CONC-001",
     "CT-004",
     "TOOL-001",
@@ -302,7 +303,7 @@ def yaml_unavailable_findings(repo_root: Path, *, tooling_available: bool | None
 
 GROUP_LABELS: dict[int, str] = {
     1: "contract (CT-001..006, TAG-001, TAG-002)",
-    2: "workflows (GEN-001/002/008/012, TAG-003, SEC-003/004, RUN-001/002, WF-001..003, CT-004)",
+    2: "workflows (GEN-001/002/008/012, TAG-003, SEC-003/004, RUN-001/002, WF-001..005, CT-004)",
     3: "shell budget (GEN-005)",
     4: "tools (TOOL-001/002/003, CACHE-009, RUST-002, GEN-004)",
     5: "secrets (SEC-001/002)",
