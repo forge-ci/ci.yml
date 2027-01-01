@@ -727,7 +727,13 @@ def _runs_on_is_linux(runs_on: YamlValue) -> bool | None:
 
 def check_rust_002(repo_root: Path) -> list[Finding]:  # noqa: C901
     findings: list[Finding] = []
+    # Imported here: main_lint reaches this module again through product_builds.
+    from ci_lint.rules.main_lint import is_nightly_full_lint
+
     dylint_jobs: list[WorkflowJob] = []
+    # GATE-023's nightly all-target lint is not a second copy of the per-change one.
+    counted: list[WorkflowJob] = []
+    documents = {wf.path: as_dict(wf.document) for wf in load_workflows(repo_root) if wf.status == LoadStatus.OK}
 
     for wj in _iter_workflow_jobs(repo_root):
         path = wj.path
@@ -740,6 +746,9 @@ def check_rust_002(repo_root: Path) -> list[Finding]:  # noqa: C901
             findings.extend(_rust_002_findings_for_command(tokens, path, f"jobs.{job_id}"))
         if _job_has_dylint_setup(job) or any(_is_dylint_related(c) for c in commands):
             dylint_jobs.append(WorkflowJob(path, job_id, job))
+            only_soldr_lint = all(_is_soldr_lint_invocation(c) for c in commands if _is_dylint_related(c))
+            if not (only_soldr_lint and is_nightly_full_lint(documents[path], job_id)):
+                counted.append(WorkflowJob(path, job_id, job))
 
     # Also scan every root/ci/*.py file directly (not only scripts reached
     # via a job's run: line) -- matches check_tool_rules_python's blanket
@@ -759,9 +768,9 @@ def check_rust_002(repo_root: Path) -> list[Finding]:  # noqa: C901
             for f in _rust_002_findings_for_command(remaining, rel, f"line {lineno}"):
                 findings.append(Finding(rule=f.rule, path=f.path, line=lineno, message=f.message, fix=f.fix))
 
-    if len(dylint_jobs) > 1:
-        names = ", ".join(f"{dj.path}:{dj.job_id}" for dj in dylint_jobs)
-        for dj in dylint_jobs:
+    if len(counted) > 1:
+        names = ", ".join(f"{dj.path}:{dj.job_id}" for dj in counted)
+        for dj in counted:
             path, job_id = dj.path, dj.job_id
             findings.append(
                 Finding(
