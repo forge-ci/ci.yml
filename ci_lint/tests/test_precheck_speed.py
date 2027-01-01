@@ -12,7 +12,9 @@ import subprocess
 import tempfile
 import unittest
 from collections import Counter
+from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 from unittest import mock
 
 from ci_lint import run_cache
@@ -63,56 +65,62 @@ def _write_repo(root: Path) -> None:
     init_git_repo(root)
 
 
+@dataclass
+class _Counts:
+    python: Counter[str] = field(default_factory=Counter)
+    yaml: Counter[str] = field(default_factory=Counter)
+    git: list[str] = field(default_factory=list)
+
+
+def _counting(counts: _Counts) -> list[Any]:
+    """Patches that count parses of the fixture's files and git processes."""
+
+    real_parse, real_popen = ast.parse, subprocess.Popen.__init__
+
+    def parse(source: Any, *args: Any, **kwargs: Any) -> Any:
+        if isinstance(source, str) and kwargs.get("mode", "exec") == "exec" and "def main_" in source:
+            counts.python[source] += 1
+        return real_parse(source, *args, **kwargs)
+
+    def popen(process: Any, argv: Any, *args: Any, **kwargs: Any) -> None:
+        if Path(str(argv[0])).name == "git":
+            counts.git.append(" ".join(map(str, argv[1:])))
+        real_popen(process, argv, *args, **kwargs)
+
+    patches: list[Any] = [
+        mock.patch.object(ast, "parse", parse),
+        mock.patch.object(subprocess.Popen, "__init__", popen),
+    ]
+    try:
+        import yaml  # pyright: ignore[reportMissingModuleSource]
+    except ImportError:
+        return patches  # the yq backend: nothing in-process to count
+    real_load = yaml.load
+
+    def load(text: Any, *args: Any, **kwargs: Any) -> Any:
+        if "ci/step_" in str(text):
+            counts.yaml[str(text)] += 1
+        return real_load(text, *args, **kwargs)
+
+    return [*patches, mock.patch.object(yaml, "load", load)]
+
+
 @requires_yaml_tooling
 class PrecheckDoesEachThingOnceTests(unittest.TestCase):
     def test_parses_and_git_processes_are_bounded(self) -> None:
-        parsed_yaml: Counter[str] = Counter()
-        parsed_python: Counter[str] = Counter()
-        git: list[str] = []
-        real_parse, real_popen = ast.parse, subprocess.Popen.__init__
-
-        def count_python(source, *args, **kwargs):  # type: ignore[no-untyped-def]
-            if isinstance(source, str) and kwargs.get("mode", "exec") == "exec" and "def main_" in source:
-                parsed_python[source] += 1
-            return real_parse(source, *args, **kwargs)
-
-        def count_process(popen, argv, *args, **kwargs):  # type: ignore[no-untyped-def]
-            if Path(str(argv[0])).name == "git":
-                git.append(" ".join(map(str, argv[1:])))
-            real_popen(popen, argv, *args, **kwargs)
-
+        counts = _Counts()
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _write_repo(root)
-            patches = [
-                mock.patch.object(ast, "parse", count_python),
-                mock.patch.object(subprocess.Popen, "__init__", count_process),
-            ]
-            try:
-                import yaml  # pyright: ignore[reportMissingModuleSource]
-            except ImportError:
-                pass  # the yq backend: nothing in-process to count
-            else:
-                real_load = yaml.load
-
-                def count_yaml(text, *args, **kwargs):  # type: ignore[no-untyped-def]
-                    if "ci/step_" in str(text):
-                        parsed_yaml[str(text)] += 1
-                    return real_load(text, *args, **kwargs)
-
-                patches.append(mock.patch.object(yaml, "load", count_yaml))
-            for patch in patches:
+            for patch in _counting(counts):
                 patch.start()
-            try:
-                run_precheck(root, local=True)
-            finally:
-                mock.patch.stopall()
+                self.addCleanup(patch.stop)
+            run_precheck(root, local=True)
 
-        self.assertEqual(len(parsed_python), _COPIES, "the scripts were not scanned")
-        self.assertEqual(max(parsed_python.values()), 1, "a Python file was parsed more than once")
-        if parsed_yaml:
-            self.assertEqual(max(parsed_yaml.values()), 1, "a workflow was parsed more than once")
-        self.assertLessEqual(len(git), MAX_GIT_PROCESSES, "\n".join(git))
+        self.assertEqual(len(counts.python), _COPIES, "the scripts were not scanned")
+        self.assertEqual(max(counts.python.values()), 1, "a Python file was parsed more than once")
+        self.assertEqual(max(counts.yaml.values(), default=1), 1, "a workflow was parsed more than once")
+        self.assertLessEqual(len(counts.git), MAX_GIT_PROCESSES, "\n".join(counts.git))
 
     def test_nothing_is_kept_after_the_pass(self) -> None:
         with run_cache.run_scope():

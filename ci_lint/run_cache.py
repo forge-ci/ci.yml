@@ -16,6 +16,7 @@ import gc
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import dataclass, field
 from functools import wraps
 from pathlib import Path
 from typing import ParamSpec, TypeVar, cast
@@ -23,7 +24,29 @@ from typing import ParamSpec, TypeVar, cast
 P = ParamSpec("P")
 R = TypeVar("R")
 
-_store: ContextVar[dict[tuple[object, ...], object] | None] = ContextVar("precheck_run_cache", default=None)
+
+@dataclass(frozen=True)
+class _Key:
+    """A question: which function, about what."""
+
+    function: Callable[..., object]
+    subject: tuple[str | Path | int, ...]
+
+
+@dataclass(frozen=True)
+class _Entry:
+    """An answer. `held` keeps alive the objects the key names by identity."""
+
+    held: tuple[object, ...]
+    value: object
+
+
+@dataclass
+class _Store:
+    entries: dict[_Key, _Entry] = field(default_factory=dict)
+
+
+_store: ContextVar[_Store | None] = ContextVar("precheck_run_cache", default=None)
 
 
 @contextmanager
@@ -34,7 +57,7 @@ def run_scope() -> Iterator[None]:
     live objects that it would otherwise rescan again and again (a quarter of
     the run on a large repository), and the pass is short."""
 
-    token = _store.set({})
+    token = _store.set(_Store())
     collecting = gc.isenabled()
     gc.disable()
     try:
@@ -47,19 +70,18 @@ def run_scope() -> Iterator[None]:
 
 def per_run(function: Callable[P, R]) -> Callable[P, R]:
     """Memoize `function` inside `run_scope`. Strings and paths are compared by
-    value; anything else by identity (the entry keeps it alive)."""
+    value; anything else by identity. Keyword calls are not memoized."""
 
     @wraps(function)
     def cached(*args: P.args, **kwargs: P.kwargs) -> R:
         store = _store.get()
         if store is None or kwargs:
             return function(*args, **kwargs)
-        key = (function, *(arg if isinstance(arg, (str, Path)) else id(arg) for arg in args))
-        entry = cast("tuple[object, R] | None", store.get(key))
+        key = _Key(function, tuple(arg if isinstance(arg, (str, Path)) else id(arg) for arg in args))
+        entry = store.entries.get(key)
         if entry is None:
-            entry = (args, function(*args))
-            store[key] = entry
-        return entry[1]
+            entry = store.entries[key] = _Entry(args, function(*args, **kwargs))
+        return cast("R", entry.value)
 
     return cached
 
@@ -71,12 +93,11 @@ def parse_module(source: str, filename: str = "<unknown>") -> ast.Module:
     store = _store.get()
     if store is None:
         return ast.parse(source, filename=filename)
-    key = (parse_module, source)
-    tree = cast("ast.Module | None", store.get(key))
-    if tree is None:
-        tree = ast.parse(source, filename=filename)
-        store[key] = tree
-    return tree
+    key = _Key(parse_module, (source,))
+    entry = store.entries.get(key)
+    if entry is None:
+        entry = store.entries[key] = _Entry((), ast.parse(source, filename=filename))
+    return cast("ast.Module", entry.value)
 
 
 def walk(node: ast.AST) -> Iterator[ast.AST]:
@@ -85,9 +106,8 @@ def walk(node: ast.AST) -> Iterator[ast.AST]:
     store = _store.get()
     if store is None:
         return ast.walk(node)
-    key = (walk, id(node))
-    entry = cast("tuple[ast.AST, tuple[ast.AST, ...]] | None", store.get(key))
+    key = _Key(walk, (id(node),))
+    entry = store.entries.get(key)
     if entry is None:
-        entry = (node, tuple(ast.walk(node)))
-        store[key] = entry
-    return iter(entry[1])
+        entry = store.entries[key] = _Entry((node,), tuple(ast.walk(node)))
+    return iter(cast("tuple[ast.AST, ...]", entry.value))
