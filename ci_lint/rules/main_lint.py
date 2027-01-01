@@ -17,6 +17,11 @@ no `pull_request` payload, and `ci-lint local-gate verify` never answers `true`
 to a `skip_*` output there (GATE-008: `not-pull-request`). Rust needs `soldr lint` or
 `soldr lint rust`; Python needs `soldr lint` or `soldr lint python`, because the
 `rust` suite skips the built-in ruff step.
+
+A push may narrow to `--host-only` when a scheduled workflow of the same
+repository provably runs the Rust suite with no narrowing at all: speed on the
+push, every target and workspace member nightly. There the command must also
+name no package, target kind or manifest.
 """
 
 from __future__ import annotations
@@ -61,7 +66,10 @@ _ENV = r"(?:env(?:\s+-u\s+\w+)+\s+)?(?:[A-Za-z_]\w*=(?:\"[^\"]*\"|'[^']*'|\S*)\s
 _LINT_RE = re.compile(rf"^{_ENV}soldr\s+lint(?P<args>(?:\s.*)?)$")
 _SETUP_RE = re.compile(r"^(?:set\s+-[\w ]+|export\s+\w+=\S*)$")
 _SHELL_LOGIC = ("||", "&&", ";", "|", "&")
-_NARROWING = ("--only", "--host-only", "--target", "--help")
+_HOST_ONLY = "--host-only"
+_NARROWING = ("--only", _HOST_ONLY, "--target", "--help")
+# Flags that leave workspace members or target kinds unlinted.
+_PARTIAL = ("-p", "--package", "--exclude", "--manifest-path", "--lib", "--bins", "--bin", "--test", "--example")
 _SKIP = "--skip"
 # `--skip` of a repository's own check narrows no lint; of one of these it does.
 _BUILTIN_STEPS = frozenset({"fmt", "clippy", "dylint", "python", "shell", "rust", "ci", "ci-lint"})
@@ -83,8 +91,8 @@ _PROSE = re.compile(r"\.md$|^(?:\*\*/)?(?:LICENSE|NOTICE)[^/]*$")
 _VERIFY_RE = re.compile(r"\bci[-_]lint\s+local-gate\s+verify\b")
 
 
-def _suites(run: str) -> frozenset[_Suite]:
-    """The suites a `run:` block lints whenever its step runs."""
+def _suites(run: str, forbidden: tuple[str, ...]) -> frozenset[_Suite]:
+    """The suites a `run:` block lints whenever its step runs, using no `forbidden` flag."""
 
     text = re.sub(r"\\\s*\n\s*", " ", run)
     lines = [line.strip() for line in text.splitlines()]
@@ -97,7 +105,7 @@ def _suites(run: str) -> frozenset[_Suite]:
         return frozenset()
     words = args.split()
     flags = [word.split("=", 1) for word in words]
-    if any(flag[0] in _NARROWING for flag in flags):
+    if any(flag[0] in forbidden for flag in flags):
         return frozenset()
     skipped = [
         flag[1] if len(flag) > 1 else next(iter(words[index + 1 :]), "")
@@ -133,7 +141,7 @@ def _verify_output(doc: dict[str, JsonValue], job_id: str, name: str) -> bool:
     return written.startswith("skip_") and bool(_VERIFY_RE.search(run)) and not can_write_true
 
 
-def _runs_on_push(doc: dict[str, JsonValue], condition: JsonValue) -> bool:
+def _runs_on(doc: dict[str, JsonValue], condition: JsonValue, event: str) -> bool:  # pyrighter: edge
     if condition is None:
         return True
 
@@ -146,7 +154,7 @@ def _runs_on_push(doc: dict[str, JsonValue], condition: JsonValue) -> bool:
     text = _NO_PULL_REQUEST.sub("true", _NOT_ACTION.sub("true", text))
     text = _DEFAULT_REF_NE.sub("false", _DEFAULT_REF_EQ.sub("true", _NEEDS_SUCCESS.sub("true", text)))
     parsed = gha.parse_expression(text)
-    return parsed.node is not None and condition_reach(parsed.node, "push") is Reach.YES
+    return parsed.node is not None and condition_reach(parsed.node, event) is Reach.YES
 
 
 def _required_needs(job: dict[str, JsonValue]) -> list[str]:
@@ -173,25 +181,36 @@ class _Workflows:
         return next((source for source in self.sources if source.path == path), None)
 
 
+@dataclass(frozen=True)
+class _Pass:
+    """One question: on this event, which flags disqualify a lint step?"""
+
+    event: str
+    forbidden: tuple[str, ...]
+
+
 @dataclass
 class _Proof:
-    """Suites proven linted on push, and why other `soldr lint` steps do not count."""
+    """Suites proven linted by one pass, and why other `soldr lint` steps do not count."""
 
+    ask: _Pass
     suites: set[_Suite]
     rejected: list[str]
 
 
-def _job_runs(doc: dict[str, JsonValue], job_id: str, seen: frozenset[str]) -> bool:
+def _job_runs(doc: dict[str, JsonValue], job_id: str, event: str, seen: frozenset[str]) -> bool:  # pyrighter: edge
     job = jobs_of(doc).get(job_id)
-    if job is None or job_id in seen or not _runs_on_push(doc, job.get("if")):
+    if job is None or job_id in seen or not _runs_on(doc, job.get("if"), event):
         return False
-    return all(_job_runs(doc, name, seen | {job_id}) for name in _required_needs(job))
+    return all(_job_runs(doc, name, event, seen | {job_id}) for name in _required_needs(job))
 
 
-def _scan(workflows: _Workflows, source: ParsedYamlFile, caller_runs: bool, proof: _Proof, depth: int = 0) -> None:
+def _scan(
+    workflows: _Workflows, source: ParsedYamlFile, caller_runs: bool, proof: _Proof, depth: int = 0
+) -> None:  # pyrighter: edge
     doc = as_dict(source.document)
     for job_id, job in jobs_of(doc).items():
-        runs = caller_runs and _job_runs(doc, job_id, frozenset()) and not job.get("continue-on-error")
+        runs = caller_runs and _job_runs(doc, job_id, proof.ask.event, frozenset()) and not job.get("continue-on-error")
         uses = job.get("uses")
         if isinstance(uses, str):
             callee = workflows.find(local_path(uses.split("@", 1)[0]))
@@ -202,8 +221,9 @@ def _scan(workflows: _Workflows, source: ParsedYamlFile, caller_runs: bool, proo
             run = step.get("run")
             if not isinstance(run, str) or "soldr lint" not in run:
                 continue
-            suites = _suites(run)
-            if runs and suites and _runs_on_push(doc, step.get("if")) and not step.get("continue-on-error"):
+            suites = _suites(run, proof.ask.forbidden)
+            reached = runs and _runs_on(doc, step.get("if"), proof.ask.event)
+            if suites and reached and not step.get("continue-on-error"):
                 proof.suites |= suites
             else:
                 proof.rejected.append(f"{source.path}:{job_id}")
@@ -218,6 +238,13 @@ def _push_is_unfiltered(doc: dict[str, JsonValue]) -> bool:
     return push_reaches_default(on) and "paths" not in push and all(_PROSE.search(str(path)) for path in ignored)
 
 
+def _prove(workflows: _Workflows, sources: list[ParsedYamlFile], ask: _Pass) -> _Proof:
+    proof = _Proof(ask, set(), [])
+    for source in sources:
+        _scan(workflows, source, True, proof)
+    return proof
+
+
 def _can_skip_on_proof(repo_root: Path, workflows: _Workflows) -> bool:
     if any((repo_root / name).is_file() for name in _PROOF_FILES):
         return True
@@ -230,7 +257,7 @@ def _can_skip_on_proof(repo_root: Path, workflows: _Workflows) -> bool:
     )
 
 
-def check_gate_023(repo_root: Path) -> list[Finding]:
+def check_gate_023(repo_root: Path) -> list[Finding]:  # pyrighter: edge
     workflows = _Workflows(tuple(load_workflows(repo_root)))
     if not _can_skip_on_proof(repo_root, workflows):
         return []
@@ -239,24 +266,35 @@ def check_gate_023(repo_root: Path) -> list[Finding]:
         for suite, manifest in ((_Suite.RUST, "Cargo.toml"), (_Suite.PYTHON, "pyproject.toml"))
         if (repo_root / manifest).is_file()
     }
-    proof = _Proof(set(), [])
-    for source in workflows.sources:
-        if _push_is_unfiltered(as_dict(source.document)):
-            _scan(workflows, source, True, proof)
-    missing = sorted(suite.value for suite in wanted - proof.suites)
+    pushed = [source for source in workflows.sources if _push_is_unfiltered(as_dict(source.document))]
+    proof = _prove(workflows, pushed, _Pass("push", _NARROWING))
+    missing = wanted - proof.suites
     if not missing:
         return []
+    host = _prove(workflows, pushed, _Pass("push", tuple(f for f in _NARROWING + _PARTIAL if f != _HOST_ONLY)))
+    host_only = missing <= host.suites
+    if host_only:
+        scheduled = [source for source in workflows.sources if "schedule" in get_on_section(as_dict(source.document))]
+        if _Suite.RUST in _prove(workflows, scheduled, _Pass("schedule", _NARROWING + _PARTIAL)).suites:
+            return []
+    names = " or ".join(sorted(suite.value for suite in missing))
     seen = sorted(set(proof.rejected))
     found = f"; `soldr lint` steps not provable on push: {', '.join(seen)}" if seen else ""
+    if host_only:
+        found += (
+            "; the push lint is `--host-only` and no scheduled workflow provably lints every target "
+            "and workspace member"
+        )
     return [
         Finding(
             rule=RULE,
             status=Status.VIOLATION,
             path=".github/workflows",
-            message=(
-                f"lint can be skipped on a proof, but no {' or '.join(missing)} lint provably runs on "
-                f"every default-branch push{found}"
+            message=f"lint can be skipped on a proof, but no {names} lint provably runs on every default-branch push{found}",
+            fix=(
+                "either run plain `soldr lint` on push to the default branch with no `if:`, or keep "
+                "`--host-only` there and add a scheduled workflow that runs plain `soldr lint` "
+                "(no --host-only, --target, --only or package selection, no unprovable `if:` or shell logic)"
             ),
-            fix="add a job that runs plain `soldr lint` on push to the default branch with no `if:`",
         )
     ]

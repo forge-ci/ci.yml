@@ -92,6 +92,46 @@ class MainLintTest(unittest.TestCase):
                 self.assertEqual(finding.rule, "GATE-023")
                 self.assertIn(".github/workflows/ci.yml:lint", finding.message)
 
+    def nightly(self, run: str, job: str = "", step: str = "", on: str = "schedule:\n    - cron: '0 9 * * *'"):
+        body = _LINT.format(run=run, job=job, step=step).replace("    needs: [verify]\n", "")
+        self.write(".github/workflows/nightly.yml", f"on:\n  {on}\njobs:\n{body}")
+
+    def test_a_host_only_push_without_a_full_nightly_is_a_violation(self):
+        [finding] = self.findings(run="soldr lint --host-only")
+        self.assertIn("no scheduled workflow", finding.message)
+        self.assertIn("plain `soldr lint` on push", finding.fix)
+        self.assertIn("add a scheduled workflow", finding.fix)
+
+    def test_a_host_only_push_with_a_full_nightly_passes(self):
+        for run in ("soldr lint", "soldr lint rust --check --cross-dylint --locked"):
+            with self.subTest(run=run):
+                self.nightly(run, job="    if: github.event_name != 'push'\n")
+                self.assertEqual([], self.findings(run="soldr lint --host-only --check"))
+
+    def test_a_narrowed_or_skippable_nightly_does_not_count(self):
+        cases = {
+            "host only": {"run": "soldr lint --host-only"},
+            "one target": {"run": "soldr lint --target x86_64-unknown-linux-gnu"},
+            "one package": {"run": "soldr lint rust -p core"},
+            "lib and bins only": {"run": "soldr lint --lib --bins"},
+            "python only": {"run": "soldr lint python"},
+            "shell logic": {"run": "soldr lint || true"},
+            "input gated": {"run": "soldr lint", "step": "        if: inputs.all_targets\n"},
+            "not on a schedule": {"run": "soldr lint", "job": "    if: github.event_name == 'push'\n"},
+            "no schedule trigger": {"run": "soldr lint", "on": "workflow_dispatch: {}"},
+        }
+        for name, case in cases.items():
+            with self.subTest(name):
+                self.nightly(**case)
+                self.assertTrue(self.findings(run="soldr lint --host-only"))
+
+    def test_a_full_nightly_excuses_no_other_narrowing_of_the_push(self):
+        self.nightly("soldr lint")
+        for run in ("soldr lint --host-only -p core", "soldr lint --target wasm32-unknown-unknown"):
+            with self.subTest(run=run):
+                self.assertTrue(self.findings(run=run))
+        self.assertTrue(self.findings(run="soldr lint --host-only", job="    if: github.event_name != 'push'\n"))
+
     def test_a_skippable_prerequisite_or_a_filtered_push_is_a_violation(self):
         conditional = _GATE.replace("  verify:\n", "  verify:\n    if: github.event_name != 'push'\n")
         self.assertTrue(self.findings(gate=conditional))
