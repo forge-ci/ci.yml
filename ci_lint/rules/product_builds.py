@@ -31,6 +31,11 @@ class Reach(IntEnum):
     YES = 2
 
 
+def local_path(uses: str) -> str:
+    """A `uses:` path without `./` or GitHub's self-repository `$/`."""
+    return uses.removeprefix("./").removeprefix("$/")
+
+
 def _combine(left: Reach, right: Reach, *, either: bool = False) -> Reach:
     return max(left, right) if either else min(left, right)
 
@@ -336,7 +341,7 @@ def check_gen_047(repo_root: Path) -> list[Finding]:
             reach = _combine(route.reach, _job_guard(workflow, job, route.event))
             if reach is Reach.NO:
                 continue
-            callee = job.uses.value.removeprefix("./") if job.uses else ""
+            callee = local_path(job.uses.value) if job.uses else ""
             if callee in workflows:
                 callers = (*route.callers, f"{route.path}#{job_id}")
                 pending.append(_Route(callee, route.event, reach, callers))

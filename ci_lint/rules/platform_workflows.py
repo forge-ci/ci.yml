@@ -10,7 +10,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from ci_lint import gha_ast as gha
-from ci_lint.rules.product_builds import _read_workflow, parse_events
+from ci_lint.rules.product_builds import _read_workflow, local_path, parse_events
 from ci_lint.rules.workflows import _matrix_platform_lane_key, pool_select_job_ids
 from ci_lint.schema import CiToml, load_ci_toml
 from ci_lint.workflow_scan import ParsedYamlFile, as_dict, get_on_section, jobs_of, load_workflows, steps_of
@@ -164,7 +164,7 @@ def parse_job(job_id: str, job: dict[str, YamlValue]) -> Job:  # pyrighter: edge
     return Job(
         job_id=job_id,
         needs=tuple(name for name in names if isinstance(name, str)),
-        uses=uses.partition("@")[0].removeprefix("./") if isinstance(uses, str) else "",
+        uses=local_path(uses.partition("@")[0]) if isinstance(uses, str) else "",
         passed=parse_pairs(job.get("with")),
         runs_on=None if runs_on is None else parse_value(runs_on),
         lane_key=_matrix_platform_lane_key(job),
