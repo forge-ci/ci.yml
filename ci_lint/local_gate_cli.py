@@ -513,6 +513,27 @@ def _verify_context(args: argparse.Namespace, payload: dict[str, JsonValue]) -> 
     return _VerifyContext(event=event, sha=sha, author=author, candidate_base=candidate_base)
 
 
+def _report_skip_note(
+    repo: Path,
+    inp: TrustInput,
+    decision: TrustDecision,
+    jobs: tuple[JobDecision, ...],
+    report: list[str],
+) -> None:
+    """Print why a pull request still lints and add it to the job summary."""
+
+    from ci_lint.skip_report import skip_note, workflow_warning  # noqa: PLC0415
+
+    note = skip_note(repo, inp, decision, jobs)
+    if note is None:
+        return
+    if note.warning and _env.flag(EnvKey.GITHUB_ACTIONS):
+        print(workflow_warning(note.text))
+    else:
+        print(f"[GATE-008] {note.text}")
+    report.append(f"**Warning:** {note.text}" if note.warning else note.text)
+
+
 def _append_trust_outputs(
     repo: Path,
     outcome: VerifyOutcome,
@@ -543,17 +564,7 @@ def _append_trust_outputs(
     for line in report[1:]:
         print(line)
     if trust_inp.event.startswith("pull_request"):
-        from ci_lint.skip_report import skip_note, workflow_warning  # noqa: PLC0415
-
-        note = skip_note(repo, trust_inp, decision, job_results)
-    else:
-        note = None
-    if note is not None:
-        if note.warning and _env.flag(EnvKey.GITHUB_ACTIONS):
-            print(workflow_warning(note.text))
-        else:
-            print(f"[GATE-008] {note.text}")
-        report.append(f"**Warning:** {note.text}" if note.warning else note.text)
+        _report_skip_note(repo, trust_inp, decision, job_results, report)
     summary = _env.get_str(EnvKey.GITHUB_STEP_SUMMARY)
     if summary:
         with open(summary, "a", encoding="utf-8") as fh:

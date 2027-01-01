@@ -13,6 +13,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from ci_lint.cargo_messages import JsonValue
 from ci_lint.cli import main
 from ci_lint.github_api import GitHubApiError, HttpResult
 from ci_lint.hosted_attestations import verified_jobs
@@ -25,7 +26,7 @@ from ci_lint.tests.test_standalone_ci_attestations import (
 )
 
 OWNER_ID = 6856673
-OWNER = {"login": "the-owner", "id": OWNER_ID, "type": "User"}
+OWNER: dict[str, JsonValue] = {"login": "the-owner", "id": OWNER_ID, "type": "User"}
 TWO_GATES = STANDALONE_DEFINITION.replace(
     "  rust/all/lint: {lane: rust}\n", "  rust/all/lint: {lane: rust}\n  rust/all/fmt: {lane: rust}\n"
 ).replace("[rust/all/lint]", "[rust/all/lint, rust/all/fmt]")
@@ -66,13 +67,13 @@ class WriteAccessTest(_StandaloneRepoMixin):
         head: str,
         fake: _Fake,
         *,
-        user: dict[str, object] = OWNER,
+        user: dict[str, JsonValue] = OWNER,
         association: str = "CONTRIBUTOR",
         head_repo: str = "forge-ci/demo",
         event: str = "pull_request",
         token: str = "t",
     ) -> _Run:
-        payload = {
+        payload: dict[str, JsonValue] = {
             "pull_request": {
                 "title": "feat: change",
                 "head": {"sha": head, "repo": {"full_name": head_repo}},
@@ -83,9 +84,9 @@ class WriteAccessTest(_StandaloneRepoMixin):
             }
         }
         git_dir = self.repo / ".git"
-        (git_dir / "event.json").write_text(json.dumps(payload), encoding="utf-8")
-        (git_dir / "out.txt").write_text("", encoding="utf-8")
-        (git_dir / "summary.md").write_text("", encoding="utf-8")
+        _ = (git_dir / "event.json").write_text(json.dumps(payload), encoding="utf-8")
+        _ = (git_dir / "out.txt").write_text("", encoding="utf-8")
+        _ = (git_dir / "summary.md").write_text("", encoding="utf-8")
         env = {
             "GITHUB_EVENT_NAME": event,
             "GITHUB_EVENT_PATH": str(git_dir / "event.json"),
@@ -181,8 +182,8 @@ class WriteAccessTest(_StandaloneRepoMixin):
         self.assertIn("fork", run.summary)
 
     def test_commit_author_is_never_identity(self) -> None:
-        _git(self.repo, "config", "user.name", "the-owner")
-        _git(self.repo, "config", "user.email", f"{OWNER_ID}+the-owner@users.noreply.github.com")
+        _ = _git(self.repo, "config", "user.name", "the-owner")
+        _ = _git(self.repo, "config", "user.email", f"{OWNER_ID}+the-owner@users.noreply.github.com")
         head = self.feature()
         fake = _Fake(_permission("read", user_id=7))
         run = self.verify(head, fake, user={"login": "stranger", "id": 7, "type": "User"})
@@ -190,7 +191,7 @@ class WriteAccessTest(_StandaloneRepoMixin):
         self.assertTrue(fake.urls[0].endswith("/collaborators/stranger/permission"))
 
     def test_stale_proof_from_an_admin_lints_without_a_warning(self) -> None:
-        self.feature()
+        _ = self.feature()
         head = self._commit("later", {"src/lib.rs": "pub fn f() -> u32 { 3 }\n"})
         run = self.verify(head, _Fake(_permission("admin")))
         self.assertLints(run, "head-not-attested")
@@ -200,7 +201,7 @@ class WriteAccessTest(_StandaloneRepoMixin):
     def test_wrong_proof_from_an_admin_still_lints(self) -> None:
         head = self.feature()
         message = _git(self.repo, "log", "-1", "--format=%B", head).replace('"secs":3', '"secs":9')
-        _git(self.repo, "commit", "-q", "--amend", "-m", message)
+        _ = _git(self.repo, "commit", "-q", "--amend", "-m", message)
         run = self.verify(_git(self.repo, "rev-parse", "HEAD"), _Fake(_permission("admin")))
         self.assertLints(run)
 
@@ -212,7 +213,7 @@ class WriteAccessTest(_StandaloneRepoMixin):
         self.assertEqual(fake.urls, [])
 
     def test_surface_edit_by_an_admin_still_lints_with_a_plain_line(self) -> None:
-        self._commit("feature", {".github/workflows/ci.yml": "on: push\njobs: {}\n"})
+        _ = self._commit("feature", {".github/workflows/ci.yml": "on: push\njobs: {}\n"})
         head = self._stamp_ci_attestation()
         run = self.verify(head, _Fake(_permission("admin")))
         self.assertLints(run, "surface-changed")
@@ -253,7 +254,7 @@ class WriteAccessTest(_StandaloneRepoMixin):
     @requires_yaml_tooling
     def test_ci_summary_re_decision_uses_the_same_access(self) -> None:
         head = self.feature()
-        payload = {
+        payload: dict[str, JsonValue] = {
             "pull_request": {
                 "title": "t",
                 "head": {"sha": head, "repo": {"full_name": "forge-ci/demo"}},
@@ -263,7 +264,9 @@ class WriteAccessTest(_StandaloneRepoMixin):
                 "labels": [],
             }
         }
-        needs = {"verify": {"result": "success", "outputs": {"skip_lint": "true", "trusted": "true"}}}
+        needs: dict[str, JsonValue] = {
+            "verify": {"result": "success", "outputs": {"skip_lint": "true", "trusted": "true"}}
+        }
         with patch.dict(os.environ, {"GITHUB_TOKEN": "t"}):
             with patch("ci_lint.author_access.default_fetch_status", _Fake(_permission("admin"))):
                 skipped = verified_jobs(Path(self.repo), "ci.yml", payload, event="pull_request", needs=needs)

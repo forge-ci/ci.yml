@@ -103,11 +103,11 @@ def skip_note(repo: Path, inp: TrustInput, decision: TrustDecision, jobs: tuple[
     problem = ""
     if access is not None and access.problem is not None:
         problem = f" ({access.problem.value}{': ' + access.detail if access.detail else ''})"
-    return SkipNote(
-        True,
+    text = (
         f"this head has a proof but still lints: reason={reason}{detail} association={association} "
-        f"permission={permission}{problem}. Fix: {_action(reason, inp)}",
+        + f"permission={permission}{problem}. Fix: {_action(reason, inp)}"
     )
+    return SkipNote(True, text)
 
 
 def workflow_warning(text: str) -> str:
