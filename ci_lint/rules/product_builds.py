@@ -94,6 +94,12 @@ def _condition(node: gha.ExprNode, event: str) -> Reach:
     return Reach.UNKNOWN
 
 
+def condition_reach(node: gha.ExprNode, event: str) -> Reach:
+    """Whether a parsed `if:` expression holds on `event` (unknown values stay unknown)."""
+
+    return _condition(node, event)
+
+
 def _call(node: gha.CallNode, event: str) -> Reach:
     name = node.name.lower()
     if name in _POSITIVE:

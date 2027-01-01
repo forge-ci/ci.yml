@@ -194,6 +194,18 @@ class MergeGroupTest(TrustCase):
         result = self.run_case(event=self.event(head_sha=moved[0]), fetch=Replay(self.fixtures(queue=moved)))
         self.assertReason(result, "overlap-rerun")
 
+    def test_queued_contributor_with_admin_is_trusted_and_others_are_not(self) -> None:
+        # A private org member arrives as CONTRIBUTOR; the permission lookup decides.
+        for level, reason in (("admin", "trusted"), ("read", "author-not-trusted")):
+            fixtures = self.fixtures()
+            pull = fixtures[f"{API}/pulls/7"][1]
+            assert isinstance(pull, dict)
+            pull["author_association"] = "CONTRIBUTOR"
+            pull["user"] = {"login": "the-owner", "id": 5, "type": "User"}
+            url = f"{API}/collaborators/the-owner/permission"
+            fixtures[url] = (200, {"permission": level, "user": {"id": 5}})
+            self.assertReason(self.run_case(fetch=Replay(fixtures)), reason)
+
     def test_unreadable_api_fails_closed(self) -> None:
         self.assertReason(self.run_case(fetch=Replay({}, broken=True)), "queue-unreadable")
         fixtures = self.fixtures()

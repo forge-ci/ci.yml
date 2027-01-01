@@ -13,6 +13,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any
 
 from ci_lint.finding import Status
 from ci_lint.gate_trust import TrustInput, audit_sampled, decide
@@ -110,7 +111,7 @@ class TrustCase(unittest.TestCase):
         return _git(self.repo, "rev-parse", "HEAD")
 
     def decide(self, head: str, **overrides: object):  # type: ignore[no-untyped-def]
-        fields: dict[str, object] = {
+        fields: dict[str, Any] = {
             "event": "pull_request",
             "head_sha": head,
             "base_sha": self.base,

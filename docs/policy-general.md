@@ -694,7 +694,7 @@ Historical evidence: soldr's 2026-09-30 22:00 → 2026-10-01 19:00 UTC window ha
 3. **Fail closed to running CI (never fail an unattested PR).** The verify job emits `skip_<job>=true` for a declared lint job only when **all** of these hold:
    - the event is a same-repository `pull_request` (or single-PR tree-identical, lane-input-identical, or compositionally disjoint `merge_group` per `GEN-021`);
    - no full label (`ci-full`) is set;
-   - the PR is not a fork and the author is OWNER, MEMBER or COLLABORATOR for local `stamp` trailers; external/fork PRs never gain trust from local `stamp` trailers and may skip only via cryptographically verified 2-stage `pr-attest` + base `workflow_run` OIDC receipts bound to API-derived `head_tree` (item 9);
+   - the PR is not a fork and the author is OWNER, MEMBER or COLLABORATOR, or (a `User` account) GitHub's collaborator permission lookup reports `admin` or `write` on the base repository (a private organization member arrives as CONTRIBUTOR; the lookup needs `GITHUB_TOKEN` in the env of the verify and CI summary steps and fails closed), for local `stamp` trailers; external/fork PRs never gain trust from local `stamp` trailers and may skip only via cryptographically verified 2-stage `pr-attest` + base `workflow_run` OIDC receipts bound to API-derived `head_tree` (item 9);
    - every gate mapped to `<job>` in base `ci-attestations.yml` is a lint gate (`GATE-019`) and carries a valid, fresh attestation bound to the head's **exact** tree (an attested first parent is not enough);
    - no path in the merge-base diff matches a trust surface (`ci-attestations.yml`, workflow files, verifier/lint scripts, and any declared `surfaces`), except for a trusted owner (item 7);
    - the head is not in the 1-in-N audit sample (default 10, keyed by head SHA).
@@ -750,6 +750,12 @@ Historical evidence: soldr's 2026-09-30 22:00 → 2026-10-01 19:00 UTC window ha
 Comments do not count, and argv lists (`["git", "push"]`) read the same as shell.
 
 Reference implementation: forge-ci/prooft's own `push`.
+
+## A repository that skips lint on a proof lints every default-branch push (GATE-023)
+
+A client proof can let the pull request and the merge queue both skip lint. If the push to the default branch can skip it too, a change lands with no real lint anywhere (`forge-ci/soldr#5958`, `talos-hq/clud#3703`). So a repository with a proof path (`local-gate.toml`, `ci-attestations.yml`, or a `local-gate verify` / `reuse-check` step) must lint on every default-branch push, whatever was proven.
+
+Status: **Enforced by ci-lint (static, `ci-lint precheck`, which plain `soldr lint` runs)**. Arbitrary conditions are not decidable, so exactly one form counts: a `soldr lint` step on a `push` trigger whose only path filter is a `paths-ignore` of prose (`*.md`, `LICENSE*`, `NOTICE*`), whose job and step `if:` are absent or provably true on that push, whose `needs:` jobs all provably run (a job with a status function needs only those whose `.result` it reads), with no `continue-on-error`, no narrowing flag (`--only`, `--skip`, `--host-only`, `--target`) and no shell logic around the command. Rust needs `soldr lint` or `soldr lint rust`; Python needs `soldr lint` or `soldr lint python`. A plan output in any `if:` on that path is a violation. Two facts about a push do count: it carries no `pull_request` payload, and a `skip_*` output taken straight from a `ci-lint local-gate verify` step is never `true` there (GATE-008 answers `not-pull-request`). Reusing an earlier lint result, even a real one, does not count.
 
 ## No build before lint (GATE-017)
 

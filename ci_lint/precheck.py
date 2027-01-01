@@ -58,6 +58,7 @@ from ci_lint.rules.lint_entrypoint import check_gen_039
 from ci_lint.rules.lint_job_tests import check_gen_019
 from ci_lint.rules.m2_22 import check_group_m2_22
 from ci_lint.rules.macos_signing import check_rel_006
+from ci_lint.rules.main_lint import check_gate_023
 from ci_lint.rules.merge_queue import check_gen_022
 from ci_lint.rules.needs_graph import check_needs_graph
 from ci_lint.rules.new_since_base import Base
@@ -198,6 +199,7 @@ YAML_DEPENDENT_RULES: tuple[str, ...] = (
     "GEN-018",
     "GEN-019",
     "GEN-021",
+    "GATE-023",
     "GEN-022",
     "GEN-023",
     "GEN-024",
@@ -312,7 +314,7 @@ GROUP_LABELS: dict[int, str] = {
     11: "release gate (REL-001/002/005)",
     12: "ci-pre.yml shape + PR cache keys (GEN-014..018, CACHE-013)",
     15: "paths blast radius + platform check-only coverage + cook safety (GEN-007, RUST-008/010)",
-    16: "default-branch skips only through verified reuse (GEN-021)",
+    16: "default-branch skips only through verified reuse (GEN-021); a repository that can skip lint on a proof lints every default-branch push (GATE-023)",
     17: "local gate first: remote quick gate mirrors the local gate, PR entry verifies it (GATE-001/002); lint runs on the host through soldr lint, never under bosn (GATE-016); ./push delegates to the prooft runner (GATE-014); a runnable lint lane comes before any build (GATE-017); the push attests lint for every target, test-class gates run in CI (GATE-019)",
     18: "remote-only checks never gate a PR: CodeRabbit suppressed, act-impossible steps confined, no app waits (GATE-012); local workflow runs go through bosn -> pinned act2, no legacy action-cache flags (ACT-002); no unregistered ACT-keyed workaround in a workflow (ACT-003)",
     19: "function complexity: clippy and ruff ratchet (RUST-018, PY-004), structured input advice (GEN-045)",
@@ -434,6 +436,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_rust_028(repo_root))
         all_findings.extend(check_cache_039(repo_root))
         all_findings.extend(check_gen_021(repo_root))
+        all_findings.extend(check_gate_023(repo_root))
         all_findings.extend(check_gen_022(ci, repo_root))
         all_findings.extend(check_gate_012(repo_root))
         repo_files = tuple(list_repo_files(repo_root))
