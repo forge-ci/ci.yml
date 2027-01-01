@@ -12,7 +12,7 @@ Apply these nine items in one pass to make any Rust or Rust+Python repository Fo
 | --- | --- | --- | --- | --- |
 | 1 | Declare authoritative targets and lint steps once | Root `Cargo.toml`: `[workspace.metadata.soldr].targets`, `[workspace.metadata.soldr.lint]` (`steps`, `dylint_targets`, `extra`), `[workspace.metadata.dylint]`; root `pyproject.toml` for Python (`[tool.ruff]`, `[tool.basedpyright]`) | `RUST-034`, `GEN-039`, `GATE-020` | Single-pass metadata (`81 → 1`), shared host-triple Dylint store (`64 → 8`), unified Rust+Python linting via `soldr lint`, paired-worker offload (`SOLDR_REMOTE_BUILD=1`) |
 | 2 | Standardize exclusively on `soldr lint` + client-side `zccache fp` caching | `soldr lint --check --cross-dylint` / `soldr lint rust --check --cross-dylint` (Rust/polyglot) or `soldr lint python --check` (pure Python) — NO standalone `ruff`/`basedpyright`/ad-hoc lint wrappers; local invocations cache via `zccache fp --cache-file .cache/soldr-lint-fp.json check\|mark-success\|mark-failure` | `RUST-034`, `GEN-039`, `#775` | Warm lint `< 120s` (target `~12s`), `< 1s` (`< 1ms` daemon hit) on unchanged trees, identical local, paired-worker, and hosted lint plans |
-| 3 | Float on the fleet stable Rust channel | Root `Cargo.toml`: `[workspace.metadata.soldr.toolchain]` `channel = "floating"`; `rust-toolchain.toml`: concrete MSRV floor (e.g. `channel = "1.100.1"`) | `RUST-035` | Single-PR fleet Rust/Dylint upgrades via `toolchain-channels.v1.json`, cross-repo `zccache` sharing, and warm `public/rustup` / `soldrix` layer hits |
+| 3 | Use the one fleet compiler | `rust-toolchain.toml` and every `dylints/*/rust-toolchain.toml`: `channel = "nightly-2026-11-13"`; Dylint `6.6.0`; no floating `[workspace.metadata.soldr.toolchain]` | `RUST-035` | With one compiler, Clippy and Dylint share compiled dependencies; cross-repo `zccache` sharing and warm `public/rustup` / `soldrix` layer hits |
 | 4 | Set the canonical dependency profile block | Root `Cargo.toml`: `[profile.dev.package."*"]` and `[profile.test.package."*"]` with `debug = false`, `opt-level = 0`, `codegen-units = 256`; no undeclared global `--cfg` `rustflags` | `RUST-035` | `≥85–90%` cross-repo third-party `zccache` hit rate (`0/187` fresh `lokr` baseline fixed; `#585`) |
 | 5 | Pin `setup-soldr` `v0.9.65+` and keep threads uncapped | `forge-ci/setup-soldr` `v0.9.65+` (or `@v0` resolving to `v0.9.65+`); no global `NEXTEST_TEST_THREADS=1`; per-slot `SOLDR_CACHE_DIR` unless `FORGE_SOLDR_DELTA=1` | `RUST-034`, `RUST-035` | Warm FS toolchain fast-path, host-shared `nodeSoldrRoot`, v1 extracted-tree reuse, auto-sized Dell test threads |
 | 6 | Route eligible Linux jobs Dell-first via `pool-select` | `forge-ci/ci.yml/actions/pool-select` (empty `source` = Dell-first Signal default; `min-idle <= 4`; expiring `bypass-reason` + `bypass-until`) | `GEN-034` | Automatic access to Tier 1–3 btrfs bases, `soldrix` EROFS layers, Layer-B/C mirrors, and `forge-artifact daemon` |
@@ -99,21 +99,15 @@ Cross-repo compiler caching only hits when repositories compile shared third-par
 
 ### Required toolchain and Cargo profile alignment
 
-1. **Float on the fleet stable Rust channel via `[workspace.metadata.soldr.toolchain]` ([forge-ci/soldr#5423](https://github.com/forge-ci/soldr/issues/5423)):**
+1. **Use the one fleet compiler: `nightly-2026-11-13` (rustc 1.102.0-nightly) with Dylint `6.6.0` ([forge-ci/soldr#5952](https://github.com/forge-ci/soldr/issues/5952)).** With one compiler, Clippy and Dylint share compiled dependencies. Builds, tests, Clippy and Dylint all use it:
 
 ```toml
-# Cargo.toml
-[workspace.metadata.soldr.toolchain]
-channel = "floating"
-```
-
-```toml
-# rust-toolchain.toml (concrete MSRV floor for bare cargo/rustup/rust-analyzer)
+# rust-toolchain.toml (and every dylints/*/rust-toolchain.toml)
 [toolchain]
-channel = "1.100.1"
+channel = "nightly-2026-11-13"
 ```
 
-   Explicit opt-in pinning (for example `pin = "1.100.1"`) is permitted with a documented `# ci-lint: allow RUST-035 <reason>` comment or `[[exceptions]]` entry. Nightly toolchains (for Dylint drivers and lint libraries) stay in their own partition and resolve from `dylint_bundles` in `toolchain-channels.v1.json`.
+   Do not add a floating `[workspace.metadata.soldr.toolchain]` channel: it overrides `rust-toolchain.toml` with a stable compiler. A deliberate exception needs a documented `# ci-lint: allow RUST-035 <reason>` comment or `[[exceptions]]` entry. See [policy-rust.md](policy-rust.md#fleet-toolchain-dependency-profile-and-soldrix-base-alignment-rust-035).
 
 2. **Declare the canonical dev profile block in root `Cargo.toml`** (`RUST-041`): copy the block from [policy-rust.md](policy-rust.md#fleet-toolchain-dependency-profile-and-soldrix-base-alignment-rust-035). `test` inherits `dev`; a `[profile.test*]` section may only mirror it. A hot crate for test speed (`RUST-031`) is added to that fleet list, not locally. Omitting `codegen-units = 256` on `package."*"` is what caused `19` shared-crate misses in [forge-ci/kernal-api#684](https://github.com/forge-ci/kernal-api/pull/684) (fixed in [#687](https://github.com/forge-ci/kernal-api/pull/687); see also [forge-ci/reld#248](https://github.com/forge-ci/reld/pull/248)).
 
@@ -130,7 +124,7 @@ Aligning these three settings lifts reachable cross-repo third-party `zccache` h
 ### How `soldrix`, `forge-node`, and `gh-runner` consume a ready repository
 
 ```text
-  Ready Repository (Cargo.toml manifest + soldr.toolchain floating + canonical dev profile)
+  Ready Repository (Cargo.toml manifest + fleet nightly + canonical dev profile)
                                         │
         ┌───────────────────────────────┴───────────────────────────────┐
         ▼                                                               ▼

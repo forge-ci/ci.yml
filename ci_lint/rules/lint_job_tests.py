@@ -16,7 +16,7 @@ script such a line names -- GEN-004's convention):
   pytest`, `uv run pytest`).
 
 Not a finding: building the native module needed for pylint imports (no
-test invocation), and stable clippy plus nightly Dylint in one lint job
+test invocation), and Clippy plus Dylint in one lint job
 (RUST-032 overlap). A bare `fast`/`quick` job not named as a lint job is
 not classified: the policy's quick-gate case is a *lint* job, and job ids
 alone cannot prove a `fast` job is lint-only by design.
