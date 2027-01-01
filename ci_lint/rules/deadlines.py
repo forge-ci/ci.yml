@@ -298,7 +298,8 @@ def check_wf_005(repo_root: Path, workflows: list[ParsedYamlFile], actions: list
                     fix=(
                         f"put {bound}. Prefer the command form: it lets the script choose the fallback, while "
                         "`timeout-minutes` fails the step, and a fallback without `!cancelled()` or `failure()` "
-                        "is then skipped. A deadline the checker cannot read takes "
+                        "is then skipped. macOS may have no `timeout` command: for a step that also runs there, "
+                        "bound the transfer inside the script. A deadline the checker cannot read takes "
                         f"`# ci-lint: allow {WF_005} <reason>` on the step"
                     ),
                 )
