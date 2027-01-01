@@ -70,6 +70,7 @@ class Wf005Test(unittest.TestCase):
         self.assertEqual(findings[0].line, 9)
         self.assertIn("Fetch cross-build artifact", findings[0].message)
         self.assertIn("Download cross-build artifact", findings[0].message)
+        self.assertIn("macOS may have no `timeout`", findings[0].fix)
 
     def test_step_timeout_of_five_minutes_or_less_is_a_deadline(self) -> None:
         self.assertEqual(_scan(FETCH.replace("id: fetch\n", "id: fetch\n        timeout-minutes: 5\n")), [])
