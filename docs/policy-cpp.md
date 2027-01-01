@@ -39,12 +39,12 @@ Mandatory inputs survive `exclude = ["**"]`: the gate declaration, every reposit
 
 Candidate signal: a lane that declares only `clang-format`/`gersemi` and keeps the whole tree.
 
-### Native-platform legs: Linux attests, native legs run on push, `ci-full` or a path filter (pattern; `CPP-003`, Candidate)
+### Native-platform legs: Linux attests, native legs run nightly and at release (pattern; `CPP-003`, Candidate)
 
 C/C++ repositories commonly have sources that compile only on one OS: D3D11/WinRT on Windows, Metal/Cocoa on macOS. A Linux local gate cannot prove them, and a Linux attestation must never skip them.
 
 - The quick gate is Linux. Client-side attestation is optional (`GATE-003`): unattested PRs run on CI without failing. Where `ci-attestations.yml` is adopted, it maps Linux lint/static gates (`cpp/linux-x64/...`, `cpp/all/...`) only to Linux jobs. Windows and macOS build/test jobs are not in `[gate.trust].skip` and are listed in `verify-exempt`, so they start at once instead of waiting on the verify job.
-- Native legs run on every default-branch push (`GATE-008`: a push never skips), on PRs labelled `ci-full`, and on PRs whose paths touch platform implementation directories (for OBS: `libobs-d3d11/**`, `libobs-winrt/**`, `libobs-metal/**`, `plugins/win-*/**`, `plugins/mac-*/**`, `**/*.mm`, `**/*.m`, `cmake/windows/**`, `cmake/macos/**`). Select them per the general policy's "Selecting full PR coverage": changes to callers or shared code do not select them.
+- macOS and Windows native legs run nightly and at release only, or by `workflow_dispatch` on a branch that changes a platform implementation directory. Labels, path filters and default-branch pushes do not select them ([GEN-050](policy-general.md#macos-and-windows-runners-are-nightly-and-release-only-gen-050)).
 - **No test or VM/emulation attestation (`GATE-019`; `GATE-011` retired).** Test suites run on the CI pool and are never attested locally (`GATE-019`). `GATE-011` (`fidelity: vm` / `fidelity: emulation`) is **retired** ([#602](https://github.com/forge-ci/ci.yml/issues/602)); `ci-attestations.yml` may not map any test-class gate or `fidelity: vm`/`emulation` gate to a local lane. Cross-compile build checks on Linux are named by the target they build (e.g. `cpp/windows-x64/check`) and never prove native runtime tests.
 
 Candidate signal: a `cpp/<windows|macos>-*/...` gate that a Linux-only lane attests at `native` fidelity, or a native job listed in `[gate.trust].skip`.

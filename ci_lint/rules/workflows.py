@@ -17,6 +17,7 @@ from pathlib import Path
 
 from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
+from ci_lint.gha_ast import parse_expression
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
     ParsedYamlFile,
@@ -951,6 +952,16 @@ def _looks_non_linux(label: str) -> bool | None:
     return None
 
 
+def _excludes_change_events(condition: str) -> bool:
+    """True when `if:` cannot be true on a PR, a queue run or a push (GEN-050's home)."""
+    from ci_lint.rules.product_builds import Reach, _condition
+
+    node = parse_expression(condition.strip().removeprefix("${{").removesuffix("}}").strip()).node
+    if node is None:
+        return False
+    return all(_condition(node, event) is Reach.NO for event in ("pull_request", "merge_group", "push"))
+
+
 def check_gen_002(workflows: list[ParsedYamlFile]) -> list[Finding]:
     findings: list[Finding] = []
     for wf in workflows:
@@ -972,7 +983,9 @@ def check_gen_002(workflows: list[ParsedYamlFile]) -> list[Finding]:
             strategy = job.get("strategy")
             if isinstance(strategy, dict) and "matrix" in strategy:
                 haystacks.append(json.dumps(strategy["matrix"], default=str))
-            if any("needs.precheck.outputs" in h for h in haystacks):
+            if any("needs.precheck.outputs" in h for h in haystacks) or (
+                isinstance(if_expr, str) and _excludes_change_events(if_expr)
+            ):
                 continue
             findings.append(
                 Finding(

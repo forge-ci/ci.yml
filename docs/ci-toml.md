@@ -227,6 +227,9 @@ platforms), `ci-test-<suite>` (add a suite), `no-test-<suite>` (remove one
 suite; also sets `mergeable = false`), and `ci-perf-<group>` (add the `perf`
 suite, when one is declared).
 
+For a macOS or Windows platform, `GEN-050` forbids running the native lane on a
+pull request whatever the title says. The planner does not enforce that yet.
+
 ## `[cache.promote]` and `[cache.share.<id>]` (CACHE-024, #185)
 
 Two tables describing how a cache entry moves **between** branches. Both are declarations of policy; neither is a mechanism on its own.
@@ -1050,7 +1053,8 @@ when neither PyYAML nor `yq` is available).
 | `TAG-002` | `[release]` combined with any `[no-test*]` tag. | Remove one or the other. |
 | `TAG-003` | `on.pull_request.types` omits `edited`. | Add `edited` to the `types` list. |
 | `GEN-001` | `.github/workflows/ci.yml` is missing or lacks `on.pull_request`. | Add it as the PR entry point. |
-| `GEN-002` | A job with a non-Linux runner has no `if:`/`strategy.matrix` referencing `needs.precheck.outputs`. | Gate the job on the precheck plan's output. |
+| `GEN-002` | A job with a non-Linux runner has no `if:`/`strategy.matrix` referencing `needs.precheck.outputs`, and no `if:` excluding PR, queue and push events. | Gate the job on the precheck plan's output or on `schedule`/`workflow_dispatch`. |
+| `GEN-050` | A macOS or Windows runner is reachable from `pull_request`, `merge_group` or a branch push; or a declared macOS/Windows target has no `schedule` job, or a publishing job does not require one. | Move the job to nightly and release; lint the targets on Linux. |
 | `GEN-004` | (round-4B) The repo has Python sources but neither the `fast` job nor a plan-required lint job (`dylint` when `[lint.dylint]` is declared, `[lint] job`; lint never runs under bosn, GATE-016) -- directly in a `run:` line, or one level into a tracked `ci/*.py` script it calls) does not invoke `ruff check` with `I`, `ruff format --check`, and basedpyright. `soldr lint` counts for the ones its declared Python step runs ([GATE-020](policy-general.md#python-lint-and-push-attestation-gate-020)). A standalone legacy lint command is also `GEN-004`. An unresolvable script reference (missing file, parse error) is `needs_review`, never a silent pass. | Run `soldr lint` with `"python"` in `[workspace.metadata.soldr.lint] steps` in the `fast` job or the plan-required lint job, or call a `ci/*.py` script there; remove legacy lint calls. |
 | `GEN-005` | A `run:` step longer than one line, shell control syntax, a banned `shell:`, or a tracked `.sh/.ps1/.bat/.cmd`/shebang script file. One `cmake -S/-B`/`cmake --preset`, `cmake --build` or `ctest` command may span trailing-backslash continuation lines (#393, [policy-cpp.md](policy-cpp.md)). | Move the logic into a Python script, called as one line. |
 | `GEN-008` | A workflow file (or one of its triggers) not declared in `[allow].workflows`, or more than one file declaring `pull_request`. | Declare it in `[allow].workflows`, or remove the trigger/file. |

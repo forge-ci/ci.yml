@@ -39,10 +39,16 @@ _BRANCH = "branch"
 _REF = ("github", "ref")
 _EVENT = ("github", "event_name")
 _REF_TYPE = ("github", "ref_type")
+# Events whose `github.ref` is never a branch a workflow would name.
+_NO_BRANCH_REF = frozenset({"pull_request", "merge_group"})
+_DEFAULT_REFS = frozenset({"refs/heads/main", "refs/heads/master"})
+_ON_DEFAULT_BRANCH = frozenset({"schedule"})  # events that run on the default branch
 _POSITIVE = frozenset({"success", "always"})
 _NEGATIVE = frozenset({"failure", "cancelled"})
 _STARTS_WITH = "startswith"
 _CONTAINS = "contains"
+# A label or a title tag is a request any pull request can make.
+_OPT_IN = frozenset({"labels", "title"})
 
 
 def _compare(node: gha.BinaryOpNode, event: str) -> Reach:
@@ -56,6 +62,10 @@ def _compare(node: gha.BinaryOpNode, event: str) -> Reach:
             equal = literal.value == _BRANCH
         elif chain == _REF and str(literal.value).startswith("refs/tags/"):
             equal = False
+        elif chain == _REF and str(literal.value).startswith("refs/heads/") and event in _NO_BRANCH_REF:
+            equal = False
+        elif chain == _REF and event in _ON_DEFAULT_BRANCH and literal.value in _DEFAULT_REFS:
+            equal = True
         else:
             continue
         return Reach.YES if equal == (node.op is gha.BinaryOp.EQ) else Reach.NO
@@ -91,7 +101,7 @@ def _call(node: gha.CallNode, event: str) -> Reach:
     if name == _STARTS_WITH and gha.prop_chain(subject) == _REF:
         if isinstance(arg, gha.LiteralNode) and str(arg.value).startswith("refs/tags/"):
             return Reach.NO
-    if name == _CONTAINS and "labels" in (gha.prop_chain(subject) or ()):
+    if name == _CONTAINS and _OPT_IN.intersection(gha.prop_chain(subject) or ()):
         return Reach.YES if event.startswith("pull_request") else Reach.NO
     return Reach.UNKNOWN
 
@@ -143,7 +153,12 @@ def parse_events(source: ParsedYamlFile) -> list[str]:
     return events
 
 
-_BUILD = frozenset({"build", "b", "test", "t", "bench", "rustc", "run", "r"})
+_BUILD = frozenset({"build", "b", "test", "t", "bench", "rustc", "run", "r", "zigbuild"})
+_CROSS_VERBS = frozenset({"build", "test", "run"})  # `cargo xwin clippy` is lint
+_MATURIN_ACTION = "PyO3/maturin-action@"
+_MATURIN_BUILDS = frozenset({"", "build", "publish"})
+_COMMAND_INPUT = frozenset({"command"})
+_XWIN = frozenset({"xwin"})
 _COMMANDS = frozenset(
     {
         ("uv", "build"),
@@ -192,6 +207,8 @@ def _build(tokens: tuple[str, ...]) -> bool:
         cargo = cargo_subcommand(args)
         if _Tool.parse(cargo.name) is _Tool.NEXTEST:
             return bool(cargo.args and cargo.args[0] in _NEXTEST_VERBS)
+        if cargo.name in _XWIN:
+            return bool(cargo.args and cargo.args[0] in _CROSS_VERBS)
         return cargo.name in _BUILD
     if prog.via_soldr and prog.name in _SOLDR_VERBS:
         return True
@@ -271,6 +288,10 @@ class _Route:
 def _step_reach(root: Path, event: str, job: gha.JobAst) -> Reach:
     result = Reach.NO
     for step in job.steps:
+        if step.uses and step.uses.value.startswith(_MATURIN_ACTION):
+            command = next((f.value for f in step.with_inputs if f.key in _COMMAND_INPUT), "")
+            if command in _MATURIN_BUILDS:
+                result = _combine(result, _guard(step.if_field, event), either=True)
         if step.run_field and _shell_build(root, step.run_field.value):
             result = _combine(result, _guard(step.if_field, event), either=True)
     return result
