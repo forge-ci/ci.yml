@@ -17898,22 +17898,6 @@
             {
                 "code": "reportDictRecord",
                 "range": {
-                    "startColumn": 23,
-                    "endColumn": 43,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportDictRecord",
-                "range": {
-                    "startColumn": 56,
-                    "endColumn": 65,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportDictRecord",
-                "range": {
                     "startColumn": 25,
                     "endColumn": 45,
                     "lineCount": 1
@@ -17940,62 +17924,6 @@
                 "range": {
                     "startColumn": 23,
                     "endColumn": 36,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportDictRecord",
-                "range": {
-                    "startColumn": 19,
-                    "endColumn": 39,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUntypedDictAccess",
-                "range": {
-                    "startColumn": 63,
-                    "endColumn": 76,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUntypedDictAccess",
-                "range": {
-                    "startColumn": 75,
-                    "endColumn": 103,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUntypedDictAccess",
-                "range": {
-                    "startColumn": 15,
-                    "endColumn": 30,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUntypedDictAccess",
-                "range": {
-                    "startColumn": 18,
-                    "endColumn": 33,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUntypedDictAccess",
-                "range": {
-                    "startColumn": 54,
-                    "endColumn": 68,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportUntypedDictAccess",
-                "range": {
-                    "startColumn": 78,
-                    "endColumn": 107,
                     "lineCount": 1
                 }
             },
@@ -18036,14 +17964,6 @@
                 "range": {
                     "startColumn": 23,
                     "endColumn": 42,
-                    "lineCount": 1
-                }
-            },
-            {
-                "code": "reportEnumValueLeakage",
-                "range": {
-                    "startColumn": 21,
-                    "endColumn": 32,
                     "lineCount": 1
                 }
             }
