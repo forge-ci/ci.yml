@@ -44,7 +44,9 @@ CONFORMANCE_POLICY_TAG = f"{CONFORMANCE_POLICY_ID} (expires {CONFORMANCE_POLICY_
 # Every version the checker states comes from these constants.
 FLEET_RUST_TOOLCHAIN = "nightly-2026-11-13"
 FLEET_RUSTC_VERSION = "1.102.0-nightly"
-FLEET_DYLINT_VERSION = "6.6.0"
+FLEET_DYLINT_VERSION = "6.8.0"
+# Accepted until every repository has moved to `FLEET_DYLINT_VERSION`; then drop it.
+TRANSITION_DYLINT_VERSIONS: frozenset[str] = frozenset({"6.6.0"})
 _FLEET_PAIR = f"`{FLEET_RUST_TOOLCHAIN}` (rustc {FLEET_RUSTC_VERSION}) with Dylint {FLEET_DYLINT_VERSION}"
 _FLEET_REASON = "with one compiler, Clippy and Dylint share compiled dependencies"
 
@@ -323,7 +325,7 @@ def _section_allowed(text: str, header_name: str) -> bool:
     return any(allowed(entry.text, RULE) for entry in _table_section_lines(text, header_name))
 
 
-def _section_line(text: str, header_name: str) -> int | None:
+def section_line(text: str, header_name: str) -> int | None:
     lines = _table_section_lines(text, header_name)
     return lines[0].lineno if lines else None
 
@@ -370,9 +372,18 @@ def _table_problem(policy: SoldrToolchainPolicy) -> str | None:
         return f"[{policy.source}] pins Rust to {policy.effective_pin!r}"
     if policy.nightly not in (None, FLEET_RUST_TOOLCHAIN):
         return f"[{policy.source}] sets `nightly = {policy.nightly!r}`"
-    if policy.dylint not in (None, FLEET_DYLINT_VERSION):
+    if policy.dylint not in (None, FLEET_DYLINT_VERSION, *TRANSITION_DYLINT_VERSIONS):
         return f"[{policy.source}] sets `dylint = {policy.dylint!r}`"
     return None
+
+
+def uses_fleet_pair(repo_root: Path) -> bool:
+    """The repository names the fleet compiler, and no Dylint other than the current one."""
+
+    policy = parse_soldr_toolchain_policy(repo_root)
+    return read_rust_toolchain_channel(repo_root) == FLEET_RUST_TOOLCHAIN and (
+        policy is None or (_table_problem(policy) is None and policy.dylint in (None, FLEET_DYLINT_VERSION))
+    )
 
 
 def check_rust_035(repo_root: Path) -> list[Finding]:
@@ -404,7 +415,7 @@ def check_rust_035(repo_root: Path) -> list[Finding]:
     cargo_text = read_source_text(repo_root / "Cargo.toml") or ""
 
     if policy is not None:
-        line = _section_line(cargo_text, policy.source)
+        line = section_line(cargo_text, policy.source)
         if policy.invalid_reason is not None:
             findings.append(
                 Finding(

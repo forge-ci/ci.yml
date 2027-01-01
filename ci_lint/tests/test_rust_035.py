@@ -61,7 +61,14 @@ class Rust035FleetToolchainTests(_RepoTest):
     def test_fleet_pair_is_the_owner_decision(self) -> None:
         self.assertEqual("nightly-2026-11-13", FLEET_RUST_TOOLCHAIN)
         self.assertEqual("1.102.0-nightly", FLEET_RUSTC_VERSION)
-        self.assertEqual("6.6.0", FLEET_DYLINT_VERSION)
+        self.assertEqual("6.8.0", FLEET_DYLINT_VERSION)
+
+    def test_green_the_previous_dylint_is_accepted_during_the_transition(self) -> None:
+        self.write("rust-toolchain.toml", _FLEET_FILE)
+        for version, statuses in (("6.6.0", []), ("6.8.0", []), ("6.7.0", [Status.NEEDS_REVIEW])):
+            with self.subTest(version=version):
+                self.write("Cargo.toml", _soldr_table(f'channel = "{FLEET_RUST_TOOLCHAIN}"\ndylint = "{version}"'))
+                self.assertEqual(statuses, [f.status for f in check_rust_035(self.root)])
 
     def test_green_fleet_nightly_in_rust_toolchain_passes_without_a_comment(self) -> None:
         self.write("Cargo.toml", "[workspace]\nmembers = []\n")

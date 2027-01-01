@@ -14,7 +14,9 @@ installed" raw-log failure.
 
 from __future__ import annotations
 
+import tempfile
 import unittest
+from pathlib import Path
 
 from ci_lint.runtime.dylint import DylintCoverageError, compute_dylint_coverage, render_text
 from ci_lint.schema import load_ci_toml
@@ -51,6 +53,29 @@ class DylintCoverageRuntimeTest(unittest.TestCase):
         self.assertEqual((), report.findings)
         self.assertEqual(ALL_SIX_TARGETS, report.covered_targets)
         self.assertEqual(6, len(report.required))
+
+    def _combined_pass(self, flag: str) -> Path:
+        """The green log, with its Dylint command as a combined pass (soldr#6015)."""
+
+        green = (self.repo / "logs" / "template-dylint-green.log").read_text(encoding="utf-8")
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        log = Path(scratch.name) / "combined.log"
+        combined = green.replace("soldr dylint --all ", f"soldr cargo dylint {flag} --all ")
+        self.assertNotEqual(green, combined)
+        _ = log.write_text(combined, encoding="utf-8")
+        return log
+
+    def test_a_combined_clippy_and_dylint_pass_covers_every_declared_target(self) -> None:
+        report = compute_dylint_coverage(self.ci, [self._combined_pass("--with-clippy")])
+        self.assertEqual((), report.findings)
+
+    def test_a_combined_pass_with_narrower_dylint_targets_is_not_full_coverage(self) -> None:
+        # `--all-targets` is then Clippy's selection; the libraries check lib and bins only.
+        report = compute_dylint_coverage(self.ci, [self._combined_pass("--with-clippy=lib,bins")])
+        # The host still counts, from the log's "Checking with toolchain" line.
+        self.assertEqual(frozenset({"x86_64-unknown-linux-gnu"}), report.covered_targets)
+        self.assertEqual(5, len(report.findings))
 
     def test_results_json_shape_covers_every_declared_target(self) -> None:
         report = compute_dylint_coverage(self.ci, [self.repo / "results" / "template-dylint-green.json"])
