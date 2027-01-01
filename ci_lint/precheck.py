@@ -83,6 +83,7 @@ from ci_lint.rules.release_parallelism import check_rel_015
 from ci_lint.rules.release_recompute import check_rel_007
 from ci_lint.rules.release_sdist_gate import check_rel_011
 from ci_lint.rules.release_symbols import check_rel_009
+from ci_lint.rules.rust_accept_loop import check_rust_046
 from ci_lint.rules.rust_async_guards import check_rust_019
 from ci_lint.rules.rust_ban_redb import check_rust_040
 from ci_lint.rules.rust_concurrency_hygiene import check_rust_037, check_rust_038
@@ -444,6 +445,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_rust_038(repo_root))
         all_findings.extend(check_rust_040(repo_root))
         all_findings.extend(check_rust_045(repo_root))
+        all_findings.extend(check_rust_046(repo_root, repo_files=repo_files))
         all_findings.extend(check_rust_035(repo_root))
         all_findings.extend(check_rust_036_toolchain_conformance(repo_root))
         all_findings.extend(check_rust_037_integration_tests(repo_root, repo_files=repo_files))
