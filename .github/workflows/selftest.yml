@@ -1,0 +1,47 @@
+# ci.yml's own tests. Every other repository pins this one, and some tests
+# depend on the date, so they also run nightly. Linux only (GEN-050).
+name: Self test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 8 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: selftest-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uvx ruff@0.15.22 check .
+      - run: uvx ruff@0.15.22 format --check .
+      # `lock` fails on an error that is not in .pyrighter/baseline.json.
+      - run: uvx pyrighter@0.8.1 --baselinemode lock ci_lint
+
+  test:
+    name: Tests ${{ matrix.group }}/3
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        group: [1, 2, 3]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - run: uv run --no-project --python 3.13 --with pytest --with pytest-xdist --with pytest-split --with pyyaml --with ruff python -m pytest ci_lint/tests -q -n auto -p no:cacheprovider --splits 3 --group ${{ matrix.group }}
