@@ -18,7 +18,7 @@ from pathlib import Path
 from ci_lint import repo_identity
 from ci_lint.finding import Finding, Status
 from ci_lint.gha_ast import parse_expression
-from ci_lint.rules.deadlines import check_wf_005
+from ci_lint.rules.deadlines import check_wf_005, check_wf_006
 from ci_lint.schema import CiToml
 from ci_lint.workflow_scan import (
     ParsedYamlFile,
@@ -69,9 +69,10 @@ WORKFLOW_FILE_RULES: tuple[str, ...] = (
     "WF-002",
     "WF-003",
     "WF-005",
+    "WF-006",
     "CT-004",
 )
-ACTION_FILE_RULES: tuple[str, ...] = ("SEC-004", "WF-003", "WF-005")
+ACTION_FILE_RULES: tuple[str, ...] = ("SEC-004", "WF-003", "WF-005", "WF-006")
 
 
 def _needs_review_for_unparsed(files: list[ParsedYamlFile], rules: tuple[str, ...]) -> list[Finding]:
@@ -1066,6 +1067,7 @@ def check_group2(ci: CiToml, repo_root: Path) -> list[Finding]:
     findings.extend(check_wf_003(workflows, actions))
     findings.extend(check_wf_004(workflows))
     findings.extend(check_wf_005(repo_root, workflows, actions))
+    findings.extend(check_wf_006(repo_root, workflows, actions))
     findings.extend(check_gen_002(workflows))
     findings.extend(check_ct_004(ci, workflows))
     return findings

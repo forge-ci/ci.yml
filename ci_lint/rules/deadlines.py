@@ -1,4 +1,4 @@
-"""WF-005: every wait on a network store has a deadline.
+"""WF-005 and WF-006: a wait on a network store ends, and says so.
 
 A fallback starts only after the first attempt gives up. Measured 2027-01-01
 (soldr run 53125980816): an artifact fetch with an `actions/download-artifact`
@@ -23,6 +23,16 @@ ci.toml, with its issue and expiry date, works as for any other rule.
 
 Job `timeout-minutes` is `WF-001`'s, not this rule's. Findings are
 `needs_review`.
+
+WF-006: the step that sends a job down the slow path says why, with a
+`::warning::`, an `::error::` or a line in `$GITHUB_STEP_SUMMARY`. A fallback
+nobody is told about looks like ordinary CI and stays for weeks. It covers a
+store step whose output a later step tests as its way around, and only what
+the script itself writes: `<name>=false` must be announced in the same shell
+branch; `<name>=$var`, or only `<name>=true`, needs an announcement somewhere
+in the script. An output written by a program the script calls is not
+provable and is left alone. The GATE-008 report already does this for a
+rejected lint proof, and `actions/pool-select` for a hosted fallback.
 """
 
 from __future__ import annotations
@@ -36,7 +46,14 @@ from ci_lint.workflow_scan import ParsedYamlFile, as_dict, as_list, jobs_of
 from ci_lint.yaml_io import LoadStatus, YamlValue
 
 WF_005 = "WF-005"
+WF_006 = "WF-006"
 MAX_DEADLINE_MINUTES = 5
+
+# A workflow command or the step summary.
+_ANNOUNCE = re.compile(r"::(?:warning|error)\b|GITHUB_STEP_SUMMARY")
+# The lines that open and close one shell (or PowerShell) branch.
+_OPENS = re.compile(r"^\s*(?:if|elif|else|case)\b|\bthen\s*$|\{\s*$|^\s*[^()\s]+\)\s*$")
+_CLOSES = re.compile(r"^\s*(?:fi|else|elif|esac)\b|^\s*\}|;;\s*$")
 
 # GitHub's artifact store. `actions/cache*` is left out on purpose: `cache-hit != 'true'` is the
 # ordinary miss path, not a way around a stalled store, and the action bounds its own download.
@@ -283,6 +300,64 @@ def check_wf_005(repo_root: Path, workflows: list[ParsedYamlFile], actions: list
                         "`timeout-minutes` fails the step, and a fallback without `!cancelled()` or `failure()` "
                         "is then skipped. A deadline the checker cannot read takes "
                         f"`# ci-lint: allow {WF_005} <reason>` on the step"
+                    ),
+                )
+            )
+    return findings
+
+
+def _branch_of(lines: list[str], at: int) -> str:
+    """The shell branch around line `at`: from its opener to its closer."""
+
+    start = at
+    while start > 0 and not _OPENS.search(lines[start]):
+        start -= 1
+    end = at
+    while end + 1 < len(lines) and not _CLOSES.search(lines[end]) and not _CLOSES.search(lines[end + 1]):
+        end += 1
+    return "\n".join(lines[start : end + 1])
+
+
+def _silent_write(script: str, output: str) -> bool:
+    """Whether the script can send the job to the slow path without saying so."""
+
+    lines = _command_lines(script)
+    name = re.escape(output)
+    written = [i for i, line in enumerate(lines) if "GITHUB_OUTPUT" in line and re.search(rf"\b{name}=", line)]
+    if not written:
+        return False  # written elsewhere, by a program the script calls
+    failing = [i for i in written if re.search(rf"\b{name}=false\b", lines[i])]
+    if failing:
+        return not all(_ANNOUNCE.search(_branch_of(lines, i)) for i in failing)
+    # `name=$var`, or only `name=true` with the failure left unset.
+    return not any(map(_ANNOUNCE.search, lines))
+
+
+def check_wf_006(repo_root: Path, workflows: list[ParsedYamlFile], actions: list[ParsedYamlFile]) -> list[Finding]:
+    findings: list[Finding] = []
+    lists = _step_lists(repo_root, workflows, composite=False) + _step_lists(repo_root, actions, composite=True)
+    for group in lists:
+        for index, step in enumerate(group.steps):
+            text = group.text(index)
+            if WF_006 in text.allows or not _uses_store(step):
+                continue
+            fallback = _fallback_of(group.steps, index)
+            if fallback is None or fallback.output is None or not _silent_write(step.script, fallback.output):
+                continue
+            findings.append(
+                Finding(
+                    rule=WF_006,
+                    path=group.path,
+                    line=text.line or None,
+                    status=Status.NEEDS_REVIEW,
+                    message=(
+                        f"{group.where} step '{step.label}' can send the job to its slower path without a word: "
+                        f"{fallback.why}, and the script writes '{fallback.output}' without announcing the reason"
+                    ),
+                    fix=(
+                        'in the branch that fails, `echo "::warning::<what failed and why>; falling back to '
+                        '<what>"` (or append that line to `$GITHUB_STEP_SUMMARY`). A fallback that is reported '
+                        f"elsewhere takes `# ci-lint: allow {WF_006} <reason>` on the step"
                     ),
                 )
             )
