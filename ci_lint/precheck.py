@@ -66,6 +66,7 @@ from ci_lint.rules.packaging import NATIVE_WHEEL_PROFILES, check_group8
 from ci_lint.rules.pipeline_circuit_breaker import check_pipe_001
 from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011
 from ci_lint.rules.pkg_sdist_pax import check_pkg_012
+from ci_lint.rules.platform_runners import check_gen_050
 from ci_lint.rules.pool_select_faults import check_gen_040
 from ci_lint.rules.pool_select_policy import check_gen_034
 from ci_lint.rules.private_hosted import check_run_008
@@ -359,6 +360,7 @@ def _workflow_findings(repo_root: Path) -> list[Finding]:
         + check_gen_039(repo_root)
         + check_gate_008_repo(repo_root)
         + check_gen_047(repo_root)
+        + check_gen_050(repo_root)
         + check_gen_048(repo_root, consumer)
         + check_rust_017(repo_root, consumer)
         + yaml_unavailable_findings(repo_root)
@@ -453,6 +455,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         opt_outs = evaluate_rust_042(repo_root, scan).opt_outs
         all_findings.extend(check_gen_039(repo_root, scan))
         all_findings.extend(check_gen_047(repo_root))
+        all_findings.extend(check_gen_050(repo_root))
         all_findings.extend(check_gen_048(repo_root, consumer))
         all_findings.extend(check_gen_035(ci, repo_root))
         all_findings.extend(check_ghapi_001(repo_root))
