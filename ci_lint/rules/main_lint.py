@@ -229,6 +229,27 @@ def _scan(
                 proof.rejected.append(f"{source.path}:{job_id}")
 
 
+_CHANGE_EVENTS = frozenset({"push", "pull_request", "pull_request_target", "merge_group"})
+
+
+def is_nightly_full_lint(doc: dict[str, JsonValue], job_id: str) -> bool:  # pyrighter: edge
+    """The nightly half of GATE-023: a schedule-only job linting everything, unnarrowed."""
+
+    triggers = frozenset(str(name) for name in get_on_section(doc))
+    if "schedule" not in triggers or triggers & _CHANGE_EVENTS:
+        return False
+    job = jobs_of(doc).get(job_id)
+    if job is None or job.get("continue-on-error") or not _job_runs(doc, job_id, "schedule", frozenset()):
+        return False
+    lints = [step for step in steps_of(job) if "soldr lint" in str(step.get("run", ""))]
+    return bool(lints) and all(
+        _Suite.RUST in _suites(str(step.get("run", "")), _NARROWING + _PARTIAL)
+        and _runs_on(doc, step.get("if"), "schedule")
+        and not step.get("continue-on-error")
+        for step in lints
+    )
+
+
 def _push_is_unfiltered(doc: dict[str, JsonValue]) -> bool:
     """No push that changes code is filtered out."""
 
