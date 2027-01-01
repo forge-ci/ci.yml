@@ -138,6 +138,13 @@ class PathTests(_Repo):
         external = "  call:\n    uses: org/repo/.github/workflows/x.yml@v1\n    with: {os: windows-latest}\n"
         self.assertEqual(self.check("pull_request", external), [Status.NEEDS_REVIEW])
 
+    def test_self_repository_uses_is_local(self) -> None:
+        # GitHub's `$/` means this repository at the running commit.
+        self.workflow("inner.yml", "on: workflow_call\njobs:\n" + _job("macos-15"))
+        call = "  call:\n    uses: $/.github/workflows/inner.yml\n"
+        self.assertEqual(self.check("pull_request", call), [Status.VIOLATION])
+        self.assertIn("inner.yml#", self.findings()[0].message)
+
     def test_linux_cross_build_is_gen_047(self) -> None:
         for step in (
             "run: maturin build --target x86_64-pc-windows-msvc",
