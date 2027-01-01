@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import quote
 
+from ci_lint.author_access import author_id, resolve_write_access
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.gate_trust import TrustDecision, TrustInput, decide
 from ci_lint.github_api import FetchStatusFn, GitHubApiError
@@ -761,6 +762,8 @@ def _build_pr_input(
         base_repo=_text(pull, "base", "repo", "full_name"),
         labels=labels,
         author_login=_text(pull, "user", "login"),
+        author_id=author_id(pull),
+        author_type=_text(pull, "user", "type"),
         external_receipts=external_receipts,
         base_anchor=base_anchor,
     )
@@ -862,6 +865,7 @@ def decide_merge_group(
         external_receipts=external_receipts,
         base_anchor=resolved_anchor,
     )
+    pr_input = resolve_write_access(pr_input, fetch=fetch, token=token)
     credit = ""
     granted_reason = "trusted"
     if facts.inexact is not None:

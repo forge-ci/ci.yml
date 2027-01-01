@@ -26,6 +26,9 @@ Reason codes (`trust_reason` output): `trusted`, `shadow` (would trust;
 mode = shadow), `not-pull-request`, `not-opted-in`, `base-unavailable`,
 `full-label`, `fork`, `author-not-trusted`, `head-not-attested`,
 `lanes-missing`, `surface-changed`, `audit-sample`.
+
+An author is trusted when `author_association` shows write access, or else
+when GitHub's permission lookup does (`ci_lint/author_access.py`).
 """
 
 from __future__ import annotations
@@ -57,6 +60,7 @@ from ci_lint.toml_cursor import Cursor, TomlValue
 
 if TYPE_CHECKING:
     from ci_lint.attestations import Definition
+    from ci_lint.author_access import AccessLookup
     from ci_lint.local_gate import GateConfig
     from ci_lint.proof_v3 import BaseAnchor, ExternalPrReceipt
 
@@ -161,6 +165,9 @@ class TrustInput:
     author_login: str | None = None
     external_receipts: tuple[ExternalPrReceipt, ...] = ()
     base_anchor: BaseAnchor | None = None
+    author_id: int | None = None
+    author_type: str | None = None  # "User" or "Bot"
+    access: AccessLookup | None = None  # set by `author_access.resolve_write_access`
 
 
 @dataclass(frozen=True)

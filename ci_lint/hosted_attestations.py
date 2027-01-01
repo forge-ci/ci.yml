@@ -7,6 +7,7 @@ from pathlib import Path
 from ci_lint.attestations import Definition, JobDecision, LaneMaxAge, decide_jobs, definition_problems
 from ci_lint.attestations import load_definition as load_attestation_definition
 from ci_lint.attestations import verify_commit as verify_attestations
+from ci_lint.author_access import author_id, resolve_write_access
 from ci_lint.cargo_messages import JsonValue
 from ci_lint.gate_trust import TRUSTED_ASSOCIATIONS, TrustInput, decide
 from ci_lint.github_api import FetchStatusFn
@@ -121,6 +122,8 @@ def trust_input(payload: dict[str, JsonValue], event: str, sha: str) -> TrustInp
         labels=labels,
         title_tags=tuple(extract_bracket_tokens(title)) if isinstance(title, str) else (),
         author_login=text(pr, "user", "login"),
+        author_id=author_id(pr),
+        author_type=text(pr, "user", "type"),
     )
 
 
@@ -192,6 +195,7 @@ def verified_jobs(
         external_receipts=external_receipts,
         base_anchor=base_anchor,
     )
+    inp = resolve_write_access(inp)
     if not inp.base_sha:
         return ()
     outputs = _verifier_outputs(repo, workflow, inp.base_sha, needs)
