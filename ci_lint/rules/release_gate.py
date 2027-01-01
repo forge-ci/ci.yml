@@ -51,6 +51,7 @@ from pathlib import Path
 
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.schema import CiToml
 
 GH_JSON_FLAGS: frozenset[str] = frozenset({"--json", "-q"})
@@ -116,12 +117,12 @@ def _scan_file_for_rel001(path: Path, repo_rel: str) -> list[Finding]:
     except (OSError, UnicodeDecodeError):
         return []
     try:
-        tree = ast.parse(source, filename=str(path))
+        tree = parse_module(source, filename=str(path))
     except SyntaxError:
         return []
 
     findings: list[Finding] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call) or not _is_subprocess_call(node):
             continue
         argv = _argv_from_call(node)
@@ -307,10 +308,10 @@ def check_rel_005(repo_root: Path) -> list[Finding]:
         if _has_run_download(source):
             continue
         try:
-            tree = ast.parse(source, filename=str(path))
+            tree = parse_module(source, filename=str(path))
         except SyntaxError:
             continue
-        for node in ast.walk(tree):
+        for node in walk(tree):
             if not isinstance(node, ast.Call):
                 continue
             rebuild = _is_rebuild_call(node)

@@ -38,6 +38,7 @@ from ci_lint.rules.command_scan import (
 )
 from ci_lint.rules.rust_async_guards import _load_toml, _member_dirs, _table
 from ci_lint.rules.test_invocations import allowed
+from ci_lint.run_cache import per_run, walk
 from ci_lint.toml_cursor import TomlValue
 
 PROFILE_RULE = "RUST-041"
@@ -298,7 +299,7 @@ def _python_flag_sites(source: SourceFile) -> list[FlagSite]:
     if tree is None:
         return []
     lines = source.text.splitlines()
-    found: list[SourceLine] = [node_source(lines, n) for n in ast.walk(tree) if _python_sets_flags(n)]
+    found: list[SourceLine] = [node_source(lines, n) for n in walk(tree) if _python_sets_flags(n)]
     stem = Path(source.path).stem
     return [FlagSite(source.path, item.line, item.text, stem, source.kind) for item in found]
 
@@ -434,6 +435,7 @@ def _config_report(repo_root: Path) -> FlagReport:
     return FlagReport(tuple(findings), tuple(opt_outs))
 
 
+@per_run
 def evaluate_rust_042(repo_root: Path, scan: Scan | None = None) -> FlagReport:
     reports = [_config_report(repo_root)]
     for source in (scan or scan_repo(repo_root)).sources:

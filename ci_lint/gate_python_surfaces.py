@@ -11,6 +11,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path, PurePosixPath
 
+from ci_lint.run_cache import parse_module, walk
+
 
 def _module_paths(base: PurePosixPath, name: str, tracked: set[str]) -> set[str]:
     parts = (*base.parts, *filter(None, name.split(".")))
@@ -47,12 +49,12 @@ def _imports(
     search_roots: tuple[PurePosixPath, ...] = (),
 ) -> set[str]:
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except SyntaxError:
         # Unknown import structure cannot authorize a narrower surface.
         return {str(PurePosixPath(source).parent / "**")}
     result: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.ImportFrom):
             result.update(_from_paths(node, source, tracked, search_roots))
         elif isinstance(node, ast.Import):

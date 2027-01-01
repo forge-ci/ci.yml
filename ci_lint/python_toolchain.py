@@ -9,6 +9,7 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.soldr_lint_steps import pins_soldr_below
 from ci_lint.toml_cursor import TomlValue
 from ci_lint.yaml_io import YamlValue, load_yaml_file
@@ -190,11 +191,11 @@ def runner_commands(path: Path) -> Iterator[list[str]]:
     """Argv lists a script hands to `subprocess` or to a runner function it defines
     itself (`run([sys.executable, "-m", "basedpyright"])`). Non-literal words are empty."""
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"))
+        tree = parse_module(path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError, ValueError):
         return
     own = {node.name for node in tree.body if isinstance(node, ast.FunctionDef)}
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call) or not node.args or not isinstance(node.args[0], (ast.List, ast.Tuple)):
             continue
         func = node.func
@@ -230,10 +231,10 @@ def _python(text: str, tools: frozenset[str]) -> Iterator[tuple[str, ...]]:
     if not _may_contain_tool_literal(text, tools):
         return
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except SyntaxError:
         return
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, (ast.List, ast.Tuple)):
             command = lint_command(_literal_words(node.elts), tools)
             if command:

@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from ci_lint.finding import Finding, Status
+from ci_lint.run_cache import parse_module, walk
 
 if TYPE_CHECKING:
     from ci_lint.gate_trust import WorkflowFacts, WorkflowJob
@@ -411,14 +412,14 @@ def _safe_parse_planner_ast(repo_root: Path | None, script_path: str | None) -> 
     if not candidate.is_file() or candidate.suffix not in _PY_SUFFIXES:
         return None
     try:
-        return ast.parse(candidate.read_text(encoding="utf-8"), filename=script_path)
+        return parse_module(candidate.read_text(encoding="utf-8"), filename=script_path)
     except (OSError, SyntaxError):
         return None
 
 
 def _expr_idents(node: ast.expr) -> frozenset[str]:
     names: set[str] = set()
-    for item in ast.walk(node):
+    for item in walk(node):
         if isinstance(item, ast.Name):
             names.add(item.id)
         elif isinstance(item, ast.Attribute):
@@ -445,7 +446,7 @@ def _is_verified_verdict_cmp(node: ast.expr) -> bool:
 
 
 def _expr_mentions_pr_attest(node: ast.expr) -> bool:
-    for item in ast.walk(node):
+    for item in walk(node):
         if isinstance(item, ast.Name) and item.id in _PR_ATTEST_VAR_NAMES:
             return True
         if isinstance(item, ast.Attribute) and item.attr in _PR_ATTEST_VAR_NAMES:
@@ -683,7 +684,7 @@ def _collect_skip_sites(
 
 def _ctor_kwarg_exprs(fn: ast.FunctionDef, dataclass_name: str, field_name: str) -> tuple[ast.expr, ...]:
     exprs: list[ast.expr] = []
-    for node in ast.walk(fn):
+    for node in walk(fn):
         if not isinstance(node, ast.Call):
             continue
         callee = (
@@ -768,7 +769,7 @@ def _any_ctor_field_coupled(
         if not isinstance(node, ast.FunctionDef):
             continue
         bindings = _extract_fn_bindings(node)
-        for call in ast.walk(node):
+        for call in walk(node):
             if not isinstance(call, ast.Call):
                 continue
             for kw in call.keywords:

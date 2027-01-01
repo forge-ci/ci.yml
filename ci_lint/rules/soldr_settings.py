@@ -37,6 +37,7 @@ from ci_lint.rules.command_scan import (
     yaml_command_lines,
 )
 from ci_lint.rules.test_invocations import ENV_DESTINATION, split_with_assignments
+from ci_lint.run_cache import walk
 from ci_lint.toml_cursor import Cursor
 
 
@@ -78,29 +79,39 @@ def _aliases(tree: ast.Module) -> set[str]:
     """Include path factories returning a Soldr executable, e.g. a matrix driver."""
     factories = {
         fn.name
-        for fn in ast.walk(tree)
+        for fn in walk(tree)
         if isinstance(fn, ast.FunctionDef)
         if any(isinstance(stmt, ast.Return) and stmt.value and _soldr_path(stmt.value, set()) for stmt in fn.body)
     }
     aliases: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Assign):
             continue
-        factory = any(isinstance(c, ast.Call) and call_name(c.func) in factories for c in ast.walk(node.value))
+        factory = any(isinstance(c, ast.Call) and call_name(c.func) in factories for c in walk(node.value))
         if factory or _soldr_path(node.value, aliases):
             aliases.update(t.id for t in node.targets if isinstance(t, ast.Name))
     return aliases
 
 
+def _names_soldr(tree: ast.Module) -> bool:
+    """`_soldr_path` can only match a literal or a name that spells soldr."""
+
+    return any(
+        "soldr" in str(node.value if isinstance(node, ast.Constant) else node.id).lower()
+        for node in walk(tree)
+        if isinstance(node, (ast.Constant, ast.Name))
+    )
+
+
 def _soldr_argv(src: SourceFile) -> Iterator[Command]:
     """Include variadic launchers, executable aliases and conditional splats."""
     tree = parse_python(src.text)
-    if tree is None:
+    if tree is None or not _names_soldr(tree):
         return
     aliases = _aliases(tree)
     context = SubprocessContext(tree)
     compared = compared_literals(tree, context.launchers)
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if id(node) in compared:
             continue
         if isinstance(node, (ast.List, ast.Tuple)):
@@ -114,7 +125,7 @@ def _soldr_argv(src: SourceFile) -> Iterator[Command]:
         tokens = ["soldr"]
         for arg in argv[1:]:
             if isinstance(arg, ast.Starred):
-                tokens.extend(element_token(v) for v in ast.walk(arg) if isinstance(v, ast.Constant))
+                tokens.extend(element_token(v) for v in walk(arg) if isinstance(v, ast.Constant))
             else:
                 tokens.append(element_token(arg))
         yield Command(tuple(tokens), src.path, node.lineno, "", context.directory(node))
@@ -583,7 +594,7 @@ _PUTENV = "putenv"
 
 def _putenv_names(tree: ast.Module) -> set[str]:
     names = {"os.putenv"}
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.Import):
             names.update(f"{alias.asname}.putenv" for alias in node.names if alias.name == _OS and alias.asname)
         elif isinstance(node, ast.ImportFrom) and node.module == _OS and not node.level:

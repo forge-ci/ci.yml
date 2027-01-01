@@ -27,6 +27,7 @@ from types import MappingProxyType
 from ci_lint.gha_ast import composite_steps, extract_inline_comment, parse_workflow_ast
 from ci_lint.rules.shell_substitutions import shell_bodies
 from ci_lint.rules.tools import CI_SCRIPT_RE, ENV_ASSIGN_RE, SUBPROCESS_METHODS
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.workflow_scan import (
     as_dict,
     as_list,
@@ -408,11 +409,11 @@ def script_calls(path: Path) -> list[ScriptCall]:  # noqa: C901
         if cached is not None:
             return list(cached)
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_module(path.read_text(encoding="utf-8"), filename=str(path))
     except (SyntaxError, UnicodeDecodeError, OSError):
         return []
     out: list[ScriptCall] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call) or not node.args:
             continue
         func = node.func
@@ -462,12 +463,12 @@ def script_string_constants(path: Path) -> list[StringConstant]:
         if cached is not None:
             return list(cached)
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        tree = parse_module(path.read_text(encoding="utf-8"), filename=str(path))
     except (SyntaxError, UnicodeDecodeError, OSError):
         return []
     out = [
         StringConstant(n.value, n.lineno)
-        for n in ast.walk(tree)
+        for n in walk(tree)
         if isinstance(n, ast.Constant) and isinstance(n.value, str)
     ]
     if key is not None:

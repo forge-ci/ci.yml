@@ -41,6 +41,7 @@ from pathlib import Path
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.test_invocations import allowed, iter_run_lines, split_commands
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.toml_cursor import TomlValue
 
 RULE = "PKG-012"
@@ -270,12 +271,12 @@ def _bad_tarfile_format_name(node: ast.AST) -> str | None:
 
 def _scan_tarfile_calls_in_source(rel: str, text: str) -> list[Finding]:
     try:
-        tree = ast.parse(text, filename=rel)
+        tree = parse_module(text, filename=rel)
     except SyntaxError:
         return []
     lines = text.splitlines()
     findings: list[Finding] = []
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call) or not _is_tarfile_open_call(node):
             continue
         bad_fmt = next(

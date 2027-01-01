@@ -18,6 +18,7 @@ from ci_lint.finding import Finding
 from ci_lint.repo_files import list_repo_files
 from ci_lint.rules.pkg_abi3 import check_pkg_008
 from ci_lint.rules.pkg_one_compile import check_pkg_009
+from ci_lint.run_cache import parse_module, walk
 from ci_lint.schema import CiToml, CliBinary
 from ci_lint.toml_cursor import TomlValue
 from ci_lint.workflow_scan import as_dict, jobs_of, load_workflows, steps_of
@@ -314,11 +315,11 @@ def check_pkg_005(repo_root: Path) -> list[Finding]:
     py_files = [repo_root / rel for rel in list_repo_files(repo_root) if rel.startswith("src/") and rel.endswith(".py")]
     for f in py_files:
         try:
-            tree = ast.parse(f.read_text(encoding="utf-8"), filename=str(f))
+            tree = parse_module(f.read_text(encoding="utf-8"), filename=str(f))
         except (SyntaxError, OSError, UnicodeDecodeError):
             continue
         rel = f.relative_to(repo_root).as_posix()
-        for node in ast.walk(tree):
+        for node in walk(tree):
             if isinstance(node, ast.Try) and _imports_native(node) and _catches_import_error(node):
                 findings.append(
                     Finding(

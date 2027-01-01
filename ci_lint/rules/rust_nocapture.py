@@ -47,6 +47,7 @@ from ci_lint.rules.test_invocations import (
     script_string_constants,
     source_line,
 )
+from ci_lint.run_cache import parse_module, walk
 
 RULE = "RUST-017"
 NOCAPTURE_FLAGS: frozenset[str] = frozenset({"--no-capture", "--nocapture"})
@@ -138,10 +139,10 @@ def _calls_cargo_test_helper(script: Path) -> bool:
     are trusted; the resulting argv stays dynamic (needs_review)."""
 
     try:
-        tree = ast.parse(script.read_text(encoding="utf-8"), filename=str(script))
+        tree = parse_module(script.read_text(encoding="utf-8"), filename=str(script))
     except (SyntaxError, UnicodeDecodeError, OSError):
         return False
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if not isinstance(node, ast.Call) or not node.args:
             continue
         func = node.func

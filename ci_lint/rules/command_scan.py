@@ -39,6 +39,7 @@ from ci_lint.rules.test_invocations import (
     split_with_assignments,
 )
 from ci_lint.rules.tools import SUBPROCESS_METHODS
+from ci_lint.run_cache import parse_module, per_run, walk
 from ci_lint.toml_cursor import Cursor, TomlValue
 
 DYNAMIC = "<dyn>"  # one non-literal argv element of a Python list
@@ -501,7 +502,7 @@ def _node_tokens(node: ast.AST, context: SubprocessContext) -> list[tuple[str, .
 
 def parse_python(text: str) -> ast.Module | None:
     try:
-        return ast.parse(text)
+        return parse_module(text)
     except (SyntaxError, ValueError):
         return None
 
@@ -516,10 +517,10 @@ def node_source(lines: list[str], node: ast.AST) -> SourceLine:
 
 def _launches_item(loop: ast.For | ast.AsyncFor, launchers: set[ast.Call]) -> bool:
     """Keep nested argv literals when the loop passes them to a launcher."""
-    names = {item.id for item in ast.walk(loop.target) if isinstance(item, ast.Name)}
-    for call in ast.walk(loop):
+    names = {item.id for item in walk(loop.target) if isinstance(item, ast.Name)}
+    for call in walk(loop):
         if isinstance(call, ast.Call) and (call in launchers or _PY_RUNNER_RE.search(call_name(call.func))):
-            if any(isinstance(item, ast.Name) and item.id in names for item in ast.walk(call)):
+            if any(isinstance(item, ast.Name) and item.id in names for item in walk(call)):
                 return True
     return False
 
@@ -530,7 +531,7 @@ def compared_literals(tree: ast.Module, launchers: set[ast.Call]) -> set[int]:
     or blocks a command does not run it."""
 
     out: set[int] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, (ast.For, ast.AsyncFor, ast.comprehension)):
             if isinstance(node.iter, (ast.List, ast.Tuple)):
                 out.add(id(node.iter))
@@ -539,7 +540,7 @@ def compared_literals(tree: ast.Module, launchers: set[ast.Call]) -> set[int]:
         if isinstance(node, ast.Compare):
             for side in (node.left, *node.comparators):
                 if isinstance(side, (ast.List, ast.Tuple, ast.Set, ast.Dict)):
-                    out.update(id(child) for child in ast.walk(side))
+                    out.update(id(child) for child in walk(side))
     return out
 
 
@@ -550,16 +551,21 @@ _ARGS = "args"
 
 def subprocess_calls(tree: ast.Module) -> list[ast.Call]:
     """Recognize standard subprocess launchers, including explicitly imported aliases."""
+    return list(_subprocess_calls(tree))
+
+
+@per_run
+def _subprocess_calls(tree: ast.Module) -> tuple[ast.Call, ...]:
     modules = {_SUBPROCESS}
     names: set[str] = set()
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if isinstance(node, ast.Import):
             modules.update(a.asname for a in node.names if a.name == _SUBPROCESS and a.asname)
         elif isinstance(node, ast.ImportFrom) and node.module == _SUBPROCESS and not node.level:
             names.update(a.asname or a.name for a in node.names if a.name in SUBPROCESS_METHODS)
-    return [
-        node for node in ast.walk(tree) if isinstance(node, ast.Call) and _subprocess_func(node.func, modules, names)
-    ]
+    return tuple(
+        node for node in walk(tree) if isinstance(node, ast.Call) and _subprocess_func(node.func, modules, names)
+    )
 
 
 def _subprocess_func(func: ast.expr, modules: set[str], names: set[str]) -> bool:
@@ -609,7 +615,7 @@ def _python_commands(source: SourceFile) -> list[Command]:
     out: list[Command] = []
     context = SubprocessContext(tree)
     compared = compared_literals(tree, context.launchers)
-    for node in ast.walk(tree):
+    for node in walk(tree):
         if id(node) in compared:
             continue
         for tokens in _node_tokens(node, context):

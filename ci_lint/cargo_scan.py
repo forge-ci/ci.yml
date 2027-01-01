@@ -315,6 +315,8 @@ def has_cfg_feature(repo_root: Path, crate_dir_rel: str) -> bool:
             text = (repo_root / rel).read_text(encoding="utf-8", errors="replace")
         except OSError:
             continue
+        if "feature" not in text:
+            continue
         code = strip_comments_and_strings(text)
         for span in find_attribute_and_macro_spans(code):
             if _CFG_FEATURE_RE.search(span.text):

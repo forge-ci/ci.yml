@@ -28,6 +28,7 @@ import shlex
 from pathlib import Path
 
 from ci_lint.finding import Finding
+from ci_lint.run_cache import parse_module
 from ci_lint.schema import CiToml
 
 NAME_HINTS = ("result", "record", "benchmark", "bench")
@@ -149,7 +150,7 @@ def check_group14(ci: CiToml, repo_root: Path) -> list[Finding]:
         except OSError:
             continue
         try:
-            tree = ast.parse(text, filename=rel)
+            tree = parse_module(text, filename=rel)
         except SyntaxError:
             continue
         visitor = _Visitor(rel)

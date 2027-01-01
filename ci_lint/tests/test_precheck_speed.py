@@ -1,0 +1,125 @@
+"""One precheck pass does each expensive thing once (machine-independent guard).
+
+Counts operations instead of timing them: a rule that parses a file again
+behind `ci_lint.run_cache`'s back, or starts one git process per file, fails
+here on any machine.
+"""
+
+from __future__ import annotations
+
+import ast
+import subprocess
+import tempfile
+import unittest
+from collections import Counter
+from pathlib import Path
+from unittest import mock
+
+from ci_lint import run_cache
+from ci_lint.precheck import run_precheck
+from ci_lint.tests.helpers import init_git_repo, requires_yaml_tooling
+
+# A fixed number: it must not grow with the number of files.
+MAX_GIT_PROCESSES = 20
+
+_CI_TOML = """\
+schema = 3
+[repo]
+profile = "rust-library"
+"""
+_WORKFLOW = """\
+name: ci
+on: [pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 ci/step_{n}.py
+"""
+_SCRIPT = """\
+import os
+import subprocess
+
+def main_{n}():
+    env = dict(os.environ)
+    subprocess.run(["cargo", "test"], env=env, check=True)
+    subprocess.run(["soldr", "lint"], timeout=60, check=True)
+"""
+_RUST = '#[cfg(feature = "f{n}")]\npub fn f{n}() -> &\'static str {{ "windows {n}" }}\n'
+_COPIES = 4
+
+
+def _write_repo(root: Path) -> None:
+    files = {"ci.toml": _CI_TOML, "Cargo.toml": '[package]\nname = "x"\nversion = "0.1.0"\n'}
+    for n in range(_COPIES):
+        files[f".github/workflows/ci_{n}.yml"] = _WORKFLOW.format(n=n)
+        files[f"ci/step_{n}.py"] = _SCRIPT.format(n=n)
+        files[f"src/m{n}.rs"] = _RUST.format(n=n)
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    init_git_repo(root)
+
+
+@requires_yaml_tooling
+class PrecheckDoesEachThingOnceTests(unittest.TestCase):
+    def test_parses_and_git_processes_are_bounded(self) -> None:
+        parsed_yaml: Counter[str] = Counter()
+        parsed_python: Counter[str] = Counter()
+        git: list[str] = []
+        real_parse, real_popen = ast.parse, subprocess.Popen.__init__
+
+        def count_python(source, *args, **kwargs):  # type: ignore[no-untyped-def]
+            if isinstance(source, str) and kwargs.get("mode", "exec") == "exec" and "def main_" in source:
+                parsed_python[source] += 1
+            return real_parse(source, *args, **kwargs)
+
+        def count_process(popen, argv, *args, **kwargs):  # type: ignore[no-untyped-def]
+            if Path(str(argv[0])).name == "git":
+                git.append(" ".join(map(str, argv[1:])))
+            real_popen(popen, argv, *args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            _write_repo(root)
+            patches = [
+                mock.patch.object(ast, "parse", count_python),
+                mock.patch.object(subprocess.Popen, "__init__", count_process),
+            ]
+            try:
+                import yaml  # pyright: ignore[reportMissingModuleSource]
+            except ImportError:
+                pass  # the yq backend: nothing in-process to count
+            else:
+                real_load = yaml.load
+
+                def count_yaml(text, *args, **kwargs):  # type: ignore[no-untyped-def]
+                    if "ci/step_" in str(text):
+                        parsed_yaml[str(text)] += 1
+                    return real_load(text, *args, **kwargs)
+
+                patches.append(mock.patch.object(yaml, "load", count_yaml))
+            for patch in patches:
+                patch.start()
+            try:
+                run_precheck(root, local=True)
+            finally:
+                mock.patch.stopall()
+
+        self.assertEqual(len(parsed_python), _COPIES, "the scripts were not scanned")
+        self.assertEqual(max(parsed_python.values()), 1, "a Python file was parsed more than once")
+        if parsed_yaml:
+            self.assertEqual(max(parsed_yaml.values()), 1, "a workflow was parsed more than once")
+        self.assertLessEqual(len(git), MAX_GIT_PROCESSES, "\n".join(git))
+
+    def test_nothing_is_kept_after_the_pass(self) -> None:
+        with run_cache.run_scope():
+            first = run_cache.parse_module("x = 1")
+            self.assertIs(first, run_cache.parse_module("x = 1"))
+        self.assertIsNot(run_cache.parse_module("x = 1"), run_cache.parse_module("x = 1"))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -84,6 +84,9 @@ def _check_rust_file(repo_root: Path, rel: str) -> list[Finding]:
         text = (repo_root / rel).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
+    # Blanking comments and strings never creates one of these words.
+    if not any(word in text for word in (*RUST_SELECTORS, *RUST_HOST_PATHS)):
+        return []
     code = rust_strip(text)
 
     for span in find_attribute_and_macro_spans(code):
@@ -122,6 +125,8 @@ def _check_python_file(repo_root: Path, rel: str) -> list[Finding]:
     try:
         text = (repo_root / rel).read_text(encoding="utf-8", errors="replace")
     except OSError:
+        return []
+    if not any(sel in text for sel in PY_SELECTORS):
         return []
     lines = py_strip(text).splitlines()
     for i, line in enumerate(lines, start=1):

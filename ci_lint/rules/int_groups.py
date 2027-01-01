@@ -30,6 +30,7 @@ from pathlib import Path, PurePosixPath
 from ci_lint.finding import Finding, Status
 from ci_lint.repo_files import list_repo_files, read_source_text
 from ci_lint.rules.new_since_base import Base, Hit, mark_new
+from ci_lint.run_cache import parse_module
 
 RULE = "GEN-049"
 MIN_CODES = 3
@@ -155,7 +156,7 @@ def _python_runs(body: list[ast.stmt]) -> Iterator[list[Constant]]:
 
 def _python(text: str) -> Iterator[Run]:
     try:
-        tree = ast.parse(text)
+        tree = parse_module(text)
     except (SyntaxError, ValueError, RecursionError):
         return
     yield from (Run(tuple(run)) for run in _python_runs(tree.body))
