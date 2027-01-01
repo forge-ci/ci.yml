@@ -100,6 +100,58 @@ class MainLintTest(unittest.TestCase):
         elsewhere = _GATE.replace("    branches: [main]\n", "    branches: [release]\n")
         self.assertTrue(self.findings(gate=elsewhere))
 
+    def test_an_output_of_local_gate_verify_never_skips_a_push(self):
+        # GATE-008 answers `not-pull-request` for a push, so these outputs are not `true` there.
+        gate = _GATE.replace(
+            "  verify:\n    runs-on: ubuntu-24.04\n    steps:\n      - run:",
+            "  verify:\n    runs-on: ubuntu-24.04\n    outputs:\n      skip_lint: ${{ steps.gate.outputs.skip_lint }}\n"
+            + "      skip_py: ${{ steps.gate.outputs['skip_python-static'] }}\n"
+            + "    steps:\n      - id: gate\n        run:",
+        )
+        for condition in (
+            "needs.verify.outputs.skip_lint != 'true'",
+            "!cancelled() && needs.verify.outputs['skip_py'] != 'true'",
+        ):
+            with self.subTest(condition=condition):
+                self.assertEqual(self.findings(job=f'    if: "{condition}"\n', gate=gate), [])
+        # The same name from any other step, or a step that can write `true`, proves nothing.
+        other = gate.replace("ci_lint local-gate verify --repo . --trust --github-output", "ci_lint reuse-check")
+        forged = gate.replace("--trust --github-output", '--trust --github-output; echo skip_lint=true >> "$GITHUB_OUTPUT"')
+        fallback = gate.replace("steps.gate.outputs.skip_lint }}", "steps.gate.outputs.skip_lint || steps.x.outputs.skip }}")
+        for name, changed in (("other step", other), ("forged", forged), ("fallback", fallback)):
+            with self.subTest(name):
+                self.assertTrue(self.findings(job="    if: needs.verify.outputs.skip_lint != 'true'\n", gate=changed))
+
+    def test_a_push_has_no_pull_request_payload(self):
+        for condition in ("github.event.action != 'closed'", "!github.event.pull_request.closed_at"):
+            with self.subTest(condition=condition):
+                self.assertEqual(self.findings(job=f'    if: "{condition}"\n'), [])
+
+    def test_a_status_override_job_needs_only_the_results_it_reads(self):
+        gate = _GATE + (
+            "  pool:\n    if: github.event_name == 'pull_request'\n    runs-on: ubuntu-24.04\n"
+            + "    steps:\n      - run: true\n"
+        )
+        needs = "    needs: [verify, pool]\n"
+        lint = _LINT.replace("    needs: [verify]\n", needs)
+        self.write(".github/workflows/ci.yml", gate + lint.format(run="soldr lint", job="    if: \"!cancelled()\"\n", step=""))
+        self.assertEqual(check_gate_023(self.root), [])
+        for job in ("", "    if: \"!cancelled() && needs.pool.result == 'success'\"\n"):
+            with self.subTest(job=job):
+                self.write(".github/workflows/ci.yml", gate + lint.format(run="soldr lint", job=job, step=""))
+                self.assertTrue(check_gate_023(self.root))
+
+    def test_an_env_prefix_and_a_custom_skip_still_lint(self):
+        self.assertEqual(self.findings("env -u RUSTUP_TOOLCHAIN soldr lint --check --locked"), [])
+        self.assertEqual(self.findings("soldr lint --check --skip py-policy"), [])
+        self.assertTrue(self.findings("soldr lint --skip dylint"))
+        self.assertTrue(self.findings("soldr lint --skip=python"))
+
+    def test_ignoring_prose_paths_does_not_skip_code(self):
+        prose = _GATE.replace("    branches: [main]\n", "    branches: [main]\n    paths-ignore: ['**.md', 'docs/**/*.md', 'LICENSE*']\n")
+        self.assertEqual(self.findings(gate=prose), [])
+        self.assertTrue(self.findings(gate=prose.replace("'LICENSE*'", "'docs/**'")))
+
     def test_the_rust_suite_alone_does_not_lint_python(self):
         (finding,) = self.findings("soldr lint rust --check")
         self.assertIn("no python lint", finding.message)
