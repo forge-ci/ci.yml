@@ -62,8 +62,6 @@ _HIDDEN_ARGS: frozenset[str] = frozenset({"clippy", "dylint"})
 _SCRIPT_RE = re.compile(r"^(?:.*\.(?:py|sh|bash|ps1)|\./.+|(?:ci|scripts)(?:[./][\w-]+)+)$")
 _INTERPRETER_RE = re.compile(r"^(python(\d(\.\d+)?)?|py|bash|sh|<dyn>)$")
 _ALLOW_RE = re.compile(rf"ci-lint:\s*allow\s+{RULE}\s+(?P<reason>.*)")
-# `"$SOLDR"` / `${SOLDR_BIN}`: a shell variable that names the soldr binary.
-_SOLDR_VARIABLE_RE = re.compile(r"^\$\{?soldr(_bin|_exe)?\}?$", re.IGNORECASE)
 _PROBE_FLAGS: frozenset[str] = frozenset({"--version", "-V", "--help"})
 _FIX = (
     "run this through `soldr lint` (a tool it does not cover goes in [workspace.metadata.soldr.lint].extra), "
@@ -272,18 +270,11 @@ def _is_soldr(repo_root: Path) -> bool:
     return (repo_root / "crates" / "soldr-cli" / "Cargo.toml").is_file()
 
 
-def _program(tokens: tuple[str, ...]) -> Program:
-    program = resolve_program(tokens)
-    if _SOLDR_VARIABLE_RE.match(program.name):
-        return resolve_program(("soldr", *program.args))
-    return program
-
-
 def _hits(commands: list[Command], extras: Extras) -> list[Hit]:
     out: list[Hit] = []
     seen: set[Reported] = set()
     for command in commands:
-        program = _program(command.tokens)
+        program = resolve_program(command.tokens, soldr_variables=True)
         tool = banned_tool(program)
         if tool is None or _excused(command, tool, program, extras):
             continue

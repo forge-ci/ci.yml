@@ -918,10 +918,19 @@ def build_arguments(tokens: tuple[str, ...]) -> tuple[str, ...]:
     return tokens
 
 
-def resolve_program(tokens: tuple[str, ...]) -> Program:
+# `"$SOLDR"` / `${SOLDR_BIN}`: a shell variable that names the soldr binary.
+_SOLDR_VARIABLE_RE = re.compile(r"^\$\{?soldr(_bin|_exe)?\}?$", re.IGNORECASE)
+
+
+def resolve_program(tokens: tuple[str, ...], *, soldr_variables: bool = False) -> Program:
+    """The program `tokens` run, past wrappers and `soldr`. With
+    `soldr_variables`, a variable that names the soldr binary counts as soldr."""
+
     tokens = unwrap_command(tokens)
     via_soldr = False
-    while tokens and program_name(tokens[0]) == "soldr":
+    while tokens and (
+        program_name(tokens[0]) == "soldr" or (soldr_variables and _SOLDR_VARIABLE_RE.match(tokens[0]) is not None)
+    ):
         via_soldr = True
         skip = _skip_flags(tokens, 1, frozenset({"--jobs", "--jobs-frontend"}))
         tokens = unwrap_command(tokens[skip:])
