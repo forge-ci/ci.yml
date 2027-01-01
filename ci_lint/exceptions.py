@@ -53,6 +53,11 @@ def _matches(entry: ExceptionEntry, finding: Finding) -> bool:
     return True
 
 
+# The date `expires` is compared with. The test suite sets its own, so a fixture
+# exception cannot lapse while the code is unchanged.
+clock = datetime.date.today
+
+
 def _is_expired(entry: ExceptionEntry, today: datetime.date) -> bool | None:
     """True/False, or None if `expires` could not be parsed (schema
     validation already reported that as CT-002; treat as not-yet-expired so
@@ -66,7 +71,7 @@ def _is_expired(entry: ExceptionEntry, today: datetime.date) -> bool | None:
 
 
 def apply_exceptions(ci: CiToml, findings: list[Finding], *, today: datetime.date | None = None) -> ExceptionOutcome:
-    today = today or datetime.date.today()
+    today = today or clock()
     matched: list[ExceptionEntry] = []
     out: list[Finding] = []
 
