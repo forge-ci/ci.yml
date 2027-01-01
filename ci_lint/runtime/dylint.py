@@ -262,8 +262,8 @@ def compute_dylint_coverage(ci: CiToml, log_paths: list[Path]) -> DylintCoverage
                 path="ci.toml",
                 message=f"declared platform '{pid}' (target {target!r}) has no completed Dylint check "
                 f"pass in the given evidence ({evidence_desc})",
-                fix=f"add --target {target} to the Linux dylint job's 'soldr dylint --all -- "
-                "--workspace --all-targets [--target T ...]' invocation (or, for the host platform, "
+                fix=f"declare {target} in [workspace.metadata.soldr] so the Linux 'soldr lint' run "
+                "(GEN-039) checks it (or, for the host platform, "
                 "confirm the check pass reached 'Checking with toolchain' and a 'Finished ... profile' "
                 f"line) so '{pid}' is actually covered, not just declared in ci.toml [platforms]",
             )

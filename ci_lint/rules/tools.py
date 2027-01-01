@@ -587,7 +587,7 @@ def _rust_002_findings_for_command(tokens: list[str], path: str | None, loc: str
                 path=path,
                 message=f"{loc}: '{rendered}' builds a Dylint tool from source on every run",
                 fix="drop the 'cargo install'; soldr resolves cargo-dylint/dylint-link from its own "
-                "catalogued prebuilts ('soldr dylint prepare --target T' / setup-soldr's "
+                "catalogued prebuilts ('soldr lint' / setup-soldr's "
                 "dylint-toolchain input), never compiled per run",
             )
         )
@@ -603,8 +603,8 @@ def _rust_002_findings_for_command(tokens: list[str], path: str | None, loc: str
                 path=path,
                 message=f"{loc}: '{rendered}' passes --workspace without --all -- cargo-dylint prints "
                 '"Nothing to do. Did you forget --all?" and lints nothing',
-                fix="add '--all' (soldr dylint's own flag, before the '--' separator: 'soldr dylint "
-                "--all -- --workspace --all-targets ...') -- round-2B's no-op footgun",
+                fix="run 'soldr lint' with \"dylint\" in its steps (GEN-039), which selects every library "
+                "itself -- round-2B's no-op footgun",
             )
         )
     return findings
@@ -785,8 +785,7 @@ def check_rust_002(repo_root: Path) -> list[Finding]:  # noqa: C901
                     path=path,
                     message=f"jobs.{job_id} invokes Dylint but runs-on = {runs_on!r}, not a Linux runner",
                     fix="move this job's Dylint check to a 'ubuntu-*' runner -- one Linux host checks "
-                    "every declared platform via 'soldr dylint prepare --target T' plus a multi-target "
-                    "invocation, never a native macOS/Windows job",
+                    "every declared platform via 'soldr lint' (GEN-039), never a native macOS/Windows job",
                 )
             )
         elif verdict is None:

@@ -274,7 +274,7 @@ def _hits(commands: list[Command], extras: Extras) -> list[Hit]:
     out: list[Hit] = []
     seen: set[Reported] = set()
     for command in commands:
-        program = resolve_program(command.tokens)
+        program = resolve_program(command.tokens, soldr_variables=True)
         tool = banned_tool(program)
         if tool is None or _excused(command, tool, program, extras):
             continue
@@ -282,7 +282,10 @@ def _hits(commands: list[Command], extras: Extras) -> list[Hit]:
         if where in seen:
             continue
         seen.add(where)
-        message = f"`{tool}` bypasses `soldr lint`, the only lint entry point"
+        message = (
+            f"`{tool}` bypasses `soldr lint`, the only lint entry point: run `soldr lint` instead, "
+            "because that run is the attestation CI accepts"
+        )
         out.append(Hit(tool, Finding(RULE, message, _FIX, path=command.path, line=command.line)))
     return out
 

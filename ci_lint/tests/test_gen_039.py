@@ -37,6 +37,67 @@ class _Repo(unittest.TestCase):
         return [f"{f.location()} {f.message.split('`')[1]}" for f in found]
 
 
+_DIRECT_FORMS: tuple[tuple[str, str], ...] = (
+    ("soldr dylint --all", "soldr dylint"),
+    ("soldr clippy --workspace", "soldr clippy"),
+    ("soldr cargo clippy --workspace", "soldr cargo clippy"),
+    ("soldr cargo dylint --all", "soldr cargo dylint"),
+    ("cargo clippy --workspace", "cargo clippy"),
+    ("ruff check .", "ruff"),
+    ("pyrighter .", "pyrighter"),
+)
+
+
+class EntryPointMatrixTests(_Repo):
+    """Each direct form, on each surface a repository runs commands from."""
+
+    def surfaces(self, command: str) -> tuple[tuple[str, str], ...]:
+        return (
+            (".github/workflows/ci.yml", f"jobs:\n  l:\n    steps:\n      - run: {command}\n"),
+            ("ci/lint.sh", f"#!/usr/bin/env bash\n{command}\n"),
+            ("ci/lint.py", f"import subprocess\nsubprocess.run({json.dumps(command.split())}, check=True)\n"),
+        )
+
+    def test_every_direct_form_says_to_run_soldr_lint_and_why(self) -> None:
+        for command, tool in _DIRECT_FORMS:
+            for rel, content in self.surfaces(command):
+                with self.subTest(command=command, surface=rel), tempfile.TemporaryDirectory() as tmp:
+                    self.root = Path(tmp)
+                    self.write(rel, content)
+                    findings = check_gen_039(self.root, env={})
+                    self.assertEqual([tool], [f.message.split("`")[1] for f in findings])
+                    self.assertIn("run `soldr lint` instead", findings[0].message)
+                    self.assertIn("attestation", findings[0].message)
+
+    def test_a_soldr_binary_named_by_a_variable_is_still_soldr(self) -> None:
+        self.write(
+            "ci/lint.sh",
+            '"$SOLDR" cargo dylint --all\n'
+            "${SOLDR_BIN} clippy --workspace\n"
+            'env X=1 "$soldr" dylint --all\n'
+            '"$SOLDR" lint\n'
+            '"$SOLDR" cargo test\n'
+            '"$SOLDR_DIR/tool" clippy\n'
+            '"$OTHER" clippy\n',
+        )
+        self.assertEqual(
+            ["ci/lint.sh:1 soldr cargo dylint", "ci/lint.sh:2 soldr clippy", "ci/lint.sh:3 soldr dylint"],
+            self.hits(),
+        )
+
+    def test_lint_and_dylint_ui_tests_stay_allowed(self) -> None:
+        self.write(
+            "ci/run.sh",
+            "soldr lint\n"
+            "soldr lint rust --check --cross-dylint\n"
+            "soldr cargo test --manifest-path dylints/x/Cargo.toml\n"
+            "soldr cargo nextest run -p my_dylint\n"
+            "soldr clippy --version\n",
+        )
+        self.write("dylints/x/tests/ui.rs", 'fn t() { Command::new("cargo").args(["dylint", "--all"]); }\n')
+        self.assertEqual([], self.hits())
+
+
 class DylintTests(_Repo):
     def test_every_soldr_dylint_form_is_reported(self) -> None:
         self.write(

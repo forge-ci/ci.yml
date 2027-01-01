@@ -14,6 +14,10 @@ Every repository with tracked Python sources standardizes on three checks:
 
 Legacy standalone Python linters and type checkers (`pylint`, `black`, `isort`, `mypy`, `flake8`, and upstream `pyright`) are banned as primary lint tools (`GEN-004`, `GATE-020`). Type-checker configuration lives in `[tool.pyrighter]`, `[tool.basedpyright]`, or `pyrightconfig.json`. On Rust+Python repositories, wire Python checks through `soldr lint` (`[workspace.metadata.soldr.lint]` `steps = [..., "python"]` or `extra`; `GEN-039`, `RUST-034`).
 
+## `soldr lint` is the only lint entry point (`GEN-039`)
+
+Always run `soldr lint`, because it is the attestation run: it records the proof for the exact tree that CI accepts instead of repeating the work. Never call `ruff`, `pyrighter` or `basedpyright` directly to check code, in a shell, a workflow, a script or a document. If `soldr lint` cannot do something, report the gap. The full rule, its scope and its one escape are in [policy-rust.md](policy-rust.md#soldr-lint-is-the-only-lint-entry-point-gen-039); it applies to pure-Python repositories too.
+
 ## Parallel type checking (`--threads`) is the fleet default (`PY-006`)
 
 Upstream `basedpyright` runs single-threaded unless `--threads` is passed. Live profiling on [`forge-ci/soldr#5559`](https://github.com/forge-ci/soldr/issues/5559) (`basedpyright==1.40.0`) measured a **4.0× speedup** when parallelizing type checking with bounded threads:
@@ -48,7 +52,7 @@ Why the fleet is moving to `forge-ci/pyrighter`:
 
 ### Rollout phases
 
-1. **Phase 1 (Active now — `--threads` default on `basedpyright`, dual recognition in `ci_lint`):** Pass `--threads` by default across all `basedpyright` call sites (`soldr lint`, `ci/local_gate.py`, `./lint`, and `.github/workflows/*.yml`). `ci_lint` accepts both `basedpyright` and `pyrighter` (and `[tool.pyrighter]` alongside `[tool.basedpyright]` / `pyrightconfig.json`) in `GEN-004`, `GATE-020`, `GATE-016`, and `GEN-039`.
+1. **Phase 1 (Active now — `--threads` default on `basedpyright`, dual recognition in `ci_lint`):** Pass `--threads` by default wherever `soldr lint` runs `basedpyright` (`GEN-039` allows no other caller). `ci_lint` accepts both `basedpyright` and `pyrighter` (and `[tool.pyrighter]` alongside `[tool.basedpyright]` / `pyrightconfig.json`) in `GEN-004`, `GATE-020`, `GATE-016`, and `GEN-039`.
 2. **Phase 2 (Repository migration to `pyrighter >= 0.2.0`):** Switch repositories and `soldr lint`'s built-in Python step from `basedpyright` to `pyrighter>=0.2.0` with a one-time baseline (`uvx pyrighter --writebaseline`) where existing debt exists.
 3. **Phase 3 (Steady state):** `pyrighter` becomes the sole primary fleet type checker and legacy `basedpyright` call sites are retired once fleet migration completes.
 
