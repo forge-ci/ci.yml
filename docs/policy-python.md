@@ -8,7 +8,7 @@ The "Status" column in the rule catalog distinguishes what `ci_lint` checks mech
 
 Every repository with tracked Python sources standardizes on three checks:
 
-1. **Static type checking:** `basedpyright` (transitioning to [`forge-ci/pyrighter`](https://github.com/forge-ci/pyrighter); both are accepted by `GEN-004` and `GATE-020`).
+1. **Static type checking:** [`forge-ci/pyrighter`](https://github.com/forge-ci/pyrighter) (`basedpyright` is still accepted by `GEN-004` and `GATE-020` during the transition).
 2. **Lint and import sorting:** `ruff check` with `I` (isort) rules selected.
 3. **Formatting:** `ruff format --check`.
 
@@ -16,7 +16,7 @@ Legacy standalone Python linters and type checkers (`pylint`, `black`, `isort`, 
 
 ## `soldr lint` is the only lint entry point (`GEN-039`)
 
-Always run `soldr lint`, because it is the attestation run: it records the proof for the exact tree that CI accepts instead of repeating the work. Never call `ruff`, `pyrighter` or `basedpyright` directly to check code, in a shell, a workflow, a script or a document. If `soldr lint` cannot do something, report the gap. The full rule, its scope and its one escape are in [policy-rust.md](policy-rust.md#soldr-lint-is-the-only-lint-entry-point-gen-039); it applies to pure-Python repositories too.
+Plain `soldr lint` runs all three: pyrighter and Ruff (soldr 0.9.70 and older run `basedpyright` in pyrighter's place). Always run `soldr lint`, because it is the attestation run: it records the proof for the exact tree that CI accepts instead of repeating the work. Never call `ruff`, `pyrighter` or `basedpyright` directly to check code, in a shell, a workflow, a script or a document. If `soldr lint` cannot do something, report the gap. The full rule, its scope and its one escape are in [policy-rust.md](policy-rust.md#soldr-lint-is-the-only-lint-entry-point-gen-039); it applies to pure-Python repositories too.
 
 ## Parallel type checking (`--threads`) is the fleet default (`PY-006`)
 
@@ -33,7 +33,7 @@ Uncapped `--threads` (`auto`) spawns one Node.js worker process per logical CPU,
 
 **Fleet default (`PY-006`):**
 
-- Every `basedpyright` invocation in workflows, local lint scripts, `ci/*.py`, and `soldr lint` **must enable `--threads`** (recommended: bounded `min(cpu_count, 8)`, e.g. `--threads 8` on multi-core hosts or `--threads` where bounded).
+- The type checker runs in parallel, bounded to `min(cpu_count, 8)`. Plain `soldr lint` runs it (pyrighter, with Ruff) and passes `--threads`; workflows, lint scripts and `ci/*.py` call `soldr lint`, never the type checker itself (`GEN-039`).
 - Never pin `--threads 1` (or `--threads=1`) on `basedpyright` or `pyrighter` without an explicit same-line `# ci-lint: allow PY-006 <reason>` justification.
 - Flagged invocations that omit `--threads` on `basedpyright` report `PY-006` (`needs_review` during rollout); explicit `--threads 1` without an allow comment is a `PY-006` `violation`.
 - Probes (`--version`, `--help`) and flags incompatible with multi-threading (`--watch`, `--stats`, `--dependencies`, `--verifytypes`, `--createstub`) are exempt.
@@ -67,7 +67,7 @@ Numbered integer codes are enum members, and adjacent integer settings are one f
 - **`PY-003` (No capture-then-wait subprocess output):** Never call `subprocess.run(..., capture_output=True)` / `stdout=PIPE` / `check_output` / `getoutput`; stream pipes or use `running-process` / `ci_lint.proc.run_captured`.
 - **`PY-004` (Function complexity & subprocess timeouts):** Enforce Ruff `C901` complexity ceilings with per-function `# noqa: C901` waivers only (`ci_lint.rules.complexity`) and pass explicit `timeout=` to `subprocess.run(...)` (`ci_lint.rules.py_safety`).
 - **`PY-005` (No `O(N^2)` regex string slicing in loops):** Compile regexes and pass the offset (`pattern.match(text, i)`) instead of slicing `text[i:]` inside a loop (`ci_lint.rules.py_safety`).
-- **`PY-006` (Parallel type checking by default):** `basedpyright` invocations pass `--threads` (bounded to `min(cpu_count, 8)`), and neither `basedpyright` nor `pyrighter` pins `--threads 1` without a same-line `# ci-lint: allow PY-006 <reason>` justification (`ci_lint.rules.py_threads`).
+- **`PY-006` (Parallel type checking by default):** the type checker runs in parallel through plain `soldr lint` (bounded to `min(cpu_count, 8)`). `ci_lint` also reports a direct `basedpyright` call without `--threads` (which `GEN-039` forbids in any case); neither `basedpyright` nor `pyrighter` pins `--threads 1` without a same-line `# ci-lint: allow PY-006 <reason>` justification (`ci_lint.rules.py_threads`).
 
 ## Typed boundaries inside ci_lint
 
@@ -87,7 +87,7 @@ This is a syntactic guard, not a proof of dynamic dispatch, all enum types, or p
 
 | Rule ID | Mechanical signal | Status |
 | --- | --- | --- |
-| `GEN-004` | Repository with tracked `*.py` files runs `basedpyright` or `pyrighter`, `ruff check` with `I`, and `ruff format --check` in its lint/fast job (or via `soldr lint`), and invokes no legacy standalone linter (`black`, `flake8`, `isort`, `mypy`, `pylint`, upstream `pyright`). | Enforced by ci-lint (static precheck, `ci_lint.rules.tools.check_gen_004`) |
+| `GEN-004` | Repository with tracked `*.py` files runs plain `soldr lint` (pyrighter, `ruff check` with `I`, `ruff format --check`) in its lint/fast job, and invokes no legacy standalone linter (`black`, `flake8`, `isort`, `mypy`, `pylint`, upstream `pyright`). The checker still counts a direct `basedpyright`/`pyrighter`/`ruff` call as running the tool; `GEN-039` rejects that call. | Enforced by ci-lint (static precheck, `ci_lint.rules.tools.check_gen_004`) |
 | `GATE-020` | Tracked Python repo configures `[tool.pyrighter]`/`[tool.basedpyright]`/`pyrightconfig.json`, wires `basedpyright`/`pyrighter` + `ruff check -I` + `ruff format --check` (and local `py-lint`/`lint_stringly` parity when baselines exist), and declares Python attestation gates when `ci-attestations.yml` is present; unattested PRs dispatch cleanly to CI. | Enforced by ci-lint (static precheck & `local-gate lint`, `ci_lint.python_attestation.check_gate_020`) |
 | `PY-001` | Benchmark code under `[suites.perf].run` uses `typing.Any` or returns raw `dict` from benchmark/result functions. | Enforced by ci-lint (static precheck, `ci_lint.rules.py_benchmark`) |
 | `PY-002` | Record-shaped tuple/dict annotations in Python modules (also natively enforced by `forge-ci/pyrighter` via `reportDictRecord` and `reportTupleRecord`). | Enforced by ci-lint (`ci-lint py lint`, `ci_lint.typed_records`) |
