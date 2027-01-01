@@ -1,15 +1,13 @@
 # pyright: strict
 """RUST-035 and RUST-036 (POL-TOOLCHAIN-STRICT-Q1-2027, expires: 2027-03-31):
-fleet floating Rust toolchain and strict pre-compiled toolchain conformance policy.
+fleet Rust toolchain and strict pre-compiled toolchain conformance policy.
 
-RUST-035 (`[workspace.metadata.soldr.toolchain]`):
-Every fleet Rust repository opts into the floating toolchain channel via
-`[workspace.metadata.soldr.toolchain]` (or `[package.metadata.soldr.toolchain]`)
-in root `Cargo.toml` (`channel = "floating"`, or a valid named floating channel
-such as `"latest"`, `"canary"`, or a minor train like `"1.101"`), while keeping
-`rust-toolchain.toml` pinned to a concrete MSRV floor so standard `cargo`,
-`rustup`, and `rust-analyzer` always work without `soldr`
-(forge-ci/soldr#5423).
+RUST-035 (one compiler, forge-ci/soldr#5952):
+Every fleet Rust repository builds, tests, runs Clippy and runs Dylint with
+`FLEET_RUST_TOOLCHAIN` and Dylint `FLEET_DYLINT_VERSION`, named in
+`rust-toolchain.toml`; with one compiler, Clippy and Dylint share compiled
+dependencies. Any other channel is warn-only (`needs_review`) until every
+repository is converted (forge-ci/soldr#5344).
 
 RUST-036 (`POL-TOOLCHAIN-STRICT-Q1-2027`, effective 2026-12-26, expires 2027-03-31):
 Time-boxed 3-month operational policy (forge-ci/soldr#5468, #5469) banning
@@ -42,6 +40,14 @@ CONFORMANCE_POLICY_ID = "POL-TOOLCHAIN-STRICT-Q1-2027"
 CONFORMANCE_POLICY_EXPIRES = "2027-03-31"
 CONFORMANCE_POLICY_TAG = f"{CONFORMANCE_POLICY_ID} (expires {CONFORMANCE_POLICY_EXPIRES})"
 
+# The one fleet toolchain (owner decision 2026-12-31, forge-ci/soldr#5952).
+# Every version the checker states comes from these constants.
+FLEET_RUST_TOOLCHAIN = "nightly-2026-11-13"
+FLEET_RUSTC_VERSION = "1.102.0-nightly"
+FLEET_DYLINT_VERSION = "6.6.0"
+_FLEET_PAIR = f"`{FLEET_RUST_TOOLCHAIN}` (rustc {FLEET_RUSTC_VERSION}) with Dylint {FLEET_DYLINT_VERSION}"
+_FLEET_REASON = "with one compiler, Clippy and Dylint share compiled dependencies"
+
 FLOATING_CHANNEL_NAMES: frozenset[str] = frozenset({"floating", "latest", "canary"})
 _TRAIN_CHANNEL_RE = re.compile(r"^\d+\.\d+$")
 _CONCRETE_PIN_RE = re.compile(r"^(?:\d+\.\d+\.\d+|(?:stable|beta|nightly)-\d{4}-\d{2}-\d{2})$")
@@ -50,15 +56,10 @@ _TRACKING_ISSUE_RE = re.compile(r"(?:#\d+|/issues/\d+)")
 _EXPIRY_DATE_RE = re.compile(r"\b20\d{2}-\d{2}-\d{2}\b")
 _AD_HOC_AUTO_CACHE_KEYS: frozenset[str] = frozenset({"auto_cache", "auto-cache", "allow_unblessed", "allow-unblessed"})
 
-_FIX_FLOATING = (
-    'add `[workspace.metadata.soldr.toolchain]` with `channel = "floating"` to root `Cargo.toml` '
-    "while keeping `rust-toolchain.toml` as a concrete MSRV floor, or document an explicit opt-in pin "
-    f"with `# ci-lint: allow {RULE} <reason>` ({POLICY})"
-)
-_FIX_FLOOR = (
-    'keep `rust-toolchain.toml` on a concrete semver MSRV floor (for example `channel = "1.100.1"`) '
-    'so standard `cargo`, `rustup`, and `rust-analyzer` work, and declare `channel = "floating"` '
-    f"in root `Cargo.toml` under `[workspace.metadata.soldr.toolchain]` ({POLICY})"
+_FIX_FLEET = (
+    f'set `channel = "{FLEET_RUST_TOOLCHAIN}"` in `rust-toolchain.toml`, pin Dylint {FLEET_DYLINT_VERSION}, and '
+    "remove any `[workspace.metadata.soldr.toolchain]` table that names another channel, or document an explicit "
+    f"exception with `# ci-lint: allow {RULE} <reason>` ({POLICY})"
 )
 _FIX_CONFORMANCE = (
     'remove `conformance = "allow-unblessed"` / ad-hoc auto-caching and use the prescribed pre-compiled '
@@ -348,8 +349,34 @@ def _rust_toolchain_channel_line(repo_root: Path) -> _ChannelLocation:
     return _ChannelLocation(path="rust-toolchain", line=1)
 
 
+def _warning(path: str, line: int | None, problem: str) -> Finding:
+    return Finding(
+        rule=RULE,
+        path=path,
+        line=line,
+        status=Status.NEEDS_REVIEW,
+        message=f"warn-only: {problem}; the fleet compiler is {_FLEET_PAIR}, because {_FLEET_REASON}",
+        fix=_FIX_FLEET,
+    )
+
+
+def _table_problem(policy: SoldrToolchainPolicy) -> str | None:
+    """Why a `soldr.toolchain` table selects something other than the fleet pair, if it does."""
+
+    if policy.effective_pin is None:
+        named = policy.channel if policy.channel is not None else "floating"
+        return f"[{policy.source}] follows the floating channel {named!r}, which overrides `rust-toolchain.toml`"
+    if policy.effective_pin != FLEET_RUST_TOOLCHAIN:
+        return f"[{policy.source}] pins Rust to {policy.effective_pin!r}"
+    if policy.nightly not in (None, FLEET_RUST_TOOLCHAIN):
+        return f"[{policy.source}] sets `nightly = {policy.nightly!r}`"
+    if policy.dylint not in (None, FLEET_DYLINT_VERSION):
+        return f"[{policy.source}] sets `dylint = {policy.dylint!r}`"
+    return None
+
+
 def check_rust_035(repo_root: Path) -> list[Finding]:
-    """Check RUST-035 floating toolchain policy in root `Cargo.toml` and `rust-toolchain.toml`."""
+    """Check RUST-035: one fleet compiler in `rust-toolchain.toml` and any `soldr.toolchain` table."""
 
     doc = _load_toml(repo_root / "Cargo.toml")
     if doc is None or not ("workspace" in doc or "package" in doc):
@@ -367,9 +394,9 @@ def check_rust_035(repo_root: Path) -> list[Finding]:
                 status=Status.VIOLATION,
                 message=(
                     f"`{loc.path}` sets `channel = {tc_channel!r}`, which is not a valid rustup toolchain; "
-                    "`rust-toolchain.toml` must stay a concrete MSRV floor"
+                    "`rust-toolchain.toml` must name a real toolchain"
                 ),
-                fix=_FIX_FLOOR,
+                fix=_FIX_FLEET,
             )
         )
 
@@ -386,44 +413,25 @@ def check_rust_035(repo_root: Path) -> list[Finding]:
                     line=line,
                     status=Status.VIOLATION,
                     message=f"[{policy.source}] {policy.invalid_reason}",
-                    fix=_FIX_FLOATING,
+                    fix=_FIX_FLEET,
                 )
             )
             return findings
-        if policy.is_floating:
+        problem = _table_problem(policy)
+        if problem is not None:
+            if not _section_allowed(cargo_text, policy.source):
+                findings.append(_warning("Cargo.toml", line, problem))
             return findings
-        if _section_allowed(cargo_text, policy.source):
-            return findings
-        findings.append(
-            Finding(
-                rule=RULE,
-                path="Cargo.toml",
-                line=line,
-                status=Status.NEEDS_REVIEW,
-                message=(
-                    f"warn-only: [{policy.source}] pins Rust to {policy.effective_pin!r} without a documented "
-                    'exemption; fleet repos float on `channel = "floating"`'
-                ),
-                fix=_FIX_FLOATING,
-            )
-        )
-        return findings
 
-    if tc_channel is not None and is_concrete_toolchain_pin(tc_channel) and not _rust_toolchain_allowed(repo_root):
+    # A floating name in the file is already reported above.
+    if (
+        tc_channel is not None
+        and tc_channel != FLEET_RUST_TOOLCHAIN
+        and tc_channel not in FLOATING_CHANNEL_NAMES
+        and not _rust_toolchain_allowed(repo_root)
+    ):
         loc = _rust_toolchain_channel_line(repo_root)
-        findings.append(
-            Finding(
-                rule=RULE,
-                path=loc.path,
-                line=loc.line,
-                status=Status.NEEDS_REVIEW,
-                message=(
-                    f"warn-only: `{loc.path}` pins Rust to {tc_channel!r} without "
-                    '`[workspace.metadata.soldr.toolchain]` `channel = "floating"` in root `Cargo.toml`'
-                ),
-                fix=_FIX_FLOATING,
-            )
-        )
+        findings.append(_warning(loc.path, loc.line, f"`{loc.path}` pins Rust to {tc_channel!r}"))
 
     return findings
 

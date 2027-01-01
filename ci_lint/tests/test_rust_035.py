@@ -1,4 +1,4 @@
-"""Tests for RUST-035 floating toolchain policy (`[workspace.metadata.soldr.toolchain]`),
+"""Tests for RUST-035 fleet toolchain policy (`[workspace.metadata.soldr.toolchain]`),
 `ci_lint.plan` lane fingerprinting, and `RUST-023` MSRV interaction (forge-ci/soldr#5423)."""
 
 from __future__ import annotations
@@ -10,7 +10,13 @@ from pathlib import Path
 from ci_lint.finding import Status
 from ci_lint.plan import compute_plan
 from ci_lint.rules.rust_double_check import check_rust_023
-from ci_lint.rules.rust_toolchain import check_rust_035, parse_soldr_toolchain_policy
+from ci_lint.rules.rust_toolchain import (
+    FLEET_DYLINT_VERSION,
+    FLEET_RUST_TOOLCHAIN,
+    FLEET_RUSTC_VERSION,
+    check_rust_035,
+    parse_soldr_toolchain_policy,
+)
 from ci_lint.schema import load_ci_toml
 from ci_lint.tests.helpers import requires_yaml_tooling
 
@@ -44,32 +50,80 @@ class _RepoTest(unittest.TestCase):
         path.write_text(content, encoding="utf-8")
 
 
-class Rust035FloatingToolchainTests(_RepoTest):
-    def test_green_floating_channel_with_concrete_msrv_floor_passes(self) -> None:
-        for channel in ("floating", "latest", "canary", "1.101"):
-            with self.subTest(channel=channel):
-                self.write(
-                    "Cargo.toml",
-                    f'[workspace]\nmembers = []\n\n[workspace.metadata.soldr.toolchain]\nchannel = "{channel}"\n',
-                )
-                self.write("rust-toolchain.toml", '[toolchain]\nchannel = "1.100.1"\n')
-                policy = parse_soldr_toolchain_policy(self.root)
-                assert policy is not None
-                self.assertTrue(policy.is_floating)
-                self.assertIsNone(policy.effective_pin)
+_FLEET_FILE = f'[toolchain]\nchannel = "{FLEET_RUST_TOOLCHAIN}"\n'
+
+
+def _soldr_table(body: str) -> str:
+    return f"[workspace]\nmembers = []\n\n[workspace.metadata.soldr.toolchain]\n{body}\n"
+
+
+class Rust035FleetToolchainTests(_RepoTest):
+    def test_fleet_pair_is_the_owner_decision(self) -> None:
+        self.assertEqual("nightly-2026-11-13", FLEET_RUST_TOOLCHAIN)
+        self.assertEqual("1.102.0-nightly", FLEET_RUSTC_VERSION)
+        self.assertEqual("6.6.0", FLEET_DYLINT_VERSION)
+
+    def test_green_fleet_nightly_in_rust_toolchain_passes_without_a_comment(self) -> None:
+        self.write("Cargo.toml", "[workspace]\nmembers = []\n")
+        self.write("rust-toolchain.toml", _FLEET_FILE)
+        self.assertEqual([], check_rust_035(self.root))
+
+    def test_green_soldr_table_naming_the_fleet_pair_passes(self) -> None:
+        pair = f'nightly = "{FLEET_RUST_TOOLCHAIN}"\ndylint = "{FLEET_DYLINT_VERSION}"'
+        for body in (f'channel = "{FLEET_RUST_TOOLCHAIN}"', f'channel = "{FLEET_RUST_TOOLCHAIN}"\n{pair}'):
+            with self.subTest(body=body):
+                self.write("Cargo.toml", _soldr_table(body))
+                self.write("rust-toolchain.toml", _FLEET_FILE)
                 self.assertEqual([], check_rust_035(self.root))
 
-    def test_green_package_metadata_floating_passes(self) -> None:
+    def test_warn_floating_soldr_table_overrides_the_fleet_compiler(self) -> None:
+        for body in ('channel = "floating"', 'channel = "latest"', 'channel = "canary"', 'channel = "1.101"'):
+            with self.subTest(body=body):
+                self.write("Cargo.toml", _soldr_table(body))
+                self.write("rust-toolchain.toml", _FLEET_FILE)
+                findings = check_rust_035(self.root)
+                self.assertEqual([("Cargo.toml", Status.NEEDS_REVIEW)], [(f.path, f.status) for f in findings])
+                self.assertIn(FLEET_RUST_TOOLCHAIN, findings[0].message + findings[0].fix)
+                self.assertNotIn('`channel = "floating"`', findings[0].fix)
+
+    def test_warn_fleet_table_with_another_rust_toolchain_file(self) -> None:
+        self.write("Cargo.toml", _soldr_table(f'channel = "{FLEET_RUST_TOOLCHAIN}"'))
+        self.write("rust-toolchain.toml", '[toolchain]\nchannel = "1.98.1"\n')
+        findings = check_rust_035(self.root)
+        self.assertEqual([("rust-toolchain.toml", Status.NEEDS_REVIEW)], [(f.path, f.status) for f in findings])
+
+    def test_warn_stable_or_other_nightly_channel(self) -> None:
+        for channel in ("stable", "nightly", "1.100.1", "nightly-2026-08-15"):
+            with self.subTest(channel=channel):
+                self.write("Cargo.toml", "[workspace]\nmembers = []\n")
+                self.write("rust-toolchain.toml", f'[toolchain]\nchannel = "{channel}"\n')
+                findings = check_rust_035(self.root)
+                self.assertEqual([Status.NEEDS_REVIEW], [f.status for f in findings])
+                self.assertIn("Clippy and Dylint share compiled dependencies", findings[0].message)
+
+    def test_warn_table_with_another_dylint_pair(self) -> None:
+        for extra in ('nightly = "nightly-2026-08-15"', 'dylint = "6.2.0"'):
+            with self.subTest(extra=extra):
+                self.write("Cargo.toml", _soldr_table(f'channel = "{FLEET_RUST_TOOLCHAIN}"\n{extra}'))
+                self.write("rust-toolchain.toml", _FLEET_FILE)
+                self.assertEqual([Status.NEEDS_REVIEW], [f.status for f in check_rust_035(self.root)])
+
+    def test_floating_policy_is_still_parsed(self) -> None:
+        self.write("Cargo.toml", _soldr_table('channel = "floating"'))
+        policy = parse_soldr_toolchain_policy(self.root)
+        assert policy is not None
+        self.assertTrue(policy.is_floating)
+        self.assertIsNone(policy.effective_pin)
+
+    def test_package_metadata_table_is_read(self) -> None:
         self.write(
             "Cargo.toml",
             '[package]\nname = "demo"\nversion = "0.1.0"\n\n[package.metadata.soldr.toolchain]\nchannel = "floating"\n',
         )
-        self.write("rust-toolchain.toml", '[toolchain]\nchannel = "1.100.1"\n')
         policy = parse_soldr_toolchain_policy(self.root)
         assert policy is not None
         self.assertEqual("package.metadata.soldr.toolchain", policy.source)
-        self.assertTrue(policy.is_floating)
-        self.assertEqual([], check_rust_035(self.root))
+        self.assertEqual([Status.NEEDS_REVIEW], [f.status for f in check_rust_035(self.root)])
 
     def test_red_stale_unexempted_rust_toolchain_pin_is_flagged(self) -> None:
         self.write("Cargo.toml", "[workspace]\nmembers = []\n")
@@ -126,10 +180,7 @@ class Rust035FloatingToolchainTests(_RepoTest):
         self.assertEqual(1, len(findings))
 
     def test_red_non_concrete_rust_toolchain_file_is_violation(self) -> None:
-        self.write(
-            "Cargo.toml",
-            '[workspace]\nmembers = []\n\n[workspace.metadata.soldr.toolchain]\nchannel = "floating"\n',
-        )
+        self.write("Cargo.toml", _soldr_table(f'channel = "{FLEET_RUST_TOOLCHAIN}"'))
         self.write("rust-toolchain.toml", '[toolchain]\nchannel = "floating"\n')
         findings = check_rust_035(self.root)
         self.assertEqual(1, len(findings))
