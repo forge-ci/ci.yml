@@ -217,6 +217,12 @@ def _push_reaches(on: dict[str, YamlValue], default_branch: str) -> bool:
     )
 
 
+def push_reaches_default(on: dict[str, YamlValue], default_branch: str = "main") -> bool:
+    """Whether the `push` trigger includes the default branch (branch filters only)."""
+
+    return _push_reaches(on, default_branch)
+
+
 _CI_SCRIPT_RE = re.compile(r"(?<![\w./-])((?:\./)?ci/[\w./-]+\.py)\b")
 # A script's argv list spells the command as separate tokens, e.g.
 # `"-m", "ci_lint", "reuse-check"` (template-python-rust-cmd's

@@ -751,6 +751,12 @@ Comments do not count, and argv lists (`["git", "push"]`) read the same as shell
 
 Reference implementation: forge-ci/prooft's own `push`.
 
+## A repository that skips lint on a proof lints every default-branch push (GATE-023)
+
+A client proof can let the pull request and the merge queue both skip lint. If the push to the default branch can skip it too, a change lands with no real lint anywhere (`forge-ci/soldr#5958`, `talos-hq/clud#3703`). So a repository with a proof path (`local-gate.toml`, `ci-attestations.yml`, or a `local-gate verify` / `reuse-check` step) must lint on every default-branch push, whatever was proven.
+
+Status: **Enforced by ci-lint (static, `ci-lint precheck`, which plain `soldr lint` runs)**. Arbitrary conditions are not decidable, so exactly one form counts: a `soldr lint` step on a `push` trigger with no path filter, whose job and step `if:` are absent or provably true on that push, whose `needs:` jobs all provably run, with no `continue-on-error`, no narrowing flag (`--only`, `--skip`, `--host-only`, `--target`) and no shell logic around the command. Rust needs `soldr lint` or `soldr lint rust`; Python needs `soldr lint` or `soldr lint python`. A plan output in any `if:` on that path is a violation. Reusing an earlier lint result, even a real one, does not count.
+
 ## No build before lint (GATE-017)
 
 **Decision (owner directive 2026-11-22, updated 2026-12-02 [#602](https://github.com/forge-ci/ci.yml/issues/602)):** linting locally first (`soldr lint` for Rust) catches issues in seconds before a multi-minute local build or test run.
