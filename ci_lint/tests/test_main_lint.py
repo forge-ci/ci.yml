@@ -116,8 +116,12 @@ class MainLintTest(unittest.TestCase):
                 self.assertEqual(self.findings(job=f'    if: "{condition}"\n', gate=gate), [])
         # The same name from any other step, or a step that can write `true`, proves nothing.
         other = gate.replace("ci_lint local-gate verify --repo . --trust --github-output", "ci_lint reuse-check")
-        forged = gate.replace("--trust --github-output", '--trust --github-output; echo skip_lint=true >> "$GITHUB_OUTPUT"')
-        fallback = gate.replace("steps.gate.outputs.skip_lint }}", "steps.gate.outputs.skip_lint || steps.x.outputs.skip }}")
+        forged = gate.replace(
+            "--trust --github-output", '--trust --github-output; echo skip_lint=true >> "$GITHUB_OUTPUT"'
+        )
+        fallback = gate.replace(
+            "steps.gate.outputs.skip_lint }}", "steps.gate.outputs.skip_lint || steps.x.outputs.skip }}"
+        )
         for name, changed in (("other step", other), ("forged", forged), ("fallback", fallback)):
             with self.subTest(name):
                 self.assertTrue(self.findings(job="    if: needs.verify.outputs.skip_lint != 'true'\n", gate=changed))
@@ -134,7 +138,9 @@ class MainLintTest(unittest.TestCase):
         )
         needs = "    needs: [verify, pool]\n"
         lint = _LINT.replace("    needs: [verify]\n", needs)
-        self.write(".github/workflows/ci.yml", gate + lint.format(run="soldr lint", job="    if: \"!cancelled()\"\n", step=""))
+        self.write(
+            ".github/workflows/ci.yml", gate + lint.format(run="soldr lint", job='    if: "!cancelled()"\n', step="")
+        )
         self.assertEqual(check_gate_023(self.root), [])
         for job in ("", "    if: \"!cancelled() && needs.pool.result == 'success'\"\n"):
             with self.subTest(job=job):
@@ -148,7 +154,9 @@ class MainLintTest(unittest.TestCase):
         self.assertTrue(self.findings("soldr lint --skip=python"))
 
     def test_ignoring_prose_paths_does_not_skip_code(self):
-        prose = _GATE.replace("    branches: [main]\n", "    branches: [main]\n    paths-ignore: ['**.md', 'docs/**/*.md', 'LICENSE*']\n")
+        prose = _GATE.replace(
+            "    branches: [main]\n", "    branches: [main]\n    paths-ignore: ['**.md', 'docs/**/*.md', 'LICENSE*']\n"
+        )
         self.assertEqual(self.findings(gate=prose), [])
         self.assertTrue(self.findings(gate=prose.replace("'LICENSE*'", "'docs/**'")))
 
