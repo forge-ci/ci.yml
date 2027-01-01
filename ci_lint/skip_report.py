@@ -22,6 +22,7 @@ if TYPE_CHECKING:
     from ci_lint.attestations import JobDecision
     from ci_lint.gate_trust import TrustDecision, TrustInput
 
+
 class _Reason(Enum):
     """The GATE-008 reason codes this report treats specially."""
 
@@ -73,9 +74,7 @@ def _action(reason: str, inp: TrustInput) -> str:
     return next((text for key, text in actions.items() if reason == key.value), "read the GATE-008 line for the detail")
 
 
-def skip_note(
-    repo: Path, inp: TrustInput, decision: TrustDecision, jobs: tuple[JobDecision, ...]
-) -> SkipNote | None:
+def skip_note(repo: Path, inp: TrustInput, decision: TrustDecision, jobs: tuple[JobDecision, ...]) -> SkipNote | None:
     """The one line this run owes the author, or None when nothing ran that a proof covers."""
 
     from ci_lint.gate_trust import TRUSTED_ASSOCIATIONS  # noqa: PLC0415
