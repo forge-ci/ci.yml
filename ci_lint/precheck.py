@@ -94,6 +94,7 @@ from ci_lint.rules.rust_dylint_target import check_rust_016
 from ci_lint.rules.rust_fs_sqlite_hygiene import check_rust_036
 from ci_lint.rules.rust_integration_tests import check_rust_037_integration_tests
 from ci_lint.rules.rust_nocapture import check_rust_017
+from ci_lint.rules.rust_one_lint_pass import check_rust_047
 from ci_lint.rules.rust_system_packages import check_rust_028
 from ci_lint.rules.rust_test_selectors import check_rust_015
 from ci_lint.rules.rust_toolchain import check_rust_035, check_rust_036_toolchain_conformance
@@ -452,6 +453,7 @@ def _run_precheck(repo_root: Path, *, title: str, local: bool, live: bool, start
         all_findings.extend(check_rust_045(repo_root))
         all_findings.extend(check_rust_046(repo_root, repo_files=repo_files))
         all_findings.extend(check_rust_035(repo_root))
+        all_findings.extend(check_rust_047(repo_root))
         all_findings.extend(check_rust_036_toolchain_conformance(repo_root))
         all_findings.extend(check_rust_037_integration_tests(repo_root, repo_files=repo_files))
         all_findings.extend(check_py_004_timeout(repo_root, repo_files=repo_files))

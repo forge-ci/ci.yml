@@ -38,6 +38,23 @@ PYRIGHTER = "python: pyrighter"
 SHELLCHECK = "shell: shellcheck"
 PYTHON_SINCE = (0, 9, 67)
 SHELL_SINCE = (0, 9, 69)
+
+
+@dataclass(frozen=True, order=True)
+class SoldrVersion:
+    """A soldr release number."""
+
+    major: int
+    minor: int
+    patch: int
+
+    def __str__(self) -> str:
+        return f"{self.major}.{self.minor}.{self.patch}"
+
+
+# The first soldr release that runs Clippy and Dylint in one pass by default and
+# understands `clippy_in_dylint` (forge-ci/soldr#6015). Older releases reject the key.
+CLIPPY_IN_DYLINT_SINCE = SoldrVersion(0, 9, 72)
 FULL_SUITES = frozenset({"rust", "all"})
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")
 # Print or prove something else, or run on a worker whose steps this cannot see.
@@ -104,6 +121,10 @@ class SoldrLintConfig:
     python: TomlValue
     shell: TomlValue
     extra: tuple[tuple[str, ...], ...]
+    # None: the key is absent, so soldr decides (one pass where it can).
+    clippy_in_dylint: bool | None
+    # `[workspace.metadata.dylint] libraries` names at least one library.
+    dylint_libraries: bool
 
     def has_step(self, name: str) -> bool:
         return self.steps is None or name in self.steps
@@ -114,6 +135,15 @@ class SoldrLintConfig:
 
     def extra_runs(self, tool: str) -> bool:
         return any(_invokes(command, tool) for command in self.extra)
+
+
+def _parse_clippy_in_dylint(lint: dict[str, TomlValue]) -> bool | None:  # pyrighter: edge
+    value = lint.get("clippy_in_dylint")
+    return value if isinstance(value, bool) else None
+
+
+def _parse_has_dylint_libraries(manifest: dict[str, TomlValue]) -> bool:  # pyrighter: edge
+    return bool(_table(manifest, "workspace", "metadata", "dylint").get("libraries"))
 
 
 def load_lint_config(repo: Path) -> SoldrLintConfig:
@@ -135,6 +165,8 @@ def load_lint_config(repo: Path) -> SoldrLintConfig:
             for entry in (extra if isinstance(extra, list) else [])
             if isinstance(entry, list) and entry
         ),
+        _parse_clippy_in_dylint(lint),
+        _parse_has_dylint_libraries(manifest),
     )
 
 

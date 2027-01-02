@@ -72,7 +72,7 @@ _NARROWING = ("--only", _HOST_ONLY, "--target", "--help")
 _PARTIAL = ("-p", "--package", "--exclude", "--manifest-path", "--lib", "--bins", "--bin", "--test", "--example")
 _SKIP = "--skip"
 # `--skip` of a repository's own check narrows no lint; of one of these it does.
-_BUILTIN_STEPS = frozenset({"fmt", "clippy", "dylint", "python", "shell", "rust", "ci", "ci-lint"})
+_BUILTIN_STEPS = frozenset({"fmt", "clippy", "dylint", "clippy+dylint", "python", "shell", "rust", "ci", "ci-lint"})
 _VALUE_FLAGS = frozenset({"--features", "--jobs", "--manifest-path", "--skip"})
 _NEEDS_SUCCESS = re.compile(r"needs\.[\w-]+\.result\s*==\s*'success'")
 _DEFAULT_REF_EQ = re.compile(r"github\.ref\s*==\s*'refs/heads/(?:main|master)'")

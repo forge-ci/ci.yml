@@ -191,6 +191,7 @@ class MainLintTest(unittest.TestCase):
         self.assertEqual(self.findings("env -u RUSTUP_TOOLCHAIN soldr lint --check --locked"), [])
         self.assertEqual(self.findings("soldr lint --check --skip py-policy"), [])
         self.assertTrue(self.findings("soldr lint --skip dylint"))
+        self.assertTrue(self.findings("soldr lint --skip clippy+dylint"))
         self.assertTrue(self.findings("soldr lint --skip=python"))
 
     def test_ignoring_prose_paths_does_not_skip_code(self):

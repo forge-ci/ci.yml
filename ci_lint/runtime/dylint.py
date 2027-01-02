@@ -66,7 +66,11 @@ from ci_lint.schema import CiToml
 # other's color codes sitting between a marker word and the text after
 # it, e.g. "Finished^[[0m `dev`" never matching "Finished `dev`").
 _ANSI_RE = re.compile(r"(?:\x1b\[|\^\[\[)[0-9;]*[A-Za-z]")
-_INVOCATION_LINE_RE = re.compile(r"^.*\bsoldr (?:dylint|cargo dylint)\b.*--all-targets.*$", re.MULTILINE)
+# `--with-clippy=<kinds>` (soldr#6015) is a combined Clippy and Dylint pass whose
+# lint libraries check only those target kinds: `--all-targets` is Clippy's there.
+_INVOCATION_LINE_RE = re.compile(
+    r"^(?!.*\s--with-clippy=).*\bsoldr (?:dylint|cargo dylint)\b.*--all-targets.*$", re.MULTILINE
+)
 _TARGET_FLAG_RE = re.compile(r"--target\s+(\S+)")
 _TOOLCHAIN_RE = re.compile(r"Checking with toolchain `([^`]+)`")
 _FINISHED_RE = re.compile(r"\bFinished\b `[^`]+` profile")
