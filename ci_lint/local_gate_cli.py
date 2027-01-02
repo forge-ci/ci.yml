@@ -797,6 +797,7 @@ def _cmd_install_hook(args: argparse.Namespace) -> int:
 
 def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.act_static import check_act_002, check_act_003  # noqa: PLC0415
+    from ci_lint.exceptions import apply_exceptions  # noqa: PLC0415
     from ci_lint.finding import Status  # noqa: PLC0415
     from ci_lint.gate_bare_tools import check_no_bare_rust  # noqa: PLC0415
     from ci_lint.gate_lint_host import check_gate_016, gate_replay_jobs, gate_replay_lanes  # noqa: PLC0415
@@ -812,7 +813,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
     from ci_lint.rules.lint_entrypoint import check_gen_039  # noqa: PLC0415
     from ci_lint.rules.pkg_sdist_hygiene import check_pkg_011  # noqa: PLC0415
     from ci_lint.rules.pkg_sdist_pax import check_pkg_012  # noqa: PLC0415
-    from ci_lint.rules.platform_runners import check_gen_050_waived  # noqa: PLC0415
+    from ci_lint.rules.platform_runners import check_gen_050  # noqa: PLC0415
     from ci_lint.rules.pool_select_faults import check_gen_040  # noqa: PLC0415
     from ci_lint.rules.pool_select_policy import check_gen_034  # noqa: PLC0415
     from ci_lint.rules.product_builds import check_gen_047  # noqa: PLC0415
@@ -847,7 +848,7 @@ def _cmd_lint(args: argparse.Namespace) -> int:
         findings += check_gen_012(repo, consumer)
         findings += check_rust_017(repo, consumer)
         findings = findings + check_gen_039(repo) + check_gen_047(repo) + check_gen_048(repo, consumer)
-        findings = findings + check_gen_050_waived(repo)
+        findings = findings + check_gen_050(repo)
         # check_gate_static already checks declared trust. Standalone
         # ci-attestations.yml can also declare skippable jobs.
         if config.trust is None:
@@ -887,6 +888,10 @@ def _cmd_lint(args: argparse.Namespace) -> int:
             findings += check_cache_010(ci, repo, consumer)
             findings = findings + check_rel_014(repo, ci.publish.release)
         findings = findings + check_gate_018(repo, (config.run, *(lane.run for lane in config.lanes)), True)
+        # The same dated `[[exceptions]]` that `precheck` honours (soldr runs this
+        # command, not precheck, for a repository with a local gate).
+        if ci is not None:
+            findings = apply_exceptions(ci, findings).findings
     for finding in findings:
         print(finding.render())
     violations = [f for f in findings if f.status == Status.VIOLATION]

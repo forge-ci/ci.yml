@@ -211,12 +211,6 @@ class CoverageTests(_Repo):
         )
         self.assertEqual(self.status(), [])
 
-    def test_exception_waives_the_local_gate_route(self) -> None:
-        from ci_lint.rules.platform_runners import check_gen_050_waived
-
-        self.workflow("ci.yml", "on: pull_request\njobs:\n" + _job("macos-15"))
-        self.assertTrue(all(f.status is Status.VIOLATION for f in check_gen_050_waived(self.repo)))
-
 
 if __name__ == "__main__":
     unittest.main()

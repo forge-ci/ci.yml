@@ -22,7 +22,6 @@ from enum import Enum
 from pathlib import Path
 
 from ci_lint import gha_ast as gha
-from ci_lint.exceptions import apply_exceptions
 from ci_lint.finding import Finding, Status
 from ci_lint.rules.platform_workflows import (
     Checkout,
@@ -35,7 +34,7 @@ from ci_lint.rules.platform_workflows import (
 )
 from ci_lint.rules.product_builds import Reach, _combine, _condition, _job_guard
 from ci_lint.rules.workflows import is_pool_select_runs_on
-from ci_lint.schema import CiToml, load_ci_toml
+from ci_lint.schema import CiToml
 
 RULE = "GEN-050"
 COVERAGE_PATH = ".github/workflows"
@@ -611,12 +610,3 @@ def _coverage_findings(repo: Checkout) -> list[Finding]:
 def check_gen_050(repo_root: Path) -> list[Finding]:
     repo = parse_checkout(repo_root)
     return _path_findings(repo) + _coverage_findings(repo)
-
-
-def check_gen_050_waived(repo_root: Path) -> list[Finding]:
-    """For runners that do not apply `[[exceptions]]` themselves (local-gate lint)."""
-    findings = check_gen_050(repo_root)
-    ci = load_ci_toml(repo_root).ci if (repo_root / "ci.toml").is_file() else None
-    if ci is None:
-        return findings
-    return [f for f in apply_exceptions(ci, findings).findings if f.rule == RULE]
