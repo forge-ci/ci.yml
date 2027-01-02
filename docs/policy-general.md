@@ -12,6 +12,12 @@ Use plain `soldr lint` to enforce policy whenever possible. This decision applie
 - Treat an attestable rule missing from the plan or proof, a separate invocation of that rule, or a duplicate hosted run despite valid proof as a **policy error**. File an issue in the owning repository for every confirmed gap, or link the existing open issue for the same gap. Record the rule, source location, evidence, expected plan and receipt coverage, and a regression test. Tracking the error does not waive it.
 - Keep checks that require live state at the point where that state is available. Document the dependency and move any deterministic portion into the lint plan. For example, attest release manifest validation and check current package registry availability at publication.
 
+**An update may fail builds that do not comply (owner decision, 2027-01-02).** Failing them is the purpose of `soldr lint`; among other things it keeps careless agent-written code out. A new soldr or ci-lint release, and the move of `setup-soldr@v0` to it, does not wait until every repository complies.
+
+- Do not turn a check into a warning, or hold back a release, because some repositories would go red. Ship the update, then fix those repositories.
+- List the repositories known to be affected in an issue before the update, and fix them promptly afterwards. A documented exception with a reason and an expiry date is a valid fix where the real change is larger.
+- This covers violations of a rule. An update that breaks a repository that complies has a bug, and the bug is fixed before the rollout.
+
 Apply this decision alongside GEN-039 and GATE-008. [Issue #797](https://github.com/forge-ci/ci.yml/issues/797) tracks automated detection of gaps.
 
 ## Required quick PR gate
