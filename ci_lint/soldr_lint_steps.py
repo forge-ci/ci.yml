@@ -52,10 +52,9 @@ class SoldrVersion:
         return f"{self.major}.{self.minor}.{self.patch}"
 
 
-# TO BE FILLED IN: the first soldr release that understands `clippy_in_dylint`
-# (forge-ci/soldr#6015). Older releases reject the key. RUST-047 is silent while
-# this is None; nothing else states the version.
-CLIPPY_IN_DYLINT_SINCE: SoldrVersion | None = None
+# The first soldr release that runs Clippy and Dylint in one pass by default and
+# understands `clippy_in_dylint` (forge-ci/soldr#6015). Older releases reject the key.
+CLIPPY_IN_DYLINT_SINCE = SoldrVersion(0, 9, 72)
 FULL_SUITES = frozenset({"rust", "all"})
 VERSION = re.compile(r"^v?(\d+)\.(\d+)\.(\d+)")
 # Print or prove something else, or run on a worker whose steps this cannot see.
@@ -122,7 +121,8 @@ class SoldrLintConfig:
     python: TomlValue
     shell: TomlValue
     extra: tuple[tuple[str, ...], ...]
-    clippy_in_dylint: bool
+    # None: the key is absent, so soldr decides (one pass where it can).
+    clippy_in_dylint: bool | None
     # `[workspace.metadata.dylint] libraries` names at least one library.
     dylint_libraries: bool
 
@@ -137,8 +137,9 @@ class SoldrLintConfig:
         return any(_invokes(command, tool) for command in self.extra)
 
 
-def _parse_clippy_in_dylint(lint: dict[str, TomlValue]) -> bool:  # pyrighter: edge
-    return lint.get("clippy_in_dylint") is True
+def _parse_clippy_in_dylint(lint: dict[str, TomlValue]) -> bool | None:  # pyrighter: edge
+    value = lint.get("clippy_in_dylint")
+    return value if isinstance(value, bool) else None
 
 
 def _parse_has_dylint_libraries(manifest: dict[str, TomlValue]) -> bool:  # pyrighter: edge
